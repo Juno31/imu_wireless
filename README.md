@@ -20,16 +20,9 @@ comments) stays in that repository.
 [magnetometer comparison](#magnetometer-comparison-firmware-25), [GoPro](#gopro-cameras-usb), [Delsys EMG](#delsys-emg-trigno-sdk),
 [when the WiFi drops](#when-the-wifi-drops)) · [Tools](#command-line-tools) · [Link protocol](#link-protocol)
 
-```
- 6 × BNO085 ── STEMMA QT ── Mux A (Wire1) / Mux B (Wire) ── Teensy 4.1 ── SD card (full copy of every recording)
-                                                              │ Serial2, 1 Mbaud (pins 7 / 8)
-                                                              ▼
-                                                     XIAO ESP32-S3 ─── WiFi (TCP 3333, beacon UDP 3334)
-                                                                          ▼
-                                       PC: host/server.py ── browser GUI  http://127.0.0.1:8766
+![Data flow: three BNO085 (T1 T7 T12) on mux A and three (L3 L5 S2) on mux B over STEMMA QT, I2C to the Teensy 4.1 (Wire1 pins 16 / 17, Wire pins 19 / 18), SD card with a full copy of every recording, Serial2 at 1 Mbaud (pins 7 / 8) to the XIAO ESP32-S3, WiFi (TCP 3333, beacon UDP 3334) to host/server.py and the browser GUI at http://127.0.0.1:8766 on the PC, or ESP-NOW to the XIAO ESP32-C3 USB dongle on the PC](docs/data_flow/data_flow.png)
 
- or, without the PC's WiFi:          XIAO ESP32-S3 ─── ESP-NOW ─── XIAO ESP32-C3 dongle ── USB ── PC
-```
+Vector version and generator: [docs/data_flow/](docs/data_flow/) (`data_flow.svg`, `gen_data_flow.py`).
 
 The bridge offers both links at the same time: WiFi as before, and ESP-NOW to a **USB dongle** on the PC
 (see [USB dongle](#usb-dongle-esp-now)). With the dongle the PC's own WiFi stays free, e.g. for the internet.
@@ -93,6 +86,7 @@ confirmed by the repository.
 | `tools/` | command-line tools: tap synchronisation for video and EMG, hardware checks, restart report, GUI themes |
 | `hardware/` | wiring drawing (`wiring.html`, `gen_wiring.py`; its drawing helpers in `wiring/`), KiCad schematic, housings and enclosure (generator scripts and printable files) |
 | `hardware/dimension/` | manufacturers' dimension drawings and CAD files of the boards, with sources (`sources.json`; README in Korean) |
+| `docs/data_flow/` | the data-flow drawing at the top of this page (SVG, PNG, generator) |
 | `docs/system_diagram/` | the system drawing above (SVG, PNG, generator) |
 | `setup.bat`, `start.bat`, `make_shortcut.ps1`, `requirements.txt` | set-up and start on Windows |
 
