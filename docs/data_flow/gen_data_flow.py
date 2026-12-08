@@ -2,17 +2,20 @@
 """Data flow of the wireless spine IMU system (the drawing at the top of README.md), in the style of the GUI's
 wiring view and of docs/system_diagram (dark theme, same colours and fonts).
    python3 gen_data_flow.py data_flow.svg
-PNG: screenshot of the SVG in Chromium (Playwright) at 1280 x 470, device scale factor 2.
+PNG: screenshot of the SVG in Chromium (Playwright) at 1280 x 640, device scale factor 2.
 Facts (2026-12-08): README.md (Wiring, Link protocol), firmware/teensy_imu_wifi and firmware/esp32_wifi_bridge
 headers: IMUs T1 T7 T12 on mux A (Wire1, pins 16 / 17), L3 L5 S2 on mux B (Wire, pins 19 / 18), Serial2 at 1 Mbaud
-on pins 7 / 8, WiFi TCP 3333 with beacon UDP 3334, ESP-NOW to the XIAO ESP32-C3 dongle, GUI at 127.0.0.1:8766."""
+on pins 7 / 8, WiFi TCP 3333 with beacon UDP 3334, ESP-NOW to the XIAO ESP32-C3 dongle, GUI at 127.0.0.1:8766.
+Delsys (README, Delsys EMG; host/delsys.py): Trigno Control Utility 3.5.9 on the PC, started by the GUI, Trigno SDK
+over TCP 50040 (commands), 50043 (EMG, 2000 Hz), 50044 (AUX, 148.148 Hz). The code only talks to the utility, so the
+sensor radio and the number of sensors are marked as not confirmed by the repository."""
 import sys
 from xml.sax.saxutils import escape
 
-W, H = 1280, 470
+W, H = 1280, 640
 K = dict(bg="#1c1c1c", surface="#1c1c1c", surface2="#232323", border="#404040", text="#ececeb", text2="#adaba8",
          text3="#8f8d8a", ok="#4bc37f", board="#17261d", boardline="#3f6b4f",
-         sda="#1c7ed6", tx="#2f9e44", wifi="#3867d6", qwiic="#aab2c0", usb="#9aa3b2", sd="#e0b000", now="#e8590c")
+         sda="#1c7ed6", tx="#2f9e44", wifi="#3867d6", qwiic="#aab2c0", usb="#9aa3b2", sd="#e0b000", now="#e8590c", emg="#b06cd9")
 SANS = "Inter, 'Segoe UI', Arial, Helvetica, sans-serif"
 MONO = "'DejaVu Sans Mono', Consolas, Menlo, monospace"
 wires, parts = [], []
@@ -41,7 +44,7 @@ def box(x, y, w, h, kind="", rx=7):
     if kind == "board":
         fill, stroke = K["board"], K["boardline"]
     if kind == "pc":
-        stroke, sw = K["ok"], 2.2
+        fill, stroke, sw = "none", K["ok"], 2.2          # no fill: the connections that end inside the PC stay visible
     parts.append(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{rx}" fill="{fill}" stroke="{stroke}" stroke-width="{sw}"/>')
 
 
@@ -94,7 +97,7 @@ txt(669, 283, "Serial2 · 1 Mbaud", "l")
 txt(669, 299, "pins 7 / 8", "n")
 
 # ---------------- PC ----------------
-box(980, 250, 270, 190, "pc")
+box(980, 250, 270, 340, "pc")
 txt(996, 276, "PC", "t")
 txt(996, 298, "host/server.py", "m")
 txt(996, 318, "browser GUI", "s")
@@ -108,14 +111,37 @@ box(800, 384, 140, 56, "board")
 txt(870, 407, "XIAO ESP32-C3", "t", "middle")
 txt(870, 425, "USB dongle", "s", "middle")
 link("now", [(740, 398), (770, 398), (770, 412), (800, 412)], dash=True)
-txt(752, 446, "ESP-NOW", "l", "middle")
+txt(750, 381, "ESP-NOW", "l")
 link("usb", [(940, 412), (980, 412)], cable=True)
 txt(960, 398, "USB", "l", "middle")
-txt(996, 406, "or, without the PC's WiFi:", "n")
-txt(996, 422, "ESP-NOW to the dongle", "n")
+txt(966, 460, "or, without the PC's WiFi: ESP-NOW to the dongle", "n", "end")
+
+# ---------------- Delsys EMG ----------------
+box(30, 500, 200, 78)
+txt(44, 524, "Trigno Avanti sensors", "t")
+txt(44, 543, "surface EMG", "s")
+txt(44, 561, "number in use †", "n")
+box(310, 510, 150, 58, "board")
+txt(385, 534, "Delsys Trigno base", "t", "middle")
+txt(385, 552, "classic base station", "s", "middle")
+link("emg", [(230, 539), (310, 539)], dash=True)
+txt(270, 526, "radio †", "l", "middle")
+box(996, 506, 238, 68)
+txt(1010, 529, "Trigno Control Utility 3.5.9", "t")
+txt(1010, 547, "started by the GUI", "s")
+txt(1010, 563, "EMG 2000 Hz · AUX 148.148 Hz", "s")
+link("usb", [(460, 539), (996, 539)], cable=True)
+txt(728, 526, "USB", "l", "middle")
+link("emg", [(1016, 506), (1016, 352)])
+txt(1030, 420, "Trigno SDK over TCP", "l")
+txt(1030, 437, "50040 commands · 50043 EMG", "n")
+txt(1030, 453, "50044 AUX", "n")
+txt(30, 612, "† not confirmed by the repository: the sensor radio link and the number of sensors in use (the code only talks to the "
+             "Control Utility over TCP).", "n")
+txt(30, 628, "Classic base station, Avanti sensors and Control Utility 3.5.9 are the lab's hardware as recorded in the project notes.", "n")
 
 svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" '
        f'aria-label="Data flow of the wireless spine IMU system">\n'
-       f'<title>Wireless spine IMU system: data flow from the six IMUs to the PC</title>\n'
+       f'<title>Wireless spine IMU system: data flow from the six IMUs and the Delsys EMG sensors to the PC</title>\n'
        f'<rect width="{W}" height="{H}" fill="{K["bg"]}"/>\n' + "\n".join(wires) + "\n" + "\n".join(parts) + "\n</svg>\n")
 open(sys.argv[1] if len(sys.argv) > 1 else "data_flow.svg", "w", encoding="utf-8").write(svg)

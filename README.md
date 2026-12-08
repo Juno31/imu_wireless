@@ -20,9 +20,11 @@ comments) stays in that repository.
 [magnetometer comparison](#magnetometer-comparison-firmware-25), [GoPro](#gopro-cameras-usb), [Delsys EMG](#delsys-emg-trigno-sdk),
 [when the WiFi drops](#when-the-wifi-drops)) · [Tools](#command-line-tools) · [Link protocol](#link-protocol)
 
-![Data flow: three BNO085 (T1 T7 T12) on mux A and three (L3 L5 S2) on mux B over STEMMA QT, I2C to the Teensy 4.1 (Wire1 pins 16 / 17, Wire pins 19 / 18), SD card with a full copy of every recording, Serial2 at 1 Mbaud (pins 7 / 8) to the XIAO ESP32-S3, WiFi (TCP 3333, beacon UDP 3334) to host/server.py and the browser GUI at http://127.0.0.1:8766 on the PC, or ESP-NOW to the XIAO ESP32-C3 USB dongle on the PC](docs/data_flow/data_flow.png)
+![Data flow: three BNO085 (T1 T7 T12) on mux A and three (L3 L5 S2) on mux B over STEMMA QT, I2C to the Teensy 4.1 (Wire1 pins 16 / 17, Wire pins 19 / 18), SD card with a full copy of every recording, Serial2 at 1 Mbaud (pins 7 / 8) to the XIAO ESP32-S3, WiFi (TCP 3333, beacon UDP 3334) to host/server.py and the browser GUI at http://127.0.0.1:8766 on the PC, or ESP-NOW to the XIAO ESP32-C3 USB dongle on the PC; Delsys Trigno Avanti sensors to the Trigno base, USB to the Trigno Control Utility 3.5.9 on the PC, Trigno SDK over TCP (50040 commands, 50043 EMG, 50044 AUX) to host/server.py](docs/data_flow/data_flow.png)
 
-Vector version and generator: [docs/data_flow/](docs/data_flow/) (`data_flow.svg`, `gen_data_flow.py`).
+Vector version and generator: [docs/data_flow/](docs/data_flow/) (`data_flow.svg`, `gen_data_flow.py`). Items marked † are not
+confirmed by the repository (the Trigno sensor radio and the number of sensors: the code only talks to the Control
+Utility).
 
 The bridge offers both links at the same time: WiFi as before, and ESP-NOW to a **USB dongle** on the PC
 (see [USB dongle](#usb-dongle-esp-now)). With the dongle the PC's own WiFi stays free, e.g. for the internet.
