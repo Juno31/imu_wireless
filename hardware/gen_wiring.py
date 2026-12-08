@@ -1,13 +1,13 @@
 """Generates wiring.html: pin-level wiring of the wireless IMU-only logger.
 
-Teensy 4.1 + two Adafruit PCA9546A muxes + six Adafruit BNO085 (same as the second set, hardware/wiring/
-teensy41_wiring_adafruit.html) + Seeed XIAO ESP32-S3 WiFi bridge on Serial2 + USB power bank. No DAQ, no EMG.
+Teensy 4.1 + two Adafruit PCA9546A muxes + six Adafruit BNO085 (same as the second set of the wired system, Juno31/imu-daq
+hardware/wiring/teensy41_wiring_adafruit.html; the drawing helpers in wiring/ are copies from there) + Seeed XIAO ESP32-S3 WiFi bridge on Serial2 + USB power bank. No DAQ, no EMG.
 Firmware: firmware/teensy_imu_wifi (Teensy), firmware/esp32_wifi_bridge (XIAO).  Run:  python gen_wiring.py
 """
 import pathlib
 import sys
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "hardware" / "wiring"))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "wiring"))
 from gen_wiring import CSS, C, R, T, W, f, svg, teensy          # noqa: E402
 from gen_wiring_adafruit import MUX_H, S, bno, mux, qw            # noqa: E402
 

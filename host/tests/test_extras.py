@@ -4,7 +4,7 @@ A fake board answers the server's commands with byte packets built exactly as te
 ('T' text, 'X' extras, 'F' frame). The bytes go through link.Parser and Link._dispatch into server.App, which starts a
 recording; the test then reads imu.csv / session.json / summary.json back.
 
-    python -m unittest discover -s host/tests -v        (from imu_wireless/; standard library only)
+    python -m unittest discover -s host/tests -v        (from the top folder; standard library only)
 """
 import csv
 import json

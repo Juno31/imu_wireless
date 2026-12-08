@@ -18,7 +18,7 @@ hardware: the board simulator (sim_board.py) sends the firmware's lines.
   L14 calibration phase: jig alignment saved and no still hold since = "jig->still"
   L10 firmware 2.6: IMUs that ran on through a Teensy restart ("state=ok kept=1 .. boot=1") are not restarts; the others are
 
-    python -m unittest host.tests.test_restart_log -v        (from imu_wireless/; standard library only)
+    python -m unittest host.tests.test_restart_log -v        (from the top folder; standard library only)
 """
 import csv
 import os

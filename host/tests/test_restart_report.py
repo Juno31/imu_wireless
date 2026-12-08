@@ -5,7 +5,7 @@
   R3 firmware 2.7 columns: nomux > 0 = mux_unreachable, noimu only = imu_unreachable; the IMU's power-on cause counts
   R4 an old log (15 columns) and a new one are read together; --csv writes the incident table
 
-    python -m unittest host.tests.test_restart_report -v        (from imu_wireless/)
+    python -m unittest host.tests.test_restart_report -v        (from the top folder)
 """
 import csv
 import io

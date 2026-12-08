@@ -19,7 +19,7 @@ The Teensy's start is logged when its first status arrives, often 15-30 s after 
 carry teensy_up_s, so the start is placed at pc_time - up_s. For older rows it is placed at the "freed at power-up"
 bus row that came before it, if any.
 
-    python tools/restart_report.py                      (from imu_wireless/: every imu_restart_log*.csv in data/)
+    python tools/restart_report.py                      (from the top folder: every imu_restart_log*.csv in data/)
     python tools/restart_report.py --day 2026-12-07 --csv data/restart_incidents.csv
     python tools/restart_report.py --since "2026-12-07 17:30" --until "2026-12-07 19:00" --list
 

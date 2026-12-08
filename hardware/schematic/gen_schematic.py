@@ -4,8 +4,8 @@
     kicad-cli sch export pdf  -o imu_system.pdf imu_system.kicad_sch
     kicad-cli sch export netlist -o imu_system.net imu_system.kicad_sch     (then: python3 check_netlist.py)
 
-Connections are taken from imu_wireless/firmware/teensy_imu_wifi/teensy_imu_wifi.ino (lines 7-16, 118-121) and
-imu_wireless/firmware/esp32_wifi_bridge/esp32_wifi_bridge.ino (lines 6-9). The symbols are simple blocks embedded
+Connections are taken from firmware/teensy_imu_wifi/teensy_imu_wifi.ino (lines 7-16, 118-121) and
+firmware/esp32_wifi_bridge/esp32_wifi_bridge.ino (lines 6-9). The symbols are simple blocks embedded
 in the file (no KiCad library needed); only the pins that are used are drawn. Nets are joined by name (net labels).
 """
 import sys, os, uuid

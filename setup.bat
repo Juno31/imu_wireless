@@ -1,7 +1,8 @@
 @echo off
 rem One-time setup for IMU Wireless (IMU Record): Python packages + the "IMU Record" desktop shortcut.
-rem Uses the conda env "daq" (shared with IMU DAQ) when conda is available, otherwise the project's .venv
-rem (imu_daq\.venv), which is where start.bat looks for Python. No goto labels: safe with LF line endings.
+rem Uses the conda env "daq" (the same one as the wired IMU DAQ GUI, repository Juno31/imu-daq) when conda is
+rem available, otherwise .venv in this folder, which is where start.bat looks for Python. No goto labels: safe with
+rem LF line endings.
 cd /d "%~dp0"
 set "FAILED="
 where conda >nul 2>nul
@@ -18,9 +19,9 @@ if %errorlevel%==0 (
   call conda run -n daq python -m pip install "imageio-ffmpeg>=0.5"
 ) else (
   echo conda not found - using .venv with the system Python ...
-  if not exist "..\.venv\Scripts\python.exe" python -m venv "..\.venv" || set "FAILED=1"
-  if not defined FAILED "..\.venv\Scripts\python.exe" -m pip install --upgrade pip || set "FAILED=1"
-  if not defined FAILED "..\.venv\Scripts\python.exe" -m pip install -r requirements.txt || set "FAILED=1"
+  if not exist ".venv\Scripts\python.exe" python -m venv ".venv" || set "FAILED=1"
+  if not defined FAILED ".venv\Scripts\python.exe" -m pip install --upgrade pip || set "FAILED=1"
+  if not defined FAILED ".venv\Scripts\python.exe" -m pip install -r requirements.txt || set "FAILED=1"
 )
 if not defined FAILED powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0make_shortcut.ps1" || set "FAILED=1"
 echo.

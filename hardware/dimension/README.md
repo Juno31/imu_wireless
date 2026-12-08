@@ -1,5 +1,9 @@
 # 보드 기구 설계용 공식 치수 자료
 
+> Note (2026-12-08): this folder was copied from Juno31/imu-daq (`hardware/dimension/`). The files of the two boards that
+> only the wired system uses (`sparkfun_bno086/`, `myoware2/`) were left there; their rows in this README,
+> `dimensions.csv` and `sources.json` are unchanged and refer to that repository.
+
 수집일: 2026-11-13. 단위: mm. 대상은 센서 IC 자체가 아니라 **사용 중인 완성 보드**이다.
 Adafruit는 PID 4754 STEMMA QT, SparkFun BNO086은 SEN-22857 Qwiic으로 사용자 확인을 받았다. XIAO S3는 기본형이며 Sense/Plus는 대상이 아니다.
 

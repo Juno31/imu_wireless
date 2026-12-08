@@ -14,7 +14,7 @@ test_extras.py. Validation criteria V1-V5 of the GoPro feature:
   V9  Review: /api/video serves the copy with HTTP ranges (seeking), 416 outside the file, nothing outside video/;
       review_data gives each camera's files and the video <-> IMU offset (sync.json > sync_tap.json > timestamps)
 
-    python -m unittest discover -s host/tests -v        (from imu_wireless/; standard library only)
+    python -m unittest discover -s host/tests -v        (from the top folder; standard library only)
 """
 import csv
 import json

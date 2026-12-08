@@ -1,6 +1,16 @@
 # WiFi name and password (copy wifi_config.example.h)
 wifi_config.h
-# recordings
+# recordings (participants' data) and this PC's settings
 data/
 host/settings.json
+# Python
 __pycache__/
+*.pyc
+.venv/
+# Arduino / editor
+build/
+.vscode/
+.idea/
+*.bak
+# Claude Code local settings and worktrees
+.claude/

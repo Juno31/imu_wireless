@@ -1,7 +1,7 @@
 """SD fetch over the link: any older recording by number (firmware 2.3 "#Fnnn"), the 'D' fallback for older firmware,
 and a wrong or missing file. End to end against the board simulator (sim_board.py) over a real TCP link.
 
-    python -m unittest discover -s host/tests -v        (from imu_wireless/; standard library only)
+    python -m unittest discover -s host/tests -v        (from the top folder; standard library only)
 
 Validation criteria (set before the change):
   V1  firmware 2.3: an older trial (not the board's last file) is fetched by number; the saved sd_TRIALnnn.CSV is

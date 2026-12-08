@@ -15,7 +15,7 @@ The simulated Trigno SDK server (sim_delsys.py), simulated GoPros (sim_gopro.py)
   N8  frames that still arrive (a board left connected) are not written into such a trial
   N9  on again: the link is opened again and a trial records the IMUs as before
 
-    python -m unittest host.tests.test_imu_off -v        (from imu_wireless/)
+    python -m unittest host.tests.test_imu_off -v        (from the top folder)
 """
 import csv
 import json

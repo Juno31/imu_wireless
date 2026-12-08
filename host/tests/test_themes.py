@@ -1,7 +1,7 @@
 """Colour themes (Settings > Appearance): the generated files match themes.json, every palette passes the colour checks,
 every palette defines the same tokens, and each page applies the saved theme before its stylesheets load.
 
-    python -m unittest discover -s host/tests -v        (from imu_wireless/)
+    python -m unittest discover -s host/tests -v        (from the top folder)
 """
 import importlib.util
 import json

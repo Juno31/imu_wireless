@@ -1,7 +1,7 @@
 """Fetch every SD copy of one session (date + subject) in one go, and the check of an SD copy against imu.csv.
 End to end against the board simulator (sim_board.py) over a real TCP link.
 
-    python -m unittest discover -s host/tests -v        (from imu_wireless/; standard library only)
+    python -m unittest discover -s host/tests -v        (from the top folder; standard library only)
 
 Validation criteria (set before the change):
   B1  every recording of the session that has an SD file and no copy is fetched, oldest first, one at a time, by number;

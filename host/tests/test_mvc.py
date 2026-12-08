@@ -12,7 +12,7 @@
   M6  failures: no SDK / no data -> no trial folder left, error reported; Abort -> trial kept, marked aborted and
       excluded; protocol / parameter input is checked
 
-    python -m unittest discover -s host/tests -v        (from imu_wireless/; standard library only)
+    python -m unittest discover -s host/tests -v        (from the top folder; standard library only)
 """
 import csv
 import json

@@ -10,7 +10,7 @@ MP4 made by ffmpeg. The tests that convert are skipped on a PC without ffmpeg. V
       until Review asks
   H5  no ffmpeg and no way to install it: state "error" with the reason, the recording and its video stay as they are
 
-    python -m unittest discover -s host/tests -v        (from imu_wireless/)
+    python -m unittest discover -s host/tests -v        (from the top folder)
 """
 import json
 import os

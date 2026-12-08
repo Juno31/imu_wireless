@@ -15,7 +15,7 @@ ones out.
   X6  not changed while a recording runs; a recording with every IMU excluded is refused
   X7  included again: its columns are back
 
-    python -m unittest host.tests.test_exclude -v        (from imu_wireless/; standard library only)
+    python -m unittest host.tests.test_exclude -v        (from the top folder; standard library only)
 """
 import csv
 import json

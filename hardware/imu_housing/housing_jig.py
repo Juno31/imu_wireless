@@ -2,7 +2,7 @@
 
     python housing_jig.py   -> stl/housing_jig.stl, housing_jig.png (preview)
 
-Same idea as the bare-board jig (hardware/jig/imu_jig.py), remade for the housings:
+Same idea as the bare-board jig (hardware/jig/imu_jig.py in Juno31/imu-daq), remade for the housings:
 - A block with one pocket per housing on the top face, 3 x 2, all the same way round (STEMMA QT sockets along X).
   The housing's flat bottom drops into its pocket (the base plate's edges are the datum: push it into the -X/-Y
   corner); the pocket walls hold it (STUD = True adds a snap stud in each floor). Pull the housing straight up to take it out (finger notches at +Y).

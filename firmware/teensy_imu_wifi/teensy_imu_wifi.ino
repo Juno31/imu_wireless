@@ -3,7 +3,7 @@
 //  Records every frame to the built-in SD card and streams it to the XIAO ESP32-S3 WiFi bridge (Serial2) and USB.
 //  Rewritten from scratch for the Adafruit parts (2026-11-28); the PC protocol is unchanged.
 //
-//  WIRING (pin-level drawing: imu_wireless/hardware/wiring.html)
+//  WIRING (pin-level drawing: hardware/wiring.html)
 //   Bus A = Wire1: pin 16 SCL1, pin 17 SDA1 -> Mux A (PCA9546A, 0x70) IN; ch0 T1, ch1 T7, ch2 T12 (ch3 free)
 //   Bus B = Wire : pin 19 SCL,  pin 18 SDA  -> Mux B (PCA9546A, 0x70) IN; ch0 L3, ch1 L5, ch2 S2 (ch3 free)
 //   STEMMA QT cables: red 3.3 V (Teensy 3V3), black GND. BNO085 at 0x4A (DI pad open). Mux A0-A2 open.

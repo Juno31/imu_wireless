@@ -13,7 +13,7 @@ the tone began (POST /api/beep -> App.beep_played). The fake board of test_gopro
   B5  the tone is asked for every kind of recording that goes through start / stop (task, still hold, jig)
   B6  Review data: the beep rows are events with a time on the recording's axis; "start" / "stop" stay as they were
 
-    python -m unittest host.tests.test_beep -v        (from imu_wireless/)
+    python -m unittest host.tests.test_beep -v        (from the top folder)
 """
 import csv
 import json

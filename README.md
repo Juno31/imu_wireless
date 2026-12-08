@@ -1,12 +1,19 @@
 # IMU Wireless — six spine IMUs on a Teensy, live over a radio link, with Delsys EMG and GoPro video
 
-The wireless system of this repository ([overview](../README.md)), without the NI DAQ of the wired one. The Teensy 4.1
+Acquisition system for spine kinematics and trunk muscle activity (SID Lab, Hanyang University). The Teensy 4.1
 reads six Adafruit BNO085 (T1 T7 T12 L3 L5 S2) through two Adafruit PCA9546A muxes at 100 Hz and records every frame to
 its SD card. A XIAO ESP32-S3 on the Teensy's Serial2 sends the frames to the PC over WiFi, or over ESP-NOW to a USB
 dongle. The GUI on the PC plots them live, starts and stops the recordings, and with each trial it can also record
 **Delsys Trigno EMG** (Trigno SDK) and **GoPro video** (USB), all from the same Start / Stop.
 
-**Contents:** [Wiring](#wiring) · [Firmware](#firmware-once-per-board-arduino-ide-2) ([hardware reset](#hardware-reset),
+This repository holds the firmware, the PC software (Python server + browser GUI), the hardware design files and the
+documentation. It was split out of [Juno31/imu-daq](https://github.com/Juno31/imu-daq) on 2026-12-08 with its history
+(folder `imu_wireless/` there, as of main `6582fdf`); pull request numbers in older commit messages are written as
+`Juno31/imu-daq#N`. The first, wired system (NI USB-6363, MyoWare EMG; "the IMU DAQ GUI" in this text and in code
+comments) stays in that repository.
+
+**Contents:** [How to start with Claude](#how-to-start-with-claude) · [Quick start](#quick-start) ·
+[Folder map](#folder-map) · [Wiring](#wiring) · [Firmware](#firmware-once-per-board-arduino-ide-2) ([hardware reset](#hardware-reset),
 [after an IMU restart](#after-an-imu-restart-heading-check), [USB dongle](#usb-dongle-esp-now), [I2C budget](#i2c-budget-six-imus)) ·
 [Run the GUI](#run-the-gui) ([connection check](#connection-check-step-1), [spine view](#spine-view),
 [what a recording contains](#what-a-recording-contains), [Settings](#settings--in-the-top-bar-key-s),
@@ -26,6 +33,68 @@ dongle. The GUI on the PC plots them live, starts and stops the recordings, and 
 
 The bridge offers both links at the same time: WiFi as before, and ESP-NOW to a **USB dongle** on the PC
 (see [USB dongle](#usb-dongle-esp-now)). With the dongle the PC's own WiFi stays free, e.g. for the internet.
+
+## How to start with Claude
+
+The project was built with [Claude Code](https://code.claude.com/docs), and the quickest way into it is to ask Claude.
+[CLAUDE.md](CLAUDE.md) at the top of the repository is the project description written for Claude: what the project
+is, where everything is, how to run and test it, and the rules of the project. Claude Code reads it by itself at the
+start of every session, so you do not have to explain the project first.
+
+1. Install Claude Code (terminal, desktop app, IDE extension or web: see the link above).
+2. Get the code: `git clone https://github.com/Juno31/imu_wireless.git`
+3. Open the folder with Claude: in a terminal, `cd imu_wireless`, then `claude`.
+4. Ask. Examples that work without any hardware:
+
+   | To … | Ask Claude |
+   |---|---|
+   | get an overview | "Read CLAUDE.md and the README and explain how a recording goes from the IMUs to the files on the PC." |
+   | see the GUI | "Start the GUI with the board simulator and tell me what each of the six steps does." |
+   | understand the data | "Which files does a task trial write, and which columns hold the joint angles?" |
+   | check a method | "How is the heading restored after an IMU restart, and what does the method assume? Show me the code and the tests." |
+   | change something | "Add … to the Task recording page. Write the test first, then run the simulator and show me the result." |
+   | review the state | "Run the tests and tell me which failures are new compared with the list in CLAUDE.md." |
+
+5. With hardware: Claude can compile and upload firmware with `arduino-cli` and start the GUI on the lab PC. It
+   cannot see the hardware, so tell it what the board and the GUI show (Claude then reads the GUI log and the
+   recording's files). The documentation says for each feature whether it was tested on the hardware or only on the
+   simulator.
+
+When a change alters how the system is used or built, ask Claude to update this README and `CLAUDE.md` in the same
+change, so the description Claude reads stays true.
+
+## Quick start
+
+Windows, Python 3.10 to 3.12 (tested on 3.11). No hardware is needed with the simulator.
+
+```
+setup.bat          once: Python packages and the "IMU Record" desktop shortcut
+start.bat          the GUI with the hardware
+start.bat --sim    the GUI with the board simulator
+```
+
+Add `--sim-delsys` for a simulated Trigno base and `--sim-gopro 2` for two simulated cameras. On another operating
+system the simulator also runs with `python host/server.py --sim` (the Delsys Trigno Control Utility itself is
+Windows only). Recordings are written to `data/` in the top folder (another place: `start.bat --data D:\recordings`).
+`data/` is not in the repository: it holds participants' data.
+
+![Overall wiring of the wireless spine IMU system: PC, Trigno base, GoPro cameras, USB dongle, XIAO ESP32-S3 bridge, Teensy 4.1, two muxes and six IMUs](docs/system_diagram/system_diagram.png)
+
+Vector version and generator: [docs/system_diagram/](docs/system_diagram/). Items marked † in the drawing are not
+confirmed by the repository.
+
+## Folder map
+
+| Path | Content |
+|---|---|
+| `CLAUDE.md` | the project description for Claude (see above) |
+| `firmware/` | `teensy_imu_wifi` (Teensy 4.1: IMUs, SD card), `esp32_wifi_bridge` (XIAO ESP32-S3: WiFi + ESP-NOW), `esp32_espnow_dongle` (XIAO ESP32-C3 on the PC) |
+| `host/` | Python server (`server.py`), link, recorder, calibration, EMG, GoPro, simulators (`sim_*.py`), browser GUI (`static/`), tests (`tests/`) |
+| `tools/` | command-line tools: tap synchronisation for video and EMG, hardware checks, restart report, GUI themes |
+| `hardware/` | wiring drawing (`wiring.html`, `gen_wiring.py`; its drawing helpers in `wiring/`), KiCad schematic, housings and enclosure (generator scripts and printable files) |
+| `hardware/dimension/` | manufacturers' dimension drawings and CAD files of the boards, with sources (`sources.json`; README in Korean) |
+| `docs/system_diagram/` | the system drawing above (SVG, PNG, generator) |
+| `setup.bat`, `start.bat`, `make_shortcut.ps1`, `requirements.txt` | set-up and start on Windows |
 
 ## Wiring
 
@@ -301,7 +370,7 @@ transfer at once.
 
 ## Run the GUI
 
-Double-click **`start.bat`** (Python from the `daq` conda env or `.venv`, as for the main GUI). Use
+Double-click **`start.bat`** (Python from `.venv` in this folder, then the `daq` conda env, then the PATH). Use
 `start.bat --sim` to try everything with the **board simulator** (no hardware needed; `--sim-jig` puts its IMUs in a jig that rests on its 6 faces during a six-face recording). The simulator stands still
 for 8 s, then bends for 8 s, and `--sim-drop 0.02` loses 2 % of the frames on the "WiFi". The GUI needs only the
 Python standard library; pyserial is needed only for the USB connection.
@@ -328,7 +397,7 @@ gyroscope only), so the step is hidden. The page is still in `index.html` (`data
 If the server is not running, the browser page shows *Server offline*. Only one server runs at a time; a second
 start just opens the browser.
 
-Tests (no hardware, standard library only): `python -m unittest discover -s host/tests -v` from `imu_wireless/`.
+Tests (no hardware, standard library only): `python -m unittest discover -s host/tests -v` from the top folder.
 They feed packets built as the firmware builds them through the link parser into the server and check `imu.csv`.
 
 ### Connection check (step 1)
@@ -434,7 +503,7 @@ heading is good enough to use: steel and electronics bend the field indoors, by 
 
 ### GoPro cameras (USB)
 
-`host/gopro.py` is the IMU DAQ GUI's module (`host/gopro.py` at the repository root), USB only here. HERO9 Black and
+`host/gopro.py` is the IMU DAQ GUI's module (`host/gopro.py` in Juno31/imu-daq), USB only here. HERO9 Black and
 newer (Open GoPro; written for the HERO13 Black; used with three cameras on 2026-12-07, when a start refused with HTTP 500 led to the retry in `gopro.py`; tested against the simulator `host/sim_gopro.py`). On each camera: *Preferences → Connections → USB Connection → GoPro
 Connect*, and *Auto Power Down → Never*: over USB a camera cannot be switched on or woken up. Each camera on USB-C is
 its own network adapter; the camera is at `172.2X.1YZ.51:8080` (X Y Z = last three digits of its serial number) and is
@@ -550,7 +619,7 @@ external start / stop is the hardware Trigger Module). Used with the lab's Trign
 
 ## Command-line tools
 
-Run from `imu_wireless/`. The tools with options list them with `--help`; the two hardware tests take the Teensy's COM port
+Run from the top folder. The tools with options list them with `--help`; the two hardware tests take the Teensy's COM port
 (`python tools/i2c_cable_test.py COM5`; close the GUI first) and explain themselves at the top of the file.
 
 | Tool | Use |

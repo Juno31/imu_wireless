@@ -5,7 +5,7 @@
 //   - ESP-NOW: to the USB dongle on the PC (XIAO ESP32-C3, esp32_espnow_dongle). The PC needs no WiFi for it.
 //  Both are on at the same time; nothing to switch. See ESP-NOW below.
 //
-//  WIRING (pin-level drawing: imu_wireless/hardware/wiring.html)
+//  WIRING (pin-level drawing: hardware/wiring.html)
 //   XIAO D7 (RX, GPIO44) <- Teensy pin 8 (TX2) | XIAO D6 (TX, GPIO43) -> Teensy pin 7 (RX2)
 //   D6 / D7 are also the ESP32's UART0: at power-up the chip prints its boot log on D6. The Teensy ignores it,
 //   because it takes commands only as 'C' packets with a checksum.

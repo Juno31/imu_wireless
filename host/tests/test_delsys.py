@@ -28,7 +28,7 @@
   D8  tools/emg_sync.py: on a synthetic trial with a known IMU <-> EMG offset and a tap in both, the tap offset is
       within the tap accuracy (10 ms + 3.4 ms) of the truth and inside the timestamp window (error_ms 0)
 
-    python -m unittest discover -s host/tests -v        (from imu_wireless/; standard library only)
+    python -m unittest discover -s host/tests -v        (from the top folder; standard library only)
 """
 import csv
 import json

@@ -16,7 +16,7 @@ magnetometer) and the magnetic field recorded next to the game rotation vector, 
   G8  an excluded IMU has no columns in mag.csv
   G9  an 'M' packet that arrives after later frames (dongle) is still written, by its frame number
 
-    python -m unittest host.tests.test_mag -v        (from imu_wireless/; standard library only)
+    python -m unittest host.tests.test_mag -v        (from the top folder; standard library only)
 """
 import csv
 import json
