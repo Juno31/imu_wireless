@@ -36,7 +36,7 @@ from test_gopro import wait_for  # noqa: E402
 
 class H1_Parse(unittest.TestCase):
     def test_parse(self):
-        out = ('﻿{"ok":true,"state":"On","ssid":"연구실-핫스팟","passphrase":"00000000","band":"FiveGigahertz",'
+        out = ('\ufeff{"ok":true,"state":"On","ssid":"연구실-핫스팟","passphrase":"00000000","band":"FiveGigahertz",'
                '"clients":3,"max_clients":8,"timeout":false,"started":false,"kept_on":false,"error":""}\r\n')
         d = hotspot.parse(out.encode("utf-8"))
         self.assertTrue(d["ok"] and d["available"])
