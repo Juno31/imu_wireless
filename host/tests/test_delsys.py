@@ -323,6 +323,20 @@ class EmgWithRecordings(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.app.emg.set_cfg({"host": "bad host"})
 
+    def test_host_is_checked(self):
+        # 2026-12-11: "127.0.0.1s" was saved and Connect failed with "getaddrinfo failed"
+        for bad in ("127.0.0.1s", "127.0.0.256", "1.2.3", "", "lab pc", "lab_pc", "-lab", "::1x", "a..b"):
+            with self.assertRaises(ValueError, msg=bad):
+                self.app.emg.set_cfg({"host": bad})
+        for good in ("127.0.0.1", " 127.0.0.1 ", "localhost", "::1", "192.168.0.20", "LAB-PC", "lab-pc.local"):
+            self.app.emg.set_cfg({"host": good})
+            self.assertEqual(self.app.emg.cfg["host"], good.strip())
+        self.app.emg.cfg["host"] = "127.0.0.1s"          # a slip saved by an older version
+        with self.assertRaises(RuntimeError):
+            self.app.emg.connect()
+        self.assertIn("not a valid IP address", self.app.emg.error)
+        self.app.emg.cfg["host"] = "127.0.0.1"
+
 
 def free_base_port():
     """A port P with P, P + 3 and P + 4 free (the simulator's command / EMG / AUX ports)."""
