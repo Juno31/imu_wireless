@@ -40,8 +40,8 @@ Step 1 - Git. Run: git --version
   Then close PowerShell, open a new one, and run git --version again.
 
 Step 2 - Python. Run: cmd /c where conda
-  a) If it prints a path ending in conda.bat or conda.exe: setup will create the conda environment "daq" from
-     environment.yml (or bring an existing "daq" up to it). Skip to step 3.
+  a) If it prints a path ending in conda.bat or conda.exe: setup will create the conda environment "imu-record"
+     from environment.yml (or bring an existing "imu-record" up to it). Skip to step 3.
   b) If it prints nothing: run py -3.11 --version
      If that fails: winget install --id Python.Python.3.11 -e --source winget
      Then open a new PowerShell and run py -3.11 --version again (it must print Python 3.11.x).
@@ -59,7 +59,7 @@ Step 4 - Install. Only if step 2 was b) (no conda), first make the Python enviro
   cd "$dir"; py -3.11 -m venv .venv
   Then, in both cases:
   cd "$dir"; cmd /c "setup.bat --no-pause"
-  setup.bat installs the Python packages with the versions fixed in the folder (conda environment "daq" from
+  setup.bat installs the Python packages with the versions fixed in the folder (conda environment "imu-record" from
   environment.yml, or .venv in the folder from requirements.txt) and makes the desktop shortcut "IMU Record".
   The last line must be: Done. Double-click "IMU Record" on the desktop ...
   Only if I say I want markerless pose from the videos (Video pose in Data review) and conda is installed, run
@@ -68,7 +68,7 @@ Step 4 - Install. Only if step 2 was b) (no conda), first make the Python enviro
 
 Step 5 - Check the install.
   Set the Python to check:
-    with conda: $py = (cmd /c conda run -n daq python -c "import sys; print(sys.executable)" | Where-Object { $_.Trim() } | Select-Object -Last 1).Trim()
+    with conda: $py = (cmd /c conda run -n imu-record python -c "import sys; print(sys.executable)" | Where-Object { $_.Trim() } | Select-Object -Last 1).Trim()
     without:    $py = Join-Path $dir '.venv\Scripts\python.exe'
   & $py -c "import numpy, pandas, serial, imageio_ffmpeg, bleak; print('packages ok')"
   If a package is missing, run setup.bat again (step 4) and check again; if it is still missing, stop and show me
@@ -96,7 +96,7 @@ When everything passed, tell me exactly this:
    3.11).
 2. In a terminal on the Desktop: `git clone https://github.com/Juno31/imu_wireless.git`
 3. In the new `imu_wireless` folder, double-click **`setup.bat`**. With conda on the PATH it creates the conda
-   environment `daq` from [environment.yml](environment.yml) (or brings an existing `daq` up to the file; packages
+   environment `imu-record` from [environment.yml](environment.yml) (or brings an existing `imu-record` up to the file; packages
    are never removed); otherwise it makes `.venv` in the folder from [requirements.txt](requirements.txt) (same
    versions). It also makes the desktop shortcut **IMU Record** ([make_shortcut.ps1](make_shortcut.ps1)).
    `setup.bat --pose` also makes the conda environment `imu_pose` from [environment-pose.yml](environment-pose.yml),

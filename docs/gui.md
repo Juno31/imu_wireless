@@ -4,7 +4,7 @@ How the recording program works, step by step, and what it writes. Back to the [
 
 ## Run the GUI
 
-Double-click **`start.bat`** (Python from `.venv` in this folder, then the `daq` conda env, then the PATH). Use
+Double-click **`start.bat`** (Python from `.venv` in this folder, then the conda env `imu-record`, then the older env `daq`, then the PATH). Use
 `start.bat --sim` to try everything with the **board simulator** (no hardware needed; `--sim-jig` puts its IMUs in a jig that rests on its 6 faces during a six-face recording). The simulator stands still
 for 8 s, then bends for 8 s, and `--sim-drop 0.02` loses 2 % of the frames on the "WiFi". The GUI needs only the
 Python standard library plus numpy and pandas; pyserial is needed only for the USB connection. The packages and

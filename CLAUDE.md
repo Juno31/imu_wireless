@@ -50,13 +50,13 @@ python host/server.py --sim --no-browser      any system (from the repository's 
 More simulator switches: `--sim-delsys` (`--sim-emg-sensors N`: N paired sensors, default 4), `--sim-gopro N` (`--sim-gopro-wifi`: as WiFi cameras), `--sim-jig`, `--sim-dongle`, `--sim-drop 0.02`,
 `--sim-fault imu:T7,busB` (see `sim_board.py`). The server needs only the Python standard library plus numpy and
 pandas; pyserial for USB, `imageio-ffmpeg` for the Review video copies, `bleak` for the GoPro WiFi setup.
-**Dependencies live in `environment.yml`** (conda env `daq`, exact versions from the lab PC) and, for a setup without
+**Dependencies live in `environment.yml`** (conda env `imu-record`, exact versions from the lab PC) and, for a setup without
 conda, in `requirements.txt` (same pins); `environment-pose.yml` is the separate conda env `imu_pose` for Video pose
 (`setup.bat --pose`). A new package goes into these files with its version, never into a pip call at run time.
-`setup.bat` creates `daq` or runs `conda env update` on it (never `--prune`: on the lab PC the env is shared with the
-wired IMU DAQ GUI). `start.bat` takes Python from `.venv` in the top
-folder, then the conda env `daq` (user-folder miniconda3 / anaconda3, then wherever `conda run` finds it), then
-the PATH. `setup.bat --no-pause` is the unattended form used by the ChatGPT setup prompt in the README; change the
+`setup.bat` creates `imu-record` or runs `conda env update` on it (never `--prune`). Until 2026-12-12 the GUI ran
+in the env `daq` of the wired IMU DAQ GUI; `start.bat` still falls back to it. `start.bat` takes Python from `.venv` in the top
+folder, then the conda env `imu-record`, then the older `daq` (each: user-folder miniconda3 / anaconda3, then
+wherever `conda run` finds it), then the PATH. `setup.bat --no-pause` is the unattended form used by the ChatGPT setup prompt in the README; change the
 prompt when setup.bat, start.bat, make_shortcut.ps1, environment*.yml or requirements.txt change.
 
 The running server keeps the Python code it started with: after a Python change, the server window must be closed
