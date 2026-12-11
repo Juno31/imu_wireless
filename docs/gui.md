@@ -467,8 +467,15 @@ found from the PC's own address on that network, no setup. Press *Connect* in Se
   filling; 2 cameras only: MPJPE 9.9 mm; standing still refused; cameras on one line fail the checks; segment lengths
   within 0.4 % with either scale; vertical within 0.2°. The synthetic cameras stand at different heights, which makes
   the focal length identifiable; cameras at one height with level optical axes are a known weak case. Run on the
-  simulator through the Review page. **Not verified yet:** any real recording (no S999 trial with a person in view
-  of the cameras yet), accuracy against a board calibration or OptiTrack, run time on juno.
+  simulator through the Review page. **Real recordings (2026-12-12, run in the cloud container on keypoints made on
+  juno): both FAILED the checks.** S999_lifting_trial05 (3 HERO13, 7.4 s, lifting in place, no walk): focal range
+  search flat (3.4 to 4.6 px over 500 to 3000 px), estimate 2500 to 2940 px, shoulder-width variability 26 %; with
+  the focal fixed at 967 px (GoPro HERO13 manual p. 119: Linear = 19 mm equivalent, converted on the image
+  diagonal, an assumption) still 5.3 px median reprojection and 25 % shoulder-width variability. A two-camera clip
+  (1280 × 720, 30 fps, 33 s, unknown cameras): 0.94 px median reprojection, focal 577 ± 16 px, but shoulder-width
+  variability 11 % (limit 5 %). Left/right keypoint swaps were tested as a cause and ruled out for the S999 trial.
+  **Not verified yet:** a recording with the participant walking through the capture area, accuracy against a board
+  calibration or OptiTrack, run time on juno (cloud CPU: 4 to 12 min per run).
 - **Without a camera:** `start.bat --sim --sim-gopro 2` adds two simulated cameras (`host/sim_gopro.py`);
   `--sim-gopro-mp4 FILE` makes them record a real MP4 (to try the player); `--sim-gopro-wifi` makes them WiFi cameras
   that are not set up yet (any network name, password `simwifi`) with a simulated hotspot `SIM-HOTSPOT` (off at

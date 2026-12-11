@@ -585,8 +585,11 @@ def bundle_adjust(cams, obs, X0, cfg=None, ref=0, scale_pair=None, consecutive=N
         m = ob_cam == j
         if m.any():
             e = np.linalg.norm(project(X[ob[m, 0], ob[m, 1]], out[j]) - ob_uv[m], axis=1)
-            rep[j] = {"rmse_px": float(np.sqrt(np.mean(e ** 2))), "median_px": float(np.median(e)),
-                      "observations": int(m.sum())}
+            bad = ~np.isfinite(e)            # a point that ended behind this camera projects to NaN
+            e = e[~bad]                      # (real S999 trial, 2026-12-12: the median was NaN and the check empty)
+            rep[j] = {"rmse_px": float(np.sqrt(np.mean(e ** 2))) if len(e) else None,
+                      "median_px": float(np.median(e)) if len(e) else None,
+                      "observations": int(m.sum()), "not_projectable": int(bad.sum())}
     report = {"cost_start": float(0.5 * np.sum(r0 ** 2)), "cost_end": float(sol.cost), "nfev": int(sol.nfev),
               "status": int(sol.status), "points": npt, "observations": int(len(ob)), "reprojection": rep,
               "scale_pair": list(scale_pair)}
