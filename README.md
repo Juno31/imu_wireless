@@ -63,7 +63,7 @@ Step 4 - Install. Only if step 2 was b) (no conda), first make the Python enviro
 
 Step 5 - Check the install.
   Set the Python to check:
-    with conda: $py = (cmd /c conda run -n daq python -c "import sys; print(sys.executable)" | Select-Object -Last 1).Trim()
+    with conda: $py = (cmd /c conda run -n daq python -c "import sys; print(sys.executable)" | Where-Object { $_.Trim() } | Select-Object -Last 1).Trim()
     without:    $py = Join-Path $dir '.venv\Scripts\python.exe'
   & $py -c "import numpy, pandas, serial, imageio_ffmpeg; print('packages ok')"
   If requirements.txt in the folder lists bleak (GoPro WiFi setup), also run:
