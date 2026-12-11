@@ -251,7 +251,7 @@ def _load(root):
 
 
 def list_participants(root):
-    """All participants (sheet rows, newest session first) plus their recordings found in the data folder."""
+    """All participants (sheet rows, by Subject ID: lowest number first) plus their recordings found in the data folder."""
     err = None
     try:
         headers, rows = _load(root)
@@ -277,8 +277,17 @@ def list_participants(root):
         d["recent"] = sorted(r.get("items", []), key=lambda x: -x["mtime"])[:30]
         last = max([str(d.get("last_session") or "")] + d["recording_dates"])
         d["last_seen"] = last
-    items.sort(key=lambda d: (d["last_seen"], d["subject"]), reverse=True)
+    items.sort(key=lambda d: subject_order(d["subject"]))
     return {"items": items, "file": path_of(root), "error": err}
+
+
+def subject_order(subject):
+    """Sort key for Subject IDs: by number, lowest first (S015 < S016 < S998 < S999 < S1000), letters compared
+    without case; IDs with no digit at all (MAGTEST) after the numbered ones, alphabetically. The step 2 list was
+    sorted by last session until 2026-12-11; the user asked for the subject ID order instead."""
+    s = str(subject or "").strip()
+    parts = tuple((0, int(t), "") if t.isdigit() else (1, 0, t.lower()) for t in re.split(r"(\d+)", s) if t)
+    return (0 if any(c.isdigit() for c in s) else 1, parts, s)
 
 
 def next_subject_id(items, prefix="sub"):
