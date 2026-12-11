@@ -631,7 +631,11 @@
       <h3 class="gpsub">WiFi setup <span class="hint">once per camera and network · over Bluetooth</span></h3>
       <div class="grid2">
         <label class="f-host" title="Name (SSID) of the WiFi network the cameras join. Use a 5 GHz network: the IMU radio uses 2.4 GHz">Network<input id="gpSsid" class="mono" type="text" name="gp-wifi-network" autocomplete="off" spellcheck="false" placeholder="SSID" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></label>
-        <label class="f-host" title="Sent to the cameras over Bluetooth only; not saved on this PC">WiFi key<input id="gpPass" class="mono masked" type="text" name="gp-wifi-key" autocomplete="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></label>
+        <label class="f-host" title="Sent to the cameras over Bluetooth and saved on this PC (settings.json) once a camera joined with it; empty = the saved key">WiFi key<input id="gpPass" class="mono masked" type="text" name="gp-wifi-key" autocomplete="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></label>
+      </div>
+      <div class="camrow" id="gpHotspot" style="margin: 8px 0"><i></i><b>Hotspot</b><span id="gpHotspotText">—</span><button class="btn small ghost" id="btnGpHotspot" style="display: none; margin-left: auto" title="Use this PC's Windows mobile hotspot as the cameras' network again (name and key read from Windows)">Use hotspot</button></div>
+      <div class="row wrap">
+        <label class="switch" title="With the GUI's start and every minute while a set-up camera does not answer: look for cameras over Bluetooth and join each one that is not reachable over WiFi to the saved network (never during a recording)"><input type="checkbox" id="gpAuto"><span></span> Connect automatically</label>
       </div>
       <div class="row wrap">
         <button class="btn small" id="btnGpSetup" title="Find every switched-on camera over Bluetooth, join it to this network and keep its certificate and credentials on this PC">Set up cameras</button>
@@ -640,7 +644,10 @@
       <div class="camlist" id="gpSetupList"></div>
       <p class="note">Before the setup: cameras on and near this PC; a camera that was never connected to this PC in
         pairing mode (Connections → Connect Device → Quik App). The cameras remember the network after a restart, so
-        the setup is needed again only for a new network or a new camera. Over WiFi the cameras run on their batteries.</p>
+        the setup is needed again only for a new network or a new camera. Over WiFi the cameras run on their batteries.
+        With this PC's mobile hotspot the GUI takes the network name and key from Windows, keeps the hotspot on
+        (Windows' power saving would turn it off 5 min after the last device) and, with Connect automatically,
+        joins cameras over Bluetooth by itself.</p>
     </div>
     <h3 class="gpsub">Video settings <span class="hint">same on all cameras · kept and re-applied when a camera connects</span></h3>
     <div class="grid2" id="gpVideo"></div>

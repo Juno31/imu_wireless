@@ -419,9 +419,22 @@ class GoProRig:
         if self.cfg.get("transport") not in ("usb", "cohn"):
             self.cfg["transport"] = "usb"
         co = self.cfg.get("cohn") if isinstance(self.cfg.get("cohn"), dict) else {}
-        self.cfg["cohn"] = {"ssid": str(co.get("ssid") or ""), "cams": dict(co.get("cams") or {})}
+        # password: the WiFi key, kept so that cameras can be (re)joined without asking (user, 2026-12-11: "save the
+        # mobile hotspot network name and WiFi key"); settings.json only, never sent to the page (public_cfg).
+        # source: "hotspot" = the network follows this PC's Windows mobile hotspot (hotspot.py), "manual" = typed in
+        # the GUI, "" = saved before 2026-12-11 (treated like "hotspot" once a hotspot is found).
+        self.cfg["cohn"] = {"ssid": str(co.get("ssid") or ""), "cams": dict(co.get("cams") or {}),
+                            "password": str(co.get("password") or ""),
+                            "source": co.get("source") if co.get("source") in ("hotspot", "manual") else ""}
+        self.cfg["auto"] = bool(self.cfg.get("auto", True))
         self.cohn_ble = None                # module with scan() / provision() (gopro_cohn; the simulator sets its own)
         self.cohn_job = None                # WiFi setup in progress or last result, for the GUI
+        self.hotspot = None                 # object with query(start, keep_on) (hotspot.py; server sets it on Windows)
+        self.hot = None                     # last hotspot status without the key (hotspot.public), for the GUI
+        self.hot_every_s = 30.0             # hotspot check interval (lab choice: a camera waits at most this long)
+        self.auto_every_s = 60.0            # Bluetooth rescan interval while a set-up camera is unreachable (lab choice)
+        self._hot_t = self._auto_t = 0.0
+        self._auto_errs = {}                # camera -> last automatic setup error (logged once per new text)
         self.on_cfg = None                  # called with the cfg after the WiFi setup changed it (server: save)
         self.ble_names = {}                 # BLE address -> advertised name
         self.cams = {}                      # ip -> GoPro
@@ -442,6 +455,7 @@ class GoProRig:
         self.want = False                   # connect only after the GUI's Connect (or Pair) button
         self.on_copied = None               # called (trial folder, file name) after each file copied into video/
         threading.Thread(target=self._poller, name="gopro-poll", daemon=True).start()
+        threading.Thread(target=self._auto, name="gopro-auto", daemon=True).start()
 
     # ---------------- discovery / polling ----------------
     def name_of(self, cam):
@@ -1047,7 +1061,7 @@ class GoProRig:
 
     # ---------------- settings / view ----------------
     def set_cfg(self, cfg):
-        for k in ("enabled", "download", "require"):
+        for k in ("enabled", "download", "require", "auto"):
             if k in cfg:
                 self.cfg[k] = bool(cfg[k])
         t = cfg.get("transport")
@@ -1059,7 +1073,9 @@ class GoProRig:
             self.cfg["transport"] = t
             self.want, self.action, self._reset = False, "", True
         if isinstance(cfg.get("cohn"), dict) and "ssid" in cfg["cohn"]:
-            self.cfg["cohn"]["ssid"] = str(cfg["cohn"]["ssid"]).strip()[:32]
+            self._set_network(cfg["cohn"]["ssid"])
+        if isinstance(cfg.get("cohn"), dict) and cfg["cohn"].get("source") == "hotspot":
+            self.cfg["cohn"]["source"], self._hot_t = "hotspot", 0.0     # follow the hotspot again (next check)
         if "names" in cfg and isinstance(cfg["names"], dict):
             self.cfg["names"] = {str(k): str(v).strip()[:20] for k, v in cfg["names"].items() if str(v).strip()}
         if "manual_ips" in cfg:
@@ -1071,7 +1087,7 @@ class GoProRig:
         only needs to know which cameras are set up)."""
         c = dict(self.cfg)
         co = self.cfg["cohn"]
-        c["cohn"] = {"ssid": co["ssid"],
+        c["cohn"] = {"ssid": co["ssid"], "source": co["source"], "has_password": bool(co["password"]),
                      "cams": [{"name": k, "ip": v.get("ip", ""), "ssid": v.get("ssid", ""), "mhz": v.get("mhz"), "mhz_all": v.get("mhz_all"),
                                "serial": v.get("serial", ""), "when": v.get("when", "")}
                               for k, v in sorted(co["cams"].items())]}
@@ -1080,44 +1096,83 @@ class GoProRig:
     def snapshot(self):
         return {"cfg": self.public_cfg(), "cams": self.snapshot_cams(), "recording": bool(self.rec),
                 "action": self.action, "connected": self.want, "link": self.link_name,
-                "setup": self.cohn_job, "video": self.video_view()}
+                "setup": self.cohn_job, "video": self.video_view(), "hotspot": self.hot}
 
-    # ---------------- WiFi (COHN) setup, from the GUI ----------------
+    # ---------------- WiFi (COHN) setup, from the GUI or automatic ----------------
+    def _set_network(self, ssid):
+        """The network the cameras join. A name other than the hotspot's is the user's own choice ("manual"); a new
+        name drops the saved key (it is saved again once a camera joined with the key given)."""
+        ssid = str(ssid or "").strip()[:32]
+        co = self.cfg["cohn"]
+        if ssid and self.hot and self.hot.get("ssid") == ssid:
+            co["source"] = "hotspot"
+        elif ssid and ssid != co["ssid"]:
+            co["source"] = "manual"
+        if ssid != co["ssid"]:
+            co["password"] = ""
+        co["ssid"] = ssid
+
     def cohn_setup(self, ssid, password, renew=False):
         """Bring every camera that advertises over Bluetooth onto the WiFi network `ssid` and keep what is needed to
-        reach it there (gopro_cohn.py). Runs in the background; snapshot()["setup"] shows the progress. The WiFi
-        password goes to the cameras only and is not saved here."""
+        reach it there (gopro_cohn.py). Runs in the background; snapshot()["setup"] shows the progress. An empty
+        password means the saved one. The key is saved (settings.json) once a camera joined with it."""
         ssid = str(ssid or "").strip()
         if not ssid:
             raise RuntimeError("give the name of the WiFi network (SSID)")
+        if not password and ssid == self.cfg["cohn"]["ssid"]:
+            password = self.cfg["cohn"]["password"]
+        return self._start_job(ssid, str(password or ""), bool(renew), auto=False)
+
+    def _start_job(self, ssid, password, renew, auto):
         if self.rec:
             raise RuntimeError("stop the recording first")
         if self.cohn_job and self.cohn_job.get("running"):
             raise RuntimeError("the WiFi setup is already running")
-        self.cfg["cohn"]["ssid"] = ssid
-        self.cohn_job = {"running": True, "ssid": ssid, "phase": "looking for cameras over Bluetooth", "cams": {},
-                         "error": "", "t0": time.time()}
-        threading.Thread(target=self._cohn_setup, args=(ssid, str(password or ""), bool(renew)),
+        if not auto:
+            self._set_network(ssid)
+        self.cohn_job = {"running": True, "ssid": ssid, "auto": auto, "cams": {}, "error": "", "t0": time.time(),
+                         "phase": "looking for cameras over Bluetooth"}
+        threading.Thread(target=self._cohn_setup, args=(ssid, password, renew, auto),
                          name="gopro-cohn-setup", daemon=True).start()
         return self.cohn_job
 
-    def _cohn_setup(self, ssid, password, renew):
+    def _online_names(self):
+        """Set-up cameras (by their Bluetooth name) that answer over WiFi now."""
+        ips = {c.ip for c in self.online()}
+        return {n for n, c in self.cfg["cohn"]["cams"].items() if c.get("ip") in ips}
+
+    def _cohn_setup(self, ssid, password, renew, auto=False):
         job = self.cohn_job
         try:
             ble = self.cohn_ble
             if ble is None:
                 import gopro_cohn as ble
+            if self.hotspot and self.hot and self.hot.get("ssid") == ssid and self.hot.get("state") != "On":
+                self._hotspot_check(force=True)  # the cameras can only join a hotspot that is on
             found = ble.scan(10.0)
+            if auto:                            # cameras already reachable over WiFi are left alone
+                skip = self._online_names()
+                found = [(a, n) for a, n in found if n not in skip]
             if not found:
+                if auto:
+                    job["phase"] = "no camera to connect found over Bluetooth"
+                    return
                 raise RuntimeError("no camera found over Bluetooth: switch the cameras on; a camera that was never "
                                    "connected to this PC must be in pairing mode (Connections > Connect Device > "
                                    "Quik App)")
             job["cams"] = {name: {"state": "waiting", "text": ""} for _a, name in found}
             job["phase"] = f"setting up {len(found)} camera(s)"
-            self.log("info", f"WiFi setup for '{ssid}': found {', '.join(n for _a, n in found)}", "gopro")
-            done = 0
+            self.log("info", ("GoPro automatic connect" if auto else "WiFi setup")
+                     + f" for '{ssid}': found {', '.join(n for _a, n in found)} over Bluetooth", "gopro")
+            done, changed = 0, []
             for addr, name in found:            # one after the other: one Bluetooth adapter
                 row = job["cams"][name]
+                if self.rec or self._stop:      # a recording started meanwhile: no Bluetooth work during it
+                    row.update(state="error", text="skipped: recording")
+                    continue
+                if auto and name in self._online_names():
+                    row.update(state="done", text="reachable over WiFi")
+                    continue
                 row.update(state="working", text="connecting over Bluetooth")
 
                 def note(text, row=row):
@@ -1129,26 +1184,99 @@ class GoProRig:
                     for k in ("serial", "mhz", "mhz_all"):  # a camera already on the network skips the scan
                         if c.get(k) is None and old.get(k) is not None:
                             c[k] = old[k]
+                    if any(old.get(k) != c.get(k) for k in ("ip", "username", "password", "cert")):
+                        changed.append((old.get("ip"), c["ip"]))
                     self.cfg["cohn"]["cams"][name] = c
+                    if password and (self.cfg["cohn"]["ssid"] == ssid or not self.cfg["cohn"]["ssid"]):
+                        self.cfg["cohn"]["password"] = password      # it worked: keep the key
                     band = (f", network seen on {' and '.join(map(str, c['mhz_all']))} MHz (the camera picks the band)"
                             if len(c.get("mhz_all") or []) > 1 else f", {c['mhz']} MHz" if c.get("mhz") else "")
+                    moved = f" (was {old['ip']})" if old.get("ip") and old["ip"] != c["ip"] else ""
                     row.update(state="done", text=f"on '{c.get('ssid') or ssid}' at {c['ip']}{band}")
-                    self.log("info", f"{name}: on WiFi '{c.get('ssid') or ssid}' at {c['ip']}{band}", "gopro")
+                    self.log("info", f"{name}: on WiFi '{c.get('ssid') or ssid}' at {c['ip']}{moved}{band}", "gopro")
+                    self._auto_errs.pop(name, None)
                     done += 1
                     if self.on_cfg:
                         self.on_cfg(self.cfg)
                 except Exception as e:
                     row.update(state="error", text=_err(e))
-                    self.log("warn", f"{name}: WiFi setup failed: {_err(e)}", "gopro")
-            job["phase"] = f"{done} of {len(found)} camera(s) set up"
+                    if not auto or self._auto_errs.get(name) != _err(e):   # automatic retries: each new reason once
+                        self.log("warn", f"{name}: {'automatic connect' if auto else 'WiFi setup'} failed: {_err(e)}",
+                                 "gopro")
+                    if auto:
+                        self._auto_errs[name] = _err(e)
+            job["phase"] = f"{done} of {len(found)} camera(s) " + ("connected" if auto else "set up")
             if done and self.cohn:              # fresh addresses / credentials: connect with them
-                self.want, self.action, self._reset = True, "connect", True
+                with self.lock:                 # only the cameras that changed are dropped and made again
+                    for old_ip, new_ip in changed:
+                        for ip in {old_ip, new_ip}:
+                            cam = self.cams.pop(ip, None) if ip else None
+                            if cam is not None and hasattr(cam, "close"):
+                                cam.close()
+                self.want, self.action = True, "connect"
         except Exception as e:
             job["error"] = _err(e)
             job["phase"] = "failed"
             self.log("warn", f"WiFi setup: {job['error']}", "gopro")
         finally:
             job["running"] = False
+
+    # ---------------- automatic: hotspot on, network saved, unreachable cameras joined over Bluetooth ----------------
+    def _hotspot_check(self, force=False):
+        """Read this PC's mobile hotspot; adopt its name and key as the cameras' network (first start, or when the
+        network follows the hotspot); keep it on (power saving off, start it when off)."""
+        co = self.cfg["cohn"]
+        follow = co["source"] != "manual"
+        keep = follow and self.cfg.get("enabled") and self.cohn
+        prev = self.hot or {}
+        d = self.hotspot.query(start=bool(keep), keep_on=bool(keep))
+        import hotspot as _hs
+        self.hot = dict(_hs.public(d), t=time.time())
+        if not d.get("available"):
+            if prev.get("available") is not False or prev.get("error") != d.get("error"):
+                self.log("info", f"Windows mobile hotspot not available: {d.get('error') or 'unknown'}", "gopro")
+            return d
+        if d.get("kept_on"):
+            self.log("info", "Windows mobile hotspot: power saving switched off, so it stays on without devices "
+                             "(Windows turns it off 5 min after the last device otherwise)", "gopro")
+        if d.get("started"):
+            self.log("info", f"Windows mobile hotspot '{d.get('ssid')}' was off: turned on", "gopro")
+        if d.get("error") and d.get("error") != prev.get("error"):
+            self.log("warn", f"Windows mobile hotspot: {d['error']}", "gopro")
+        ssid, key = d.get("ssid") or "", d.get("passphrase") or ""
+        if follow and ssid and (ssid != co["ssid"] or co["source"] != "hotspot" or not co["password"]
+                                or (key and key != co["password"])):
+            co["ssid"], co["source"] = ssid, "hotspot"
+            co["password"] = key or co["password"] or _hs.DEFAULT_KEY
+            self.log("info", f"GoPro WiFi network: this PC's mobile hotspot '{ssid}'"
+                     + ("" if key else " (key not given by Windows: the lab key is used)") + ", saved", "gopro")
+            if self.on_cfg:
+                self.on_cfg(self.cfg)
+        return d
+
+    def _auto(self):
+        while not self._stop:
+            time.sleep(2.0)
+            try:
+                if not (self.cfg.get("enabled") and self.cohn) or self.rec or self.busy.is_set():
+                    continue
+                now = time.time()
+                if self.hotspot is not None and now - self._hot_t > self.hot_every_s:
+                    self._hot_t = now
+                    self._hotspot_check()
+                co = self.cfg["cohn"]
+                if (not self.cfg.get("auto") or not self.want or not co["ssid"] or not co["password"]
+                        or (self.cohn_job and self.cohn_job.get("running")) or self.action
+                        or now - self._auto_t < self.auto_every_s):
+                    continue
+                if co["cams"] and len(self._online_names()) == len(co["cams"]) and now - self._auto_t < 600:
+                    continue                    # all set-up cameras answer; still look for new ones every 10 min
+                self._auto_t = now
+                self._start_job(co["ssid"], co["password"], False, auto=True)
+            except Exception as e:
+                if not getattr(self, "_auto_warned", False):
+                    self._auto_warned = True
+                    self.log("warn", f"GoPro automatic connect: {_err(e)}", "gopro")
 
     def cohn_forget(self, name):
         """Remove one camera's WiFi setup from this PC (the camera itself is not changed)."""

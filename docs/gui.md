@@ -267,7 +267,8 @@ found from the PC's own address on that network, no setup. Press *Connect* in Se
   `tests/test_video_aligned.py` checks the frame-for-frame match on synthetic videos. Not yet run on a real trial.
 - **Without a camera:** `start.bat --sim --sim-gopro 2` adds two simulated cameras (`host/sim_gopro.py`);
   `--sim-gopro-mp4 FILE` makes them record a real MP4 (to try the player); `--sim-gopro-wifi` makes them WiFi cameras
-  that are not set up yet (any network name, password `simwifi`).
+  that are not set up yet (any network name, password `simwifi`) with a simulated hotspot `SIM-HOTSPOT` (off at
+  start, key `simwifi`), so the automatic connect runs by itself.
 
 #### GoPro cameras over WiFi (COHN)
 
@@ -290,18 +291,38 @@ range, a router restart.
   reads the certificate, the user name / password and the camera's address. A camera that was never connected to
   this PC must be in pairing mode first (*Connections → Connect Device → Quik App*). Bluetooth is needed because
   joining a network exists only as a Bluetooth operation in Open GoPro (BLE specification, *Access Points*); the
-  certificate steps would also work over USB. The WiFi password goes to the cameras only and is not saved;
-  `host/settings.json` keeps, per camera, its address, certificate and credentials (`gopro.cohn.cams`; never shown on
+  certificate steps would also work over USB. The WiFi key is saved in `host/settings.json` (`gopro.cohn.password`,
+  since 2026-12-11 at the user's request; never shown on the page, the key field then reads *saved* and may be left
+  empty) once a camera joined with it; `host/settings.json` also keeps, per camera, its address, certificate and credentials (`gopro.cohn.cams`; never shown on
   the page). *Forget* removes a camera's entry on this PC. *New certificates* makes the cameras replace theirs.
 - **After the setup:** the camera keeps the setup over restarts ("the camera will remember and apply the COHN
   configuration on future boots", HTTP specification, *COHN*); press *Connect* as with USB. Each request goes to
   `https://<address>/...` with HTTP Basic credentials; the connection is accepted only with that camera's own root
   certificate (the camera is its own certificate authority, BLE specification *COHN*). The host name is not
   compared, because the certificate holds the address the camera had when it was made.
-- **The address can change:** the router assigns it. If a camera stays *offline* after a router restart, run *Set
-  up cameras* again (a camera already on the network keeps its certificate; only the address is read again), or
-  give the cameras fixed addresses in the router (DHCP reservation).
-- **5 GHz:** the IMU link (ESP32 WiFi / ESP-NOW) uses 2.4 GHz, so use a network on 5 GHz for the cameras. The
+- **The address can change:** the router (or the hotspot) assigns it. With *Connect automatically* the GUI reads it
+  again over Bluetooth by itself (next point); otherwise run *Set up cameras* again (a camera already on the network
+  keeps its certificate; only the address is read again), or give the cameras fixed addresses in the router.
+- **This PC's mobile hotspot** (added 2026-12-11; the lab laptop's Windows *Mobile hotspot* instead of a router):
+  `host/hotspot.py` / `hotspot.ps1` read the hotspot through the Windows API (WinRT
+  `NetworkOperatorTetheringManager`, Microsoft Learn) with Windows PowerShell, no extra Python package. At the GUI's
+  start, when no network was typed by hand, the hotspot's name and key become the cameras' network and are saved
+  (key `00000000`, the lab key, when Windows does not give it). While *Record video* and WiFi are on, the GUI checks
+  the hotspot every 30 s (lab choice), turns it on when it is off and switches off its *Power saving*, because
+  Windows otherwise turns the hotspot off 5 min after the last device leaves (Microsoft Learn,
+  `EnableNoConnectionsTimeout`; seen 2026-12-11: a camera's network scan no longer listed the hotspot). That
+  Windows setting stays off after the GUI closes (*Settings → Network & internet → Mobile hotspot → Power saving*
+  turns it back on). The row *Hotspot* in the WiFi setup shows name, state and devices. A network typed by hand
+  (*Set up cameras* with another name) is kept and the hotspot is then left alone; *Use hotspot* goes back.
+- **Connect automatically** (on by default): with WiFi and *Record video* on, the GUI connects the cameras when it
+  starts, and every minute (lab choice) while a set-up camera does not answer, and every 10 min otherwise, looks for
+  cameras over Bluetooth and joins each one it cannot reach over WiFi (new address, never set up, or not on the
+  network) to the saved network with the saved key, as *Set up cameras* does. Cameras that answer over WiFi get no
+  Bluetooth call; nothing runs during a recording, after *Disconnect*, or without a saved key. A failure is logged
+  once per new reason. Tested on the simulator (`tests/test_gopro_hotspot.py`); not yet on the real cameras and
+  the lab laptop's hotspot.
+- **5 GHz:** the IMU link (ESP32 WiFi / ESP-NOW) uses 2.4 GHz, so use a network on 5 GHz for the cameras where
+  possible (a hotspot set to 2.4 GHz so the bridge can join it puts both on one band; not measured). The
   HERO13 Black has a *Wireless Band* setting (id 178, 2.4 / 5 GHz; HTTP specification); whether it governs station
   mode is not stated by GoPro, so the setup shows the frequency of the network the camera joined (from its scan,
   `signal_frequency_mhz`). Check it reads about 5,000 to 5,900 MHz. Not verified on a camera.

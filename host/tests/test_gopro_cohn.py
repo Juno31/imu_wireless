@@ -291,7 +291,8 @@ class C3C4C5_WithRecordings(_WithRecordings):
         self.assertEqual(len(saved["cohn"]["cams"]), 2)
         for c in saved["cohn"]["cams"].values():
             self.assertTrue(c["cert"] and c["password"] and c["ip"] and c["mhz"] == 5180)
-        self.assertNotIn("simwifi", json.dumps(saved), "the WiFi password was saved")
+        # the WiFi key is saved since 2026-12-11 (user: "save the ... WiFi key"); it stays out of the page (C5)
+        self.assertEqual(saved["cohn"]["password"], "simwifi")
         rig2 = gopro.GoProRig(lambda *a: None, saved)             # a restarted server finds them without Bluetooth
         try:
             rig2.request("connect")
@@ -303,6 +304,7 @@ class C3C4C5_WithRecordings(_WithRecordings):
         for c in saved["cohn"]["cams"].values():
             self.assertNotIn(c["password"], page)
         self.assertNotIn("BEGIN CERTIFICATE", page)
+        self.assertNotIn("simwifi", page)
         self.assertEqual(self.app.status()["gopro"]["link"], "WiFi")
         # C3: a recording, as V1 to V3
         wait_for(lambda: all(c.group == 1000 and c.clock is not None for c in self.cams), 5)
