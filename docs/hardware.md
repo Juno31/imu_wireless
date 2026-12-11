@@ -200,13 +200,27 @@ jig (`host/spinecal.py`, `server.py` *heading check*, `tests/test_rezero.py`):
   becomes one heading shared by all IMUs, which cancels in the joint angles.
 - **Restart between the jig alignment and the still hold:** that IMU's jig alignment is lost. The still hold then
   sets its heading from the standing posture (its yaw equal to the other IMUs' yaw; less exact, and a housing twisted
-  about the vertical goes into the heading degree for degree). For the exact alignment capture the jig alignment
-  again.
+  about the vertical goes into the heading degree for degree). The forward bend (c) then replaces that heading
+  (2026-12-11): in a forward bend every segment turns about the body's left-right axis, so the lost IMU's heading is
+  set to make its bend axis (horizontal part, measured from the posture at the start of the bend recording) match
+  the other IMUs' bend axis. How the housing sits on the back no longer matters; a bend that is not a pure flexion
+  does (a lateral bend of 10 % of the flexion at that segment gives 5.3° in test B4 of `tests/test_bend_heading.py`).
+  When every IMU was lost, the IMUs are set to a common bend axis (relative headings only). An IMU that bends less
+  than 15° or whose bend axis is more than 45° from horizontal keeps the standing heading; the GUI warns when the
+  other IMUs' bend axes differ by 5° or more (both lab thresholds, no source). The old offset and still-hold value
+  are kept in `spine_cal.json` (`heading_bend`), and trials recorded between the still hold and the bend get the new
+  values (old ones in `before_bend_heading`). For the exact alignment capture the jig alignment again.
+  On juno's recordings (2026-12-11 analysis, IMUs whose heading came from a jig alignment, each IMU against the
+  mean of the others): rigid bench bends 261208 / 261210 S999 0.2 to 0.3° RMS for the bend axis; participants
+  261210 S019 3.2° RMS for the bend axis against 5.5° for the standing yaw, 261207 S018 4.2 to 5.7° against 2.1 to
+  3.2°. Neither is better in every session, and none of these IMUs had a heading that was certainly right (some had
+  been re-zeroed), so this is not an accuracy measurement.
 - **Assumption and limit:** the twist between the restarted IMU and the others is the same as in the still hold; a
   difference goes into the heading degree for degree. The calibration must have a jig alignment.
 - The bar's × closes it with one click; it comes back when another IMU restarts more than 15 s later
   (`static/headingbar.js`). An IMU that only lost contact and kept running (`kept=1`, firmware 2.4) needs none of
-  this. Not yet checked on hardware: the standing-posture heading against a valid jig alignment.
+  this. Not yet checked on hardware: the standing-posture and forward-bend headings against a valid jig alignment
+  in a session without restarts.
 
 ### USB dongle (ESP-NOW)
 

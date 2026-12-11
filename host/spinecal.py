@@ -273,6 +273,98 @@ def standing_headings(q0, align, lost):
     return {"align": out_al, "q0": out_q0, "imus": imus, "failed": failed, "reference": [n for n in src if n not in failed]}
 
 
+# ---------------- heading from the forward bend (replaces the standing-posture heading) ----------------
+# User, 2026-12-11: instead of assuming that every housing faces the same way on the back, use the forward bend (the
+# third heading source of 2026-12-07). In a forward bend every segment, pelvis included, turns about the body's
+# left-right axis, which is one direction in the world whatever way each housing sits on the back. A heading error e
+# in an IMU's frame turns that IMU's bend axis by e about the vertical, so e = (horizontal bend axis of that IMU) -
+# (that of the IMUs whose heading is right). Housing orientation does not enter; what does is a bend that is not a
+# pure flexion: lateral bending or axial rotation of a segment during the bend tilts its axis (tests/test_bend_heading.py
+# B4 gives the size). Measured on juno (S019, 2026-12-10, valid jig, nobody lost): see the docs/gui.md paragraph.
+# The bend is measured from the participant's posture at the start of this recording (not from the still hold), so a
+# turn of the whole body between the still hold and the bend does not tilt the axes (a composite of a turn and a bend
+# has an axis that depends on the bend angle, which differs per segment).
+BEND_HEADING_MIN_DEG = 15.0        # same lower limit as bend_from_recording (lab threshold, no source)
+BEND_HEADING_MAX_ELEV_DEG = 45.0   # an IMU's bend axis more than this from horizontal gives no heading (lab threshold)
+BEND_HEADING_SPREAD_WARN_DEG = 5.0  # reference IMUs' axes further apart than this: warn (lab threshold, no source)
+
+
+def bend_axes(t, Q):
+    """{imu: (n, 4) aligned} of a forward-bend recording -> {imu: {"axis": unit 3-vector or None, "peak_deg"}}.
+    Rotation of each IMU since the start posture (the frames where the participant stood most upright, i.e. least
+    rotated from the first frames, in the first part of the recording), world frame, summed over frames bent >= 10 deg."""
+    names = list(Q)
+    good = np.all([np.isfinite(Q[n]).all(axis=1) for n in names], axis=0)
+    idx = np.flatnonzero(good)
+    if len(idx) < 20:
+        raise RuntimeError("too few frames with every IMU running in this recording")
+    dt = np.median(np.diff(t)) if len(t) > 1 else 0.01
+    w = max(5, int(round(0.5 / dt)))
+    # start posture: first 0.5 s of frames where all IMUs run, then the frame least rotated from it before the bend
+    ref0 = {n: qmean(Q[n][idx[:w]]) for n in names}
+    ang = np.max([np.degrees(np.linalg.norm(rotvec(qmul(Q[n][idx], qconj(ref0[n]))), axis=1)) for n in names], axis=0)
+    ipk = int(np.argmax(ang))
+    i0 = int(np.argmin(ang[:max(1, ipk)]))
+    sel = idx[max(0, i0 - w // 2):i0 + w // 2 + 1]
+    qs = {n: qmean(Q[n][sel]) for n in names}
+    out = {}
+    for n in names:
+        q = Q[n][idx]
+        r = rotvec(qmul(q, qconj(qs[n])))
+        deg = np.degrees(np.linalg.norm(r, axis=1))
+        s = r[deg >= 10].sum(axis=0)
+        nrm = float(np.linalg.norm(s))
+        out[n] = {"axis": (s / nrm) if nrm > 1e-9 else None, "peak_deg": round(float(deg.max()), 1)}
+    return out
+
+
+def bend_headings(t, Q, q0, align, todo):
+    """Headings of the IMUs `todo` (standing-posture or lost headings) from a forward-bend recording.
+    t, Q: the recording with the current offsets (load(folder, names, align)); q0, align: the calibration.
+    The other IMUs of Q are the reference (when every IMU is in todo, their mean axis is: relative headings only).
+    -> {"align", "q0", "imus": {imu: {"heading_deg", "axis_elev_deg", "peak_deg"}}, "failed": {imu: why},
+        "reference": [imu], "reference_spread_deg", "ok"}"""
+    ax = bend_axes(t, Q)
+    yaw = {}
+    for n, v in ax.items():
+        a = v["axis"]
+        if a is not None:
+            yaw[n] = (float(np.arctan2(a[1], a[0])), float(np.degrees(np.arcsin(max(-1.0, min(1.0, a[2]))))))
+    usable = lambda n: n in yaw and ax[n]["peak_deg"] >= BEND_HEADING_MIN_DEG and abs(yaw[n][1]) <= BEND_HEADING_MAX_ELEV_DEG
+    ref = [n for n in Q if n not in todo and usable(n)]
+    src = ref or [n for n in todo if usable(n)]
+    if not src:
+        raise RuntimeError("no IMU bent far enough in this recording to give a bend axis: bend forward 40 deg or more")
+    target = float(np.arctan2(np.mean([np.sin(yaw[n][0]) for n in src]), np.mean([np.cos(yaw[n][0]) for n in src])))
+    spread = max(abs(wrap_deg(np.degrees(yaw[n][0] - target))) for n in src)
+    out_al, out_q0, imus, failed = dict(align or {}), dict(q0), {}, {}
+    for n in todo:
+        if n not in Q:
+            continue
+        if not usable(n):
+            failed[n] = (f"bent only {ax[n]['peak_deg']:.0f} deg" if n not in yaw or ax[n]["peak_deg"] < BEND_HEADING_MIN_DEG
+                         else f"bend axis {yaw[n][1]:.0f} deg from horizontal")
+            continue
+        e = yaw[n][0] - target
+        new = qmul(np.asarray((align or {}).get(n, [1, 0, 0, 0]), float), zq(e))       # aligned' = Rz(-e) * aligned
+        new = new / np.linalg.norm(new)
+        if new[0] < 0:
+            new = -new
+        out_al[n] = [round(float(v), 7) for v in new]
+        out_q0[n] = [round(float(v), 7) for v in qmul(zq(-e), np.asarray(q0[n], float))]
+        imus[n] = {"heading_deg": round(wrap_deg(np.degrees(e)), 2), "axis_elev_deg": round(yaw[n][1], 1), "peak_deg": ax[n]["peak_deg"]}
+    return {"align": out_al, "q0": out_q0, "imus": imus, "failed": failed, "reference": ref,
+            "reference_spread_deg": round(float(spread), 2) if ref else None,
+            "ok": bool(not failed and (not ref or spread < BEND_HEADING_SPREAD_WARN_DEG))}
+
+
+def bend_headings_from_recording(folder, cal, todo, skip=()):
+    """skip: IMUs left out (restarted since the calibration, excluded): neither reference nor corrected."""
+    names = [n for n in cal["q0"] if n not in skip]
+    t, Q = load(folder, names, cal.get("align") or {})
+    return bend_headings(t, Q, cal["q0"], cal.get("align") or {}, todo)
+
+
 def rezero_from_recording(folder, cal, restarted):
     if not cal.get("q0"):
         raise RuntimeError("no still hold to re-zero against")
