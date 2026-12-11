@@ -151,9 +151,11 @@ How the Teensy firmware runs the IMUs (`bno085.cpp`, `pca9546a.h`):
   reading it, which gives back a left-over 256 MB pre-allocation. No longer found: damage in the middle of a file
   that ends with a line feed (a power cut does not produce it). `@info … sd_ms=a,b,c,d sd_read=n/m` gives the ms for
   card start, repair, free-space count and preparing the next file, and how many of the m files were read in full.
-  Measured on the lab board (2026-12-11, 369 files, exFAT): see the table in the pull request; checked on the PC
-  against a card in memory: `host/tests/test_fw_sd_repair.py`. Not tested: a real power cut during a recording with
-  2.8. With firmware 2.6 or 2.7 on the board, deleting fetched recordings from the SD card (in a card reader)
+  Measured on the lab board (2026-12-11, 369 to 373 files, exFAT) with a first 2.8 build that opened every file
+  but read none: 0.48, 0.59 and 0.48 s from the start-up line to the first data on three restarts
+  (`sd_ms=30,8,4,395`: preparing the next file is now the longest step). The released rule (one byte per file) is
+  checked on the PC against a card in memory (`host/tests/test_fw_sd_repair.py`); its time on the board, and a real
+  power cut during a recording with 2.8, are not measured yet. With firmware 2.6 or 2.7 on the board, deleting fetched recordings from the SD card (in a card reader)
   shortens the wait.
 - **Fault logging (firmware 2.7, reports only):** to find *where* a fault is, not just that it happened.
   - Come-back lines carry `nomux=N noimu=N errs=N`: looks at which the mux did not answer (Teensy → mux cable / its
