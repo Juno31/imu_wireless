@@ -138,7 +138,7 @@ from the jig alignment, not from north.
 | `imu_filled.csv` | `imu.csv` with every missing frame taken from the SD copy (`src` = `link` or `sd`) |
 | `spine_cal.json`, `session_record.json` | calibration and the session + participant information at the time of recording. `session_record.json` = `{"session": {...}, "participant": {...}}`, one record saved by step 2 in the subject folder and copied into every trial. Folders from before 2026-12-04 have `session_info.json` and `participant.json` instead; the GUI reads both forms (`recorder.read_record`). |
 | `spine_kinematics.csv` · `spine_kinematics.json` | written by itself when a task recording stops (`host/spine_export.py`; not for the calibration recordings), one row per frame of `imu_filled.csv` (or `imu.csv`): **sensor-to-sensor orientations** of adjacent IMUs (`rel_<up>_<lo>_qw..qz` = conj(q<sub>lo</sub>)·q<sub>up</sub> of the jig-aligned quaternions: the upper sensor in the lower sensor's frame, identity when parallel as in the jig), the **joint rotations** since the still hold in the body frame (`<joint>_<up>_<lo>_qw..qz`) and their **joint angles** (`…_flex_deg`, `…_lat_deg`, `…_axial_deg`: intrinsic X-Y-Z, + = forward / left / left, 0 in the still hold), `kyphosis_deg`, `lordosis_deg` (`…_delta_deg` without a jig alignment). Same maths and calibration as the Review page (jig offsets, and the new offset from the restart on for an IMU that restarted mid-trial); cells are empty where an IMU of the pair was not running. The `.json` lists every column with its unit, sign and frame, and the calibration used. Rewritten when the gaps are filled from the SD copy or a heading re-zero changes the trial's `spine_cal.json`; made on first opening in Data review for older recordings, or `python host/spine_export.py <trial folder>`. `tests/test_spine_export.py` checks it against the page's JavaScript. |
-| `video/` | with GoPros on: `<trial>_cam1.mp4` (`_cam1_ch01.mp4`, … for long videos split into chapters on the card), and `video.json`: each camera's model, serial, video settings, PC times of the start request / answer / first "encoding" state and of the stop, the camera clock measured before the start (`clock`) and after the stop (`clock_after`), the video start from the timecode (`timecode`), and the files (copied, or still on the card with their SD path). `sync_tap.json` from `tools/gopro_sync.py`, `sync.json` = offsets set by hand in Review, `aligned/` = the aligned copies (*Save aligned videos*), `pose/` = 2D body keypoints of the aligned videos (*Video pose*) |
+| `video/` | with GoPros on: `<trial>_cam1.mp4` (`_cam1_ch01.mp4`, … for long videos split into chapters on the card), and `video.json`: each camera's model, serial, video settings, PC times of the start request / answer / first "encoding" state and of the stop, the camera clock measured before the start (`clock`) and after the stop (`clock_after`), the video start from the timecode (`timecode`), and the files (copied, or still on the card with their SD path). `sync_tap.json` from `tools/gopro_sync.py`, `sync.json` = offsets set by hand in Review, `aligned/` = the aligned copies (*Save aligned videos*), `pose/` = 2D body keypoints of the aligned videos (*Video pose*) and, with a camera calibration, 3D keypoints and trunk angles, `camcal/camera_calibration.json` = the camera calibration made from this trial (*Camera calibration*) |
 | `<emg>.csv` · `<emg>.xlsx` · `<emg>_aux.csv` · `<emg>_timing.csv` · `emg.json` | with Delsys EMG on (`<emg>` = the file name set in Settings, default `emg`): EMG of the active sensors, or all 16 slots (`sample, t_s`, `<name>_emg`, 2000 Hz), the 9 AUX channels of each sensor active at Start (`<name>_aux1..9`, 148.148 Hz; optional), the PC arrival time of every data block (optional), and `emg.json` (always this name): base, sensors, rates, sample counts, START / STOP times, the sync window and `files` (the names used). `<emg>.xlsx` is an Excel copy of `<emg>.csv`, written just after Stop: one worksheet named like the file (cut to Excel's 31 characters) with the same rows, and beside them an XY scatter chart with straight lines and no markers, "Raw EMG Signals", one line per EMG column against `t_s`. The CSV stays the file the tools read; a recording longer than a worksheet holds (1,048,575 samples, 524 s at 2000 Hz) gets no copy, and the log says so. For recordings made before: `python host/emg_xlsx.py data` (keeps existing copies; `--force` rewrites them). `emg_sync_tap.json` from `tools/emg_sync.py` |
 | `imu_corrected.csv` · `imu_corrected.json` | optional, from `python host/sensor_correction.py <recording>`: every source column unchanged plus per IMU `ax_c … gz_c` (accelerometer / gyroscope corrected with the newest valid six-face jig calibration); the JSON names the calibration file (path, SHA-256) and the parameters used. The accelerometer is corrected only where a leave-one-face-out check shows the correction helps; the quaternions are not corrected. |
 
@@ -284,8 +284,40 @@ found from the PC's own address on that network, no setup. Press *Connect* in Se
   all 24 files of S999_lifting_trial01 was unchanged after a run. `tests/test_video_pose.py` checks the time base,
   the person choice and the files without the model. **Not verified yet:** detection on a participant (the
   recordings on juno so far show the cameras' desk, not a person; validation V3 needs a trial with a person in view
-  of all cameras) and the NVIDIA GPU (not used: OpenVINO runs on the Intel GPU). Phase 2 (camera calibration,
-  triangulation, trunk angles next to the IMU angles) is not built yet.
+  of all cameras) and the NVIDIA GPU (not used: OpenVINO runs on the Intel GPU).
+- **Camera calibration** (Review, *Camera calibration*; `host/camcal_worker.py`, added 2026-12-12; phase 2). Needed
+  once for each camera placement (the user chose a printed board on 2026-12-12). Board: project file
+  `charuco_7x5_115mm_A1.pdf` (7 × 5 squares of 115 mm, markers 86 mm, OpenCV `DICT_5X5_100`), printed at 100 % on
+  A1 and mounted flat on a rigid backing; measure one square on the print, and if it is not 115.0 mm change
+  `BOARD` in `host/video_pose.py`. Record one trial with all cameras: hold the board 1 to 2 m in front of each camera
+  in turn, tilted in different directions (lens), then lay it flat on the floor where every camera sees it and keep
+  still for at least 2 s (placement). Then press *Camera calibration* on that recording. It finds each camera's lens
+  (`cv2.calibrateCamera`, at most 60 spread views with 8 or more corners) and placement (`cv2.solvePnP` on the still
+  stretch, median over it), with the world on the board: origin at its first inner corner, Z up, metres. Checks
+  (plan validation, lab thresholds): lens reprojection error ≤ 1 px per camera (V6), board squares triangulated from
+  the cameras within 1 % of the printed size (V7), every camera placed. Saved in
+  `video/camcal/camera_calibration.json` of that trial (with the cameras' serials); when every check passes it is
+  also copied to `data/<date>/camera_calibration.json` and used for every recording of that date. A calibration that
+  is replaced is kept, renamed with its creation time. On synthetic rendered board videos (`tests/test_camcal.py`
+  and an end-to-end run through the GUI code): focal length and centre within 1 %, scale error 0.95 %, camera
+  positions within 1 % of their distance. **Not verified yet:** a real board recording.
+- **3D trunk angles** (part of *Video pose* when a calibration applies, or *3D angles* to add them to a trial whose
+  2D keypoints exist; `host/pose3d_worker.py`, added 2026-12-12). Every keypoint seen with confidence ≥ 0.3 by at
+  least 2 cameras is triangulated (lens distortion removed, confidence-weighted linear DLT); gaps up to 10 frames are
+  filled linearly and the coordinates low-pass filtered (Butterworth order 4, 6 Hz, zero lag); these three numbers
+  are lab choices without a source. Cameras whose video start is known only from the timestamp window are left out
+  (plan V8), and so is a camera whose serial differs from the one calibrated under its name. Thorax = shoulder line
+  and the line from the hip midpoint to the shoulder midpoint; pelvis = hip line with the vertical; pelvic tilt
+  cannot be seen from the hip keypoints and is not given. Angles are rotations since the first 0.5 s of the trial,
+  in body axes (X left from the hips, Z up), intrinsic X-Y-Z as the IMU angles: flexion + forward, lateral bend
+  + left, axial rotation + left. Writes `video/pose/<trial>_pose3d.csv` (X, Y, Z in m, cameras used, reprojection
+  error in px per keypoint) and `video/pose/<trial>_trunk_angles.csv` (`thorax_*`, `pelvis_lat/axial`,
+  `thorax_pelvis_*`, degrees); `pose.json` `pose3d` names the cameras used and left out and the calibration. Review
+  shows the card *Video trunk angles vs IMU*: the video angles dashed over the IMU angles of the brace's top sensor
+  (thorax) and bottom sensor (pelvis), both re-referenced to the first 0.5 s, with the RMSD per angle; above 11° it is
+  marked (plan V9, a lab threshold). Synthetic checks (`tests/test_pose3d.py`): exact projections give the points to
+  1e-6 m and the angles to 1°, 2 px keypoint noise gives 0.23° RMS error in flexion. **Not verified yet:** any real
+  trial; accuracy against the IMU on participants.
 - **Without a camera:** `start.bat --sim --sim-gopro 2` adds two simulated cameras (`host/sim_gopro.py`);
   `--sim-gopro-mp4 FILE` makes them record a real MP4 (to try the player); `--sim-gopro-wifi` makes them WiFi cameras
   that are not set up yet (any network name, password `simwifi`) with a simulated hotspot `SIM-HOTSPOT` (off at

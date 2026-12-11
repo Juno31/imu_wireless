@@ -2971,7 +2971,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "job": APP.aligner.state(folder)})
             if path == "/api/video/pose":              # Review: 2D keypoints of the aligned videos (video/pose/)
                 folder = APP._folder(b.get("rel"))
-                if b.get("action") == "start":
+                kind = {"start": "pose", "calibrate": "calibration", "pose3d": "pose3d"}.get(b.get("action"))
+                if kind:                               # 2D (+ 3D), the board trial's calibration, or 3D only
                     if APP.state in ("recording", "starting", "stopping"):
                         raise ValueError("not while recording")
                     import review_data
@@ -2980,7 +2981,14 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("no camera video in this recording")
                     t = (d.get("imu") or {}).get("t") or []
                     return self._json({"ok": True, "job": APP.poser.start(
-                        folder, {"cams": d["video"]["cams"], "imu_end_s": t[-1] if len(t) else None})})
+                        folder, {"cams": d["video"]["cams"], "imu_end_s": t[-1] if len(t) else None}, kind)})
+                if b.get("action") == "angles":        # 3D trunk angles from the video, for the Review comparison
+                    st = APP.poser.state(folder)
+                    p3 = st.get("pose3d") or {}
+                    if st.get("state") != "done" or not p3.get("angles"):
+                        raise ValueError("no 3D video angles for this trial")
+                    return self._json({"ok": True, "pose3d": p3, **video_pose.read_angles(
+                        os.path.join(folder, "video", video_pose.SUBDIR, p3["angles"]))})
                 if b.get("action") == "data":          # keypoints of one camera for the overlay
                     st = APP.poser.state(folder)
                     cam = str(b.get("cam") or "")

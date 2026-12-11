@@ -169,3 +169,4 @@
 .rv-magt th { text-align: right; font-weight: 600; color: var(--text-3); padding: 4px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
 .rv-magt td { text-align: right; padding: 4px 8px; font-family: var(--mono); border-bottom: 1px solid var(--border); }
 .rv-magt th:first-child, .rv-magt td:first-child { text-align: left; }
+.rv-magt td.bad { color: var(--bad); font-weight: 600; }
