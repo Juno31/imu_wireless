@@ -52,14 +52,19 @@ function selected() {
 }
 const sameDay = (s, day) => { const d = String(s.date || "").replace(/-/g, ""); return (d.length === 8 ? d.slice(2) : d) === day; };
 const ofSel = (s, sel) => !!sel && sameDay(s, sel.day) && (s.subject_id || s.subject) === sel.subject;
+// A Task recording trial (step 4): any recording with a task that is not a calibration (server.py IMU_CAL_TASKS,
+// the older "static_cal") and not EMG-only (EMG offset, MVC, RVC: emg_only, task emg_*). Defined by exclusion so a
+// task later removed from tasks.json still counts (user, 2026-12-11: "need checkbox for Only Task recording").
+const CAL_TASKS = new Set(["jigcal", "calstill", "calbend", "calrezero", "static_cal"]);
+const isTaskRec = (s) => !!s.task && !s.emg_only && !CAL_TASKS.has(s.task) && !String(s.task).startsWith("emg_");
 const SD_SHOWN = new Set();   // recordings whose card was clicked: their Fetch SD copy button shows even without missing frames
 function renderList() {
-  const box = $("rvSessions"), q = $("rvSearch").value.trim().toLowerCase(), showCal = $("rvShowCal").checked;
+  const box = $("rvSessions"), q = $("rvSearch").value.trim().toLowerCase(), showCal = $("rvShowCal").checked, onlyTask = $("rvOnlyTask").checked;
   const sel = selected(), only = !!sel && $("rvOnlySel").checked;
   $("rvOnlySelWrap").classList.toggle("hidden", !sel);
   $("rvOnlySelWho").textContent = sel ? sel.label : "";
   const pool = only ? SESS.filter((s) => ofSel(s, sel)) : SESS;
-  const list = pool.filter((s) => (showCal || (s.task !== "static_cal" && s.task !== "jigcal")) &&
+  const list = pool.filter((s) => (!onlyTask || isTaskRec(s)) && (showCal || (s.task !== "static_cal" && s.task !== "jigcal")) &&
     (!q || `${s.rel || s.name} ${s.subject} ${s.trial} ${s.task} ${s.notes}`.toLowerCase().includes(q)));
   $("rvCount").textContent = SESS.length ? (only ? `${list.length} of ${SESS.length}` : String(list.length)) : "";
   box.innerHTML = "";
@@ -1194,6 +1199,8 @@ $("rvAxes").onchange = () => { LS.set("axes", $("rvAxes").checked); if (spine) s
 $("rvGateAnyway").onclick = () => { anyway = true; derive(); buildTracks(); };
 $("rvSearch").oninput = renderList;
 $("rvShowCal").onchange = renderList;
+$("rvOnlyTask").checked = !!LS.get("onlyTask", false);
+$("rvOnlyTask").onchange = () => { LS.set("onlyTask", $("rvOnlyTask").checked); renderList(); };
 $("rvOnlySel").onchange = renderList;
 // step 2 open in another tab: a new date / participant there changes this list at once
 window.addEventListener("storage", (e) => { if (e.key === "wl.date" || e.key === "wl.subject") { $("rvOnlySel").checked = true; renderList(); } });
