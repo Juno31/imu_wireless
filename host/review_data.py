@@ -145,13 +145,55 @@ def _imu(folder):
 
 
 def _video_brief(d):
-    """None (no GoPro in this trial) or {cams, mp4} for the recordings list."""
-    vj = _json(os.path.join(d, "video", "video.json"))
+    """None (no GoPro in this trial) or {cams, mp4, missing, aligned} for the recordings list (video_status)."""
+    st = video_status(d)
+    if st is None:
+        return None
+    mp4 = [f for f in os.listdir(os.path.join(d, "video")) if f.lower().endswith(".mp4")]
+    return {"cams": len(st["cams"]), "mp4": len(mp4), "missing": st["missing"], "aligned": st["aligned"]}
+
+
+def _cam_files(name, names):
+    return sorted(f for f in names if re.search(rf"_{re.escape(name)}(_ch\d\d)?\.mp4$", f, re.I))
+
+
+def video_status(d):
+    """Which of the trial's camera videos are in <trial>/video/, and whether the aligned copies are up to date.
+    None (no GoPro in this trial) or {cams: names that recorded, have: names whose video is complete in the folder,
+    missing: the others, aligned: "done" | "stale" | "none"}. A camera's video is complete when every file that
+    video.json lists for it (all chapters) is in the folder; without such a list (trials from before the SD paths
+    were noted, or a failed download), when any file of it is there. aligned "stale": video/aligned/aligned.json
+    is older than a source video or an offset (sync.json, sync_tap.json), or misses a camera, or a file is gone."""
+    vd = os.path.join(d, "video")
+    vj = _json(os.path.join(vd, "video.json"))
     if not vj:
         return None
-    cams = [n for n, r in (vj.get("start") or {}).items() if r.get("ok")]
-    mp4 = [f for f in os.listdir(os.path.join(d, "video")) if f.lower().endswith(".mp4")]
-    return {"cams": len(cams), "mp4": len(mp4)}
+    cams = sorted(n for n, r in (vj.get("start") or {}).items() if r.get("ok"))
+    try:
+        names = os.listdir(vd)
+    except OSError:
+        names = []
+    have, src = [], []
+    for n in cams:
+        listed = (vj.get("files") or {}).get(n)
+        files = [x.get("file") for x in listed if x.get("file")] if isinstance(listed, list) else []
+        if files:
+            ok = all(f in names for f in files)
+        else:
+            files = _cam_files(n, names)
+            ok = bool(files)
+        if ok:
+            have.append(n)
+            src += [os.path.join(vd, f) for f in files]
+    aligned = "none"
+    a = _json(os.path.join(vd, "aligned", "aligned.json"))
+    if a and isinstance(a.get("cams"), dict):
+        t = os.path.getmtime(os.path.join(vd, "aligned", "aligned.json"))
+        newer = [p for p in src + [os.path.join(vd, "sync.json"), os.path.join(vd, "sync_tap.json")]
+                 if os.path.isfile(p) and os.path.getmtime(p) > t]
+        gone = [c for c in a["cams"].values() if not os.path.isfile(os.path.join(vd, "aligned", str(c.get("file"))))]
+        aligned = "stale" if newer or gone or sorted(a["cams"]) != have else "done"
+    return {"cams": cams, "have": have, "missing": [n for n in cams if n not in have], "aligned": aligned}
 
 
 def _imu_path(folder):

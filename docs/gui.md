@@ -125,6 +125,55 @@ calibration, vertical = gravity, left-right = the forward-bend axis. The letters
 still hold, snapped to the nearest anatomical direction. The frame does not follow the body, and its heading comes
 from the jig alignment, not from north.
 
+### Jig alignment: tilt vs ref
+
+The jig capture (3a) fails only when the jig moved during it (an IMU more than 1.5° from its mean; lab threshold).
+*Tilt vs ref* (the angle between an IMU's gravity direction and the reference IMU's) is shown as information and does
+not fail the capture: the pods are taken as placed well (user, 2026-12-12), and the jig offset removes whatever tilt
+they have. Until then 3° failed it. The game rotation vector alone may be off by 1.5° in tilt per chip (BNO080 / BNO08x
+datasheet, Figure 6-12, static non-heading error), so two chips can differ by about 3° when both lie flat; S2 read
+5.5–6.9° in every jig slot (2026-12-11), so its offset moves with the pod (chip or board-in-housing), and the jig
+alignment is what corrects it. Any tilt error present at the capture is part of the offset, and so of the posture.
+
+### Individual posture (kept calibration set)
+
+The joint angles of a trial are zero in the still hold, so they do not contain the participant's own standing posture.
+That posture is the still hold itself, measured in the jig-aligned frame: the jig makes the sensor frames parallel,
+the still hold records how far apart they are on the back, and the forward bend gives the body's left-right axis to
+express it in. Step 3 therefore keeps **one valid set** per participant (date / subject folder) and shows the posture
+from it in the *Individual posture* card under the three IMU calibration cards (`host/posture_set.py`, 2026-12-11).
+
+A set (jig capture + still hold + forward bend) is kept when the jig did not move during its capture (every IMU within 1.5° of its mean; tilt vs ref is not checked, see below), every IMU's heading
+in the still hold comes straight from that jig capture (no IMU restarted between the jig and the still hold, so no
+standing-posture, forward-bend, magnetometer or re-zero heading), no IMU restarted during the still-hold or bend
+recording (`events.csv`), and the bend had at most 25° of twist (the card's existing warning limit; lab threshold,
+no source). The **first** set that passes is kept and copied complete into `static/`; a newer set never replaces it
+(user, 2026-12-12), and neither does a failed attempt or a still hold without its bend yet. The card's last line
+says why the newest attempt was not kept, or that it also passed but is not used. A heading re-zero after the still hold
+does not affect the kept set (the still hold was taken before it).
+
+Angles: for each adjacent pair (T1–T7 … L5–S2) the upper sensor relative to the lower one, rel = conj(q0<sub>lo</sub>)·q0<sub>up</sub>
+of the jig-aligned still-hold quaternions, in the lower segment's body axes, intrinsic X-Y-Z: flexion + forward,
+lateral bend + left, axial rotation + left; 0 = parallel as in the jig. Kyphosis (T1 relative to T12) and lordosis
+(T12 relative to S2, sign turned) are the same definitions as `kyphosis_deg` / `lordosis_deg` in
+`spine_kinematics.csv`, at the still hold. Relative angles of back-mounted IMUs for kyphosis and lordosis: Paloschi
+et al. 2021, *Sensors* 21:6610, doi 10.3390/s21196610 (T3 / T12 / S1, RMSE ≤ 5.6° against motion capture); Kim et al.
+2024, *J Clin Med* 13:2728, doi 10.3390/jcm13092728 (T12 / S2). The pair rows use the same method for every pair. They are angles
+between the sensor housings on the skin, not between vertebrae, and assume every pod sits on the back the same way
+round as in the jig: a housing turned on the skin adds to the lateral / axial values one to one.
+
+Files in `data/<date>/<subject>/` (recordings and `spine_cal.json` are not changed):
+
+| File | Content |
+|---|---|
+| `static/` | the kept set, complete: copies of the still-hold and forward-bend trial folders, `jig_capture.json` (the jig capture's raw samples), `jig_alignment.json` (the jig values used), `calibration_set.json` (the set, its checks and the posture) and `static_posture.csv` (one row per pair: flexion, lateral bend, axial rotation; kyphosis / lordosis; degrees). Never overwritten; a heading re-zero does not touch the copies |
+| `posture_set.json` | `current` = the kept set (same content as `static/calibration_set.json`); `candidate` = the newest still hold / bend and its checks; `later_valid` = later sets that also passed (noted, not used) |
+| `jig_captures/jig_<time>.json` | every jig capture with its raw quaternion samples per IMU (the jig "recording"); `jig_alignment.json` keeps the averages only and names its capture in `capture_file` |
+
+Checked with `tests/test_posture_set.py` (synthetic postures, parity with `spine_export.py`, the keep / not-keep rules)
+and in a browser on the simulator (2026-12-11). **Not checked on a participant or against a reference system;** the
+simulator's jig and body orientations do not match, so its posture values mean nothing.
+
 ### What a recording contains
 
 `data/<date>/<subject>/<subject>_<task>_trialNN/`
@@ -142,6 +191,9 @@ from the jig alignment, not from north.
 | `<emg>.csv` · `<emg>.xlsx` · `<emg>_aux.csv` · `<emg>_timing.csv` · `emg.json` | with Delsys EMG on (`<emg>` = the file name set in Settings, default `emg`): EMG of the active sensors, or all 16 slots (`sample, t_s`, `<name>_emg`, 2000 Hz), the 9 AUX channels of each sensor active at Start (`<name>_aux1..9`, 148.148 Hz; optional), the PC arrival time of every data block (optional), and `emg.json` (always this name): base, sensors, rates, sample counts, START / STOP times, the sync window and `files` (the names used). `<emg>.xlsx` is an Excel copy of `<emg>.csv`, written just after Stop: one worksheet named like the file (cut to Excel's 31 characters) with the same rows, and beside them an XY scatter chart with straight lines and no markers, "Raw EMG Signals", one line per EMG column against `t_s`. The CSV stays the file the tools read; a recording longer than a worksheet holds (1,048,575 samples, 524 s at 2000 Hz) gets no copy, and the log says so. For recordings made before: `python host/emg_xlsx.py data` (keeps existing copies; `--force` rewrites them). `emg_sync_tap.json` from `tools/emg_sync.py` |
 | `emg_processed.json` | only after *Process EMG* in Data review (`host/emg_process.py`, see *EMG post-processing*): chain and parameters, artefact / zero-run marks per channel, flexion repetitions with their phases, per channel and phase the mean in mV, mean and 95th percentile in % MVC, mean in % RVC, the left-out share, FRR / ERR per repetition, flags. The recording's own files are not changed. |
 | `imu_corrected.csv` · `imu_corrected.json` | optional, from `python host/sensor_correction.py <recording>`: every source column unchanged plus per IMU `ax_c … gz_c` (accelerometer / gyroscope corrected with the newest valid six-face jig calibration); the JSON names the calibration file (path, SHA-256) and the parameters used. The accelerometer is corrected only where a leave-one-face-out check shows the correction helps; the quaternions are not corrected. |
+
+Next to the trial folders, `data/<date>/<subject>/sync_report.json` is the result of the last *Sync session* (per
+recording: SD copy, each camera's video, aligned copies, complete or not, and why).
 
 ### Settings (⚙ in the top bar, key `S`)
 
@@ -435,7 +487,9 @@ external start / stop is the hardware Trigger Module). Used with the lab's Trign
 
 - **Setup:** close EMGworks (the guide does not say whether both can use the base at once), start the Trigno Control
   Utility (installed with EMGworks, or standalone from the SDK page), pair the sensors there, then Settings → Delsys EMG
-  → *Record EMG* and *Connect*. The SDK host is `127.0.0.1` when the base is on this PC.
+  → *Record EMG* and *Connect*. The SDK host is `127.0.0.1` when the base is on this PC. The field takes an IP
+  address or a computer name and refuses anything else with a message (a slip like `127.0.0.1s` was saved once and
+  made Connect fail with "getaddrinfo failed").
 - **Rates:** on Connect the GUI sets `ENDIAN LITTLE`, `BACKWARDS COMPATIBILITY ON`, `UPSAMPLE ON` (the guide's fixed
   2000 Hz EMG / 148.148 Hz AUX on the data ports). `MAX SAMPLES EMG? / FRAME INTERVAL?` gives the sensors' native
   rate instead (1925.9 Hz for the lab's sensor; 0 with none paired), so it is saved only as `rates.native`. Checked on
@@ -470,19 +524,51 @@ external start / stop is the hardware Trigger Module). Used with the lab's Trign
   TCU 3.5.9 reply framing and START / STOP delays; four sensors are paired, `--sim-emg-sensors 6` pairs six). **With one, but no IMU board:** `python tools/emg_hwcheck.py`
   records a few trials and checks them (whole samples, rates, file rows, sync window, per-sensor levels).
 
+### After the experiment: Sync session
+
+In *Data review* each session (date · participant) in the recordings list has one button, **Sync session · n**
+(`host/session_sync.py`, added 2026-12-11; n = recordings of the session that are not complete on the PC). It runs
+three steps, one after the other:
+
+1. **SD copies:** the Teensy's SD file of every board recording that has no copy in its folder yet, checked and used
+   to fill the gaps (the whole-session SD fetch, see *When the WiFi drops*).
+2. **Camera videos:** every GoPro video of the session that is still only on a camera's card (Download after stop
+   off, a download that failed, a camera that was out of reach after Stop). Trials one after the other, the cameras
+   of a trial at the same time. A download that fails is tried once more.
+3. **Aligned videos:** the aligned copies of every trial whose videos are all on the PC (*Save aligned videos*, see
+   *GoPro cameras*); made again when an offset was changed in Review or a video was copied after the last alignment.
+
+What is already on the PC is skipped, so the button can be pressed again at any time, for example after a camera
+was out of reach: a second run on a complete session downloads and encodes nothing and ends within seconds. A step
+that cannot run (no board connected, a camera not connected) is reported and the next step still runs. While it
+runs the button shows the step and becomes *Cancel*; the box under the session head shows what is being copied or
+encoded. At the end the box keeps its two lines when everything is complete, and adds a line for every recording
+that is not, with the reason (SD copy missing, a camera's video missing, not aligned). The button turns into
+**Synced · n** when every recording is complete. The same result is saved as `data/<date>/<subject>/sync_report.json`.
+Nothing can be recorded while a sync runs (its downloads and the video encoder would take WiFi and CPU from the
+recording), and a sync does not start while recording. EMG needs no sync: it is saved on the PC during the recording.
+
+Download speed measured on the lab PC on 2026-12-11 (three HERO13 on the laptop's Windows mobile hotspot, 5 GHz,
+WiFi / COHN, files of 173 to 293 MB): one camera alone 8.7 to 9.0 MB/s, three at once 6.5 to 7.6 MB/s each, 15.5 MB/s
+together. One of seven large downloads broke off half way (153 of 293 MB), which is why a failed download is tried
+again. The aligned copies are encoded on the PC (x264, CRF 18); that time was not measured on the lab PC yet.
+`tests/test_session_sync.py` (S1 to S8: all steps, a second run does nothing, no board, one camera missing,
+recording guard, cancel and resume, broken download retried, stale aligned copies) runs on the simulators.
+**Not yet run with the real board and cameras.**
+
 ### When the WiFi drops
 
 - **The SD card always has every frame.** When frames go missing on the link, the GUI fetches the SD file after
   *Stop* and fills the gaps (option in ⚙ Settings → IMU recording, on by default; or *Fetch SD* per recording).
-- **All SD copies of a session at once.** In *Data review*, each session (date · participant) in the recordings list has
-  **Fetch all SD · n**: it downloads the SD file of every board recording of that session that has no copy in its folder
-  yet (task trials, calibration holds, jig recordings), oldest first, one after the other, and skips the ones already
-  there. The button shows the progress and becomes *Cancel*; a recording cannot start while it runs. Each copy is
+- **All SD copies of a session at once.** In *Data review*, the first step of **Sync session · n** (see *After the
+  experiment*; until 2026-12-11 its own button *Fetch all SD*) downloads the SD file of every board recording of that
+  session that has no copy in its folder yet (task trials, calibration holds, jig recordings), oldest first, one after
+  the other, and skips the ones already there. A recording cannot start while it runs. Each copy is
   checked against the frames that arrived over the link (`summary.json` → `sd_check`: common frames, time stamp and
   quaternion mismatches, frames missing in the SD file itself) before the gaps are filled. A file that holds another
   recording under the same number (card cleared or swapped since) is not used: it is kept as `wrong_sd_TRIALnnn.CSV`
-  and reported. The result under the session head lists fetched / already here / failed, frames filled and still
-  missing, and the reason for every failure. No firmware change (uses `#Fnnn`, firmware 2.3 or newer).
+  and reported. The result under the session head lists every recording whose SD copy is still
+  missing, with the reason. No firmware change (uses `#Fnnn`, firmware 2.3 or newer).
   `tests/test_sd_fetch_all.py`.
   *Fetch SD* works for any recording whose file is still on the card, not only the newest: the PC asks for the file
   by its number (`#F007` → `TRIAL007.CSV`, the name in `summary.json`). This needs firmware 2.3 (`@info … fetch=1`).
@@ -491,7 +577,7 @@ external start / stop is the hardware Trigger Module). Used with the lab's Trign
   fetched; the GUI then says to flash 2.3 or to copy the file from the card.
   In the *Data review* list, *Fetch SD copy* stands under every recording that has missing frames and no SD copy yet.
   A recording without missing frames shows it only after its card was clicked (the button then stays for that card
-  until the page is reloaded); *Fetch all SD* still includes it.
+  until the page is reloaded); *Sync session* still includes it.
 - **A recording keeps going if the link is lost.** The GUI reconnects by itself. If *Stop* is pressed while the
   link is down, the PC files are closed and the board is told to stop as soon as the link is back.
 - No SD card: recordings are saved on the PC only (the GUI warns).
