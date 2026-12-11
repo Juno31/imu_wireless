@@ -393,7 +393,9 @@ external start / stop is the hardware Trigger Module). Used with the lab's Trign
 
 - **Setup:** close EMGworks (the guide does not say whether both can use the base at once), start the Trigno Control
   Utility (installed with EMGworks, or standalone from the SDK page), pair the sensors there, then Settings → Delsys EMG
-  → *Record EMG* and *Connect*. The SDK host is `127.0.0.1` when the base is on this PC.
+  → *Record EMG* and *Connect*. The SDK host is `127.0.0.1` when the base is on this PC. The field takes an IP
+  address or a computer name and refuses anything else with a message (a slip like `127.0.0.1s` was saved once and
+  made Connect fail with "getaddrinfo failed").
 - **Rates:** on Connect the GUI sets `ENDIAN LITTLE`, `BACKWARDS COMPATIBILITY ON`, `UPSAMPLE ON` (the guide's fixed
   2000 Hz EMG / 148.148 Hz AUX on the data ports). `MAX SAMPLES EMG? / FRAME INTERVAL?` gives the sensors' native
   rate instead (1925.9 Hz for the lab's sensor; 0 with none paired), so it is saved only as `rates.native`. Checked on
