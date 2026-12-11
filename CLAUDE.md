@@ -28,7 +28,7 @@ prefix here.
 - **Host** (`host/`): `server.py` (HTTP API, state, start / stop sequence), `link.py` (packet link),
   `recorder.py` (trial folder and files), `spinecal.py` (jig alignment, still hold, forward bend, heading re-zero),
   `spine_export.py` (`spine_kinematics.csv`), `delsys.py`, `mvc.py`, `gopro.py` (USB or WiFi / COHN), `hotspot.py` + `hotspot.ps1` (this PC's Windows mobile hotspot for the cameras), `gopro_cohn.py`
-  (WiFi setup of the cameras over Bluetooth), `video_h264.py`, `video_aligned.py` (Review: videos cut to the IMU recording), `mag_compare.py`, `review_data.py`, `hwdiag.py`
+  (WiFi setup of the cameras over Bluetooth), `video_h264.py`, `video_aligned.py` (Review: videos cut to the IMU recording), `mag_compare.py`, `magbridge.py` (heading jump of a restarted IMU from the magnetometer), `review_data.py`, `hwdiag.py`
   (hardware diagnose over the Teensy's USB cable), simulators `sim_board.py` / `sim_delsys.py` / `sim_gopro.py`.
 - **GUI** (`host/static/`): plain HTML / CSS / JavaScript, no framework and no build step. `index.html`
   + `app.js` (steps 1 to 5), `review.html` + `review.js` (step 6), `spine*.js` (3D model and angle math),
@@ -118,7 +118,7 @@ arduino-cli compile --fqbn teensy:avr:teensy41:usb=serial firmware/teensy_imu_wi
 |---|---|
 | What happens at Start / Stop, and in which order (GoPro, EMG, IMU) | `host/server.py`, the `docs/gui.md` sections on GoPro and Delsys |
 | Joint angles, kyphosis / lordosis, body frame | `host/spinecal.py`, `host/spine_export.py`, `static/spinemath.js`, `tests/test_spine_export.py` |
-| Heading after an IMU restart | `docs/hardware.md` *After an IMU restart*; `spinecal.rezero_headings`, `tests/test_rezero.py` |
+| Heading after an IMU restart | `docs/hardware.md` *After an IMU restart*; `spinecal.rezero_headings`, `tests/test_rezero.py`; magnetometer bridge `magbridge.py`, `tests/test_mag_bridge.py`, `tools/mag_bridge_report.py` |
 | Why IMUs restart, reset logic, fault log | `docs/hardware.md` *Firmware* and *Hardware reset*; `firmware/teensy_imu_wifi/bno085.cpp`; `tools/restart_report.py` |
 | EMG normalisation (MVC / RVC) | `host/mvc.py` (method and sources in the file and on the GUI page) |
 | EMG / video time alignment | `tools/emg_sync.py`, `tools/gopro_sync.py`; the timing paragraphs in `docs/gui.md` |
