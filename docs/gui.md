@@ -188,8 +188,11 @@ simulator's jig and body orientations do not match, so its posture values mean n
 | `spine_cal.json`, `session_record.json` | calibration and the session + participant information at the time of recording. `session_record.json` = `{"session": {...}, "participant": {...}}`, one record saved by step 2 in the subject folder and copied into every trial. Folders from before 2026-12-04 have `session_info.json` and `participant.json` instead; the GUI reads both forms (`recorder.read_record`). |
 | `spine_kinematics.csv` · `spine_kinematics.json` | written by itself when a task recording stops (`host/spine_export.py`; not for the calibration recordings), one row per frame of `imu_filled.csv` (or `imu.csv`): **sensor-to-sensor orientations** of adjacent IMUs (`rel_<up>_<lo>_qw..qz` = conj(q<sub>lo</sub>)·q<sub>up</sub> of the jig-aligned quaternions: the upper sensor in the lower sensor's frame, identity when parallel as in the jig), the **joint rotations** since the still hold in the body frame (`<joint>_<up>_<lo>_qw..qz`) and their **joint angles** (`…_flex_deg`, `…_lat_deg`, `…_axial_deg`: intrinsic X-Y-Z, + = forward / left / left, 0 in the still hold), `kyphosis_deg`, `lordosis_deg` (`…_delta_deg` without a jig alignment). Same maths and calibration as the Review page (jig offsets, and the new offset from the restart on for an IMU that restarted mid-trial); cells are empty where an IMU of the pair was not running. The `.json` lists every column with its unit, sign and frame, and the calibration used. Rewritten when the gaps are filled from the SD copy or a heading re-zero changes the trial's `spine_cal.json`; made on first opening in Data review for older recordings, or `python host/spine_export.py <trial folder>`. `tests/test_spine_export.py` checks it against the page's JavaScript. |
 | `video/` | with GoPros on: `<trial>_cam1.mp4` (`_cam1_ch01.mp4`, … for long videos split into chapters on the card), and `video.json`: each camera's model, serial, video settings, PC times of the start request / answer / first "encoding" state and of the stop, the camera clock measured before the start (`clock`) and after the stop (`clock_after`), the video start from the timecode (`timecode`), and the files (copied, or still on the card with their SD path). `sync_tap.json` from `tools/gopro_sync.py`, `sync.json` = offsets set by hand in Review, `aligned/` = the aligned copies (*Save aligned videos*) |
-| `<emg>.csv` · `<emg>_aux.csv` · `<emg>_timing.csv` · `emg.json` | with Delsys EMG on (`<emg>` = the file name set in Settings, default `emg`): EMG of the active sensors, or all 16 slots (`sample, t_s`, `<name>_emg`, 2000 Hz), the 9 AUX channels of each sensor active at Start (`<name>_aux1..9`, 148.148 Hz; optional), the PC arrival time of every data block (optional), and `emg.json` (always this name): base, sensors, rates, sample counts, START / STOP times, the sync window and `files` (the names used). `emg_sync_tap.json` from `tools/emg_sync.py` |
+| `<emg>.csv` · `<emg>.xlsx` · `<emg>_aux.csv` · `<emg>_timing.csv` · `emg.json` | with Delsys EMG on (`<emg>` = the file name set in Settings, default `emg`): EMG of the active sensors, or all 16 slots (`sample, t_s`, `<name>_emg`, 2000 Hz), the 9 AUX channels of each sensor active at Start (`<name>_aux1..9`, 148.148 Hz; optional), the PC arrival time of every data block (optional), and `emg.json` (always this name): base, sensors, rates, sample counts, START / STOP times, the sync window and `files` (the names used). `<emg>.xlsx` is an Excel copy of `<emg>.csv`, written just after Stop: one worksheet named like the file (cut to Excel's 31 characters) with the same rows, and beside them an XY scatter chart with straight lines and no markers, "Raw EMG Signals", one line per EMG column against `t_s`. The CSV stays the file the tools read; a recording longer than a worksheet holds (1,048,575 samples, 524 s at 2000 Hz) gets no copy, and the log says so. For recordings made before: `python host/emg_xlsx.py data` (keeps existing copies; `--force` rewrites them). `emg_sync_tap.json` from `tools/emg_sync.py` |
 | `imu_corrected.csv` · `imu_corrected.json` | optional, from `python host/sensor_correction.py <recording>`: every source column unchanged plus per IMU `ax_c … gz_c` (accelerometer / gyroscope corrected with the newest valid six-face jig calibration); the JSON names the calibration file (path, SHA-256) and the parameters used. The accelerometer is corrected only where a leave-one-face-out check shows the correction helps; the quaternions are not corrected. |
+
+Next to the trial folders, `data/<date>/<subject>/sync_report.json` is the result of the last *Sync session* (per
+recording: SD copy, each camera's video, aligned copies, complete or not, and why).
 
 ### Settings (⚙ in the top bar, key `S`)
 
@@ -442,7 +445,9 @@ external start / stop is the hardware Trigger Module). Used with the lab's Trign
 
 - **Setup:** close EMGworks (the guide does not say whether both can use the base at once), start the Trigno Control
   Utility (installed with EMGworks, or standalone from the SDK page), pair the sensors there, then Settings → Delsys EMG
-  → *Record EMG* and *Connect*. The SDK host is `127.0.0.1` when the base is on this PC.
+  → *Record EMG* and *Connect*. The SDK host is `127.0.0.1` when the base is on this PC. The field takes an IP
+  address or a computer name and refuses anything else with a message (a slip like `127.0.0.1s` was saved once and
+  made Connect fail with "getaddrinfo failed").
 - **Rates:** on Connect the GUI sets `ENDIAN LITTLE`, `BACKWARDS COMPATIBILITY ON`, `UPSAMPLE ON` (the guide's fixed
   2000 Hz EMG / 148.148 Hz AUX on the data ports). `MAX SAMPLES EMG? / FRAME INTERVAL?` gives the sensors' native
   rate instead (1925.9 Hz for the lab's sensor; 0 with none paired), so it is saved only as `rates.native`. Checked on
@@ -477,19 +482,51 @@ external start / stop is the hardware Trigger Module). Used with the lab's Trign
   TCU 3.5.9 reply framing and START / STOP delays; four sensors are paired, `--sim-emg-sensors 6` pairs six). **With one, but no IMU board:** `python tools/emg_hwcheck.py`
   records a few trials and checks them (whole samples, rates, file rows, sync window, per-sensor levels).
 
+### After the experiment: Sync session
+
+In *Data review* each session (date · participant) in the recordings list has one button, **Sync session · n**
+(`host/session_sync.py`, added 2026-12-11; n = recordings of the session that are not complete on the PC). It runs
+three steps, one after the other:
+
+1. **SD copies:** the Teensy's SD file of every board recording that has no copy in its folder yet, checked and used
+   to fill the gaps (the whole-session SD fetch, see *When the WiFi drops*).
+2. **Camera videos:** every GoPro video of the session that is still only on a camera's card (Download after stop
+   off, a download that failed, a camera that was out of reach after Stop). Trials one after the other, the cameras
+   of a trial at the same time. A download that fails is tried once more.
+3. **Aligned videos:** the aligned copies of every trial whose videos are all on the PC (*Save aligned videos*, see
+   *GoPro cameras*); made again when an offset was changed in Review or a video was copied after the last alignment.
+
+What is already on the PC is skipped, so the button can be pressed again at any time, for example after a camera
+was out of reach: a second run on a complete session downloads and encodes nothing and ends within seconds. A step
+that cannot run (no board connected, a camera not connected) is reported and the next step still runs. While it
+runs the button shows the step and becomes *Cancel*; the box under the session head shows what is being copied or
+encoded. At the end the box keeps its two lines when everything is complete, and adds a line for every recording
+that is not, with the reason (SD copy missing, a camera's video missing, not aligned). The button turns into
+**Synced · n** when every recording is complete. The same result is saved as `data/<date>/<subject>/sync_report.json`.
+Nothing can be recorded while a sync runs (its downloads and the video encoder would take WiFi and CPU from the
+recording), and a sync does not start while recording. EMG needs no sync: it is saved on the PC during the recording.
+
+Download speed measured on the lab PC on 2026-12-11 (three HERO13 on the laptop's Windows mobile hotspot, 5 GHz,
+WiFi / COHN, files of 173 to 293 MB): one camera alone 8.7 to 9.0 MB/s, three at once 6.5 to 7.6 MB/s each, 15.5 MB/s
+together. One of seven large downloads broke off half way (153 of 293 MB), which is why a failed download is tried
+again. The aligned copies are encoded on the PC (x264, CRF 18); that time was not measured on the lab PC yet.
+`tests/test_session_sync.py` (S1 to S8: all steps, a second run does nothing, no board, one camera missing,
+recording guard, cancel and resume, broken download retried, stale aligned copies) runs on the simulators.
+**Not yet run with the real board and cameras.**
+
 ### When the WiFi drops
 
 - **The SD card always has every frame.** When frames go missing on the link, the GUI fetches the SD file after
   *Stop* and fills the gaps (option in ⚙ Settings → IMU recording, on by default; or *Fetch SD* per recording).
-- **All SD copies of a session at once.** In *Data review*, each session (date · participant) in the recordings list has
-  **Fetch all SD · n**: it downloads the SD file of every board recording of that session that has no copy in its folder
-  yet (task trials, calibration holds, jig recordings), oldest first, one after the other, and skips the ones already
-  there. The button shows the progress and becomes *Cancel*; a recording cannot start while it runs. Each copy is
+- **All SD copies of a session at once.** In *Data review*, the first step of **Sync session · n** (see *After the
+  experiment*; until 2026-12-11 its own button *Fetch all SD*) downloads the SD file of every board recording of that
+  session that has no copy in its folder yet (task trials, calibration holds, jig recordings), oldest first, one after
+  the other, and skips the ones already there. A recording cannot start while it runs. Each copy is
   checked against the frames that arrived over the link (`summary.json` → `sd_check`: common frames, time stamp and
   quaternion mismatches, frames missing in the SD file itself) before the gaps are filled. A file that holds another
   recording under the same number (card cleared or swapped since) is not used: it is kept as `wrong_sd_TRIALnnn.CSV`
-  and reported. The result under the session head lists fetched / already here / failed, frames filled and still
-  missing, and the reason for every failure. No firmware change (uses `#Fnnn`, firmware 2.3 or newer).
+  and reported. The result under the session head lists every recording whose SD copy is still
+  missing, with the reason. No firmware change (uses `#Fnnn`, firmware 2.3 or newer).
   `tests/test_sd_fetch_all.py`.
   *Fetch SD* works for any recording whose file is still on the card, not only the newest: the PC asks for the file
   by its number (`#F007` → `TRIAL007.CSV`, the name in `summary.json`). This needs firmware 2.3 (`@info … fetch=1`).
@@ -498,7 +535,7 @@ external start / stop is the hardware Trigger Module). Used with the lab's Trign
   fetched; the GUI then says to flash 2.3 or to copy the file from the card.
   In the *Data review* list, *Fetch SD copy* stands under every recording that has missing frames and no SD copy yet.
   A recording without missing frames shows it only after its card was clicked (the button then stays for that card
-  until the page is reloaded); *Fetch all SD* still includes it.
+  until the page is reloaded); *Sync session* still includes it.
 - **A recording keeps going if the link is lost.** The GUI reconnects by itself. If *Stop* is pressed while the
   link is down, the PC files are closed and the board is told to stop as soon as the link is back.
 - No SD card: recordings are saved on the PC only (the GUI warns).

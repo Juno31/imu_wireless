@@ -40,6 +40,7 @@ import posture_set                        # noqa: E402
 import recorder                           # noqa: E402
 import video_h264                         # noqa: E402
 import video_aligned                      # noqa: E402
+import session_sync                       # noqa: E402
 
 APP_VERSION = "1.0.0"
 STATIC = os.path.join(HERE, "static")
@@ -183,6 +184,8 @@ class App:
         self.gopro.on_copied = self._video_copied
         # Review: "Save aligned videos" = every camera cut to the same span of the IMU recording (video_aligned.py)
         self.aligner = video_aligned.Aligner(lambda level, text, src="video": self.log(level, text, src))
+        # Data review: "Sync session" after the experiment = SD copies, camera videos, aligned videos (session_sync.py)
+        self.sync = session_sync.SessionSync(self)
         # the WiFi setup adds cameras (certificate, credentials, address) by itself: keep them in settings.json
         self.gopro.on_cfg = lambda c: None if getattr(self, "sim_gopro", False) else save_settings({"gopro": c})
         # GoPros on this PC's Windows mobile hotspot (hotspot.py): its name and key become the cameras' network, and
@@ -277,6 +280,8 @@ class App:
             return
         if self.state in ("recording", "starting", "stopping") or (self.rec is not None and not self.rec.closed):
             raise RuntimeError("stop the recording first")
+        if self.sync.running:                     # its downloads and the video encoder would take WiFi and CPU
+            raise RuntimeError("the session data sync is running: wait for it to finish or cancel it in Data review")
         if self.dump or (self.sd_batch and self.sd_batch["running"]):
             raise RuntimeError("an SD download is running; wait for it to finish" +
                                (" or cancel it in Data review" if self.sd_batch and self.sd_batch["running"] else ""))
@@ -1205,6 +1210,8 @@ class App:
             raise RuntimeError("already recording")
         if self.mvc.active:
             raise RuntimeError("an MVC / RVC trial is running (step 5): wait for it to finish")
+        if self.sync.running:                     # its downloads and the video encoder would take WiFi and CPU
+            raise RuntimeError("the session data sync is running: wait for it to finish or cancel it in Data review")
         if self.dump or (self.sd_batch and self.sd_batch["running"]):
             raise RuntimeError("an SD download is running; wait for it to finish" +
                                (" or cancel it in Data review" if self.sd_batch and self.sd_batch["running"] else ""))
@@ -1545,6 +1552,7 @@ class App:
                     self.last_summary["emg_samples"] = r["samples"]
                     self.last_summary["emg_t0_window_ms"] = r["sync"]["emg_t0_window_ms"]
                     self.last_summary["emg_files"] = [f for f in r["files"].values() if f]
+                    self._emg_xlsx(rec.dir, r["files"].get("emg"))
                     if self.emg.stop_trigger:
                         rec.event("emg_stop_trigger", "the Trigno base stopped on its stop trigger", after_close=True)
             except Exception as e:  # noqa: BLE001
@@ -1568,6 +1576,26 @@ class App:
         if summ["missing"] and rec.sd_file and self.settings["auto_fill"] and self.board_reachable():
             threading.Thread(target=self._auto_fill, args=(rec.rel,), daemon=True).start()
         return {"ok": True, "summary": self.last_summary}
+
+    def _emg_xlsx(self, folder, name):
+        """Write <emg>.xlsx (the EMG with a "Raw EMG Signals" chart, emg_xlsx.py) next to the EMG CSV, off the
+        caller's thread, so Stop is not held up (0.2-0.3 s for 30 000-53 000 samples, measured 2026-12-11 in the
+        cloud container on recordings of S999). Never raises: a failure is a line in the log."""
+        if not name:
+            return
+
+        def run():
+            try:
+                import emg_xlsx
+                r = emg_xlsx.write(os.path.join(folder, name))
+                rel = os.path.relpath(folder, self.data_dir).replace(os.sep, "/")
+                if r.get("ok"):
+                    self.log("info", f"saved {rel}/{r['file']}: EMG with the Raw EMG Signals chart ({r['rows']} samples)", "emg")
+                else:
+                    self.log("warn", f"no {os.path.splitext(name)[0]}.xlsx for {rel}: {r.get('skipped')}", "emg")
+            except Exception as e:  # noqa: BLE001
+                self.log("warn", f"EMG Excel copy failed: {e}", "emg")
+        threading.Thread(target=run, daemon=True, name="emg-xlsx").start()
 
     def _mag_compare(self, folder, quiet=False):
         """Write mag_compare.json into a trial folder (mag_compare.py), off the caller's thread."""
@@ -2003,7 +2031,7 @@ class App:
                 "linktest": self.linktest.snapshot(),
                 "rate_hz": round(rate, 2), "pods": pods,
                 "expected_hz": round(1e6 / int(self.info.get("frame_us") or 10000), 1), "rec": rec, "dump": dump,
-                "last_dump": getattr(self, "last_dump", None), "sd_batch": self._sd_batch_state(), "stop_pending": self.stop_pending,
+                "last_dump": getattr(self, "last_dump", None), "sd_batch": self._sd_batch_state(), "session_sync": self.sync.snapshot(), "stop_pending": self.stop_pending,
                 "last_summary": self.last_summary, "data_dir": self.data_dir, "settings": self.settings,
                 "spine_cal_rev": self.spine_cal_rev, "spine_cal_stale": self.cal_stale(), "spine_cal_who": self.cal_who,
                 "spine_cal_jig_lost": self.cal_jig_lost(),
@@ -2874,6 +2902,8 @@ class Handler(BaseHTTPRequestHandler):
                             f"({'fixed, resampled' if c['rate_mode'] == 'fixed' else 'native'})", "emg")
                 return self._json({"ok": True, "cfg": c})
             if path == "/api/mvc/start":               # step 5: one cued EMG-only repetition
+                if APP.sync.running:
+                    raise RuntimeError("the session data sync is running: wait for it to finish or cancel it in Data review")
                 return self._json(APP.mvc.start(b))
             if path == "/api/mvc/stop":                # manual rep: stop and keep
                 return self._json(APP.mvc.stop())
@@ -2942,6 +2972,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/gopro/action":            # "connect" / "disconnect" / "settings"
                 if APP.state in ("recording", "starting", "stopping"):
                     raise RuntimeError("stop the recording first")
+                if APP.sync.running and b.get("action") != "connect":
+                    raise RuntimeError("the session data sync is copying videos: wait for it or cancel it in Data review")
                 APP.gopro.request(str(b.get("action", "")))
                 return self._json({"ok": True})
             if path == "/api/gopro/fetch":             # Review: copy a trial's video from the camera's SD card
@@ -2981,6 +3013,10 @@ class Handler(BaseHTTPRequestHandler):
                 if not getattr(APP, "sim_gopro", False):
                     save_settings({"gopro": c})
                 return self._json({"ok": True})
+            if path == "/api/session_sync":            # after the experiment: SD copies, videos, aligned videos
+                return self._json(APP.sync.start(b.get("date"), b.get("subject")))
+            if path == "/api/session_sync/cancel":
+                return self._json(APP.sync.cancel())
             if path == "/api/fetch_sd_all":            # every SD copy of one session (date + subject)
                 return self._json(APP.fetch_sd_all(b.get("date"), b.get("subject")))
             if path == "/api/fetch_sd_all/cancel":
