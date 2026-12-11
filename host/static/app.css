@@ -1068,3 +1068,7 @@ body.imu-off #imuCard .switch:has(input:disabled) { opacity: .5; }
 .pod .podhead .metric.magm b { white-space: nowrap; }
 .pod .podhead .metric.magm { flex: 0 0 100%; flex-direction: row-reverse; justify-content: flex-start; align-items: baseline; gap: 8px; margin-left: 0; }
 .pod .podhead .metric.magm[hidden] { display: none; }
+
+/* WiFi password of the GoPro setup: a text field drawn as dots, not type=password, so password managers (Chrome,
+   1Password) do not treat the card as a login form and pop up over it (user, 2026-12-11) */
+input.masked { -webkit-text-security: disc; text-security: disc; }

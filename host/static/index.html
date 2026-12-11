@@ -629,8 +629,8 @@
     <div id="gpWifi" hidden>
       <h3 class="gpsub">WiFi setup <span class="hint">once per camera and network · over Bluetooth</span></h3>
       <div class="grid2">
-        <label class="f-host" title="Name (SSID) of the WiFi network the cameras join. Use a 5 GHz network: the IMU radio uses 2.4 GHz">Network<input id="gpSsid" class="mono" autocomplete="off" spellcheck="false" placeholder="SSID"></label>
-        <label class="f-host" title="Sent to the cameras over Bluetooth only; not saved on this PC">Password<input id="gpPass" type="password" class="mono" autocomplete="new-password" spellcheck="false"></label>
+        <label class="f-host" title="Name (SSID) of the WiFi network the cameras join. Use a 5 GHz network: the IMU radio uses 2.4 GHz">Network<input id="gpSsid" class="mono" type="text" name="gp-wifi-network" autocomplete="off" spellcheck="false" placeholder="SSID" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></label>
+        <label class="f-host" title="Sent to the cameras over Bluetooth only; not saved on this PC">WiFi key<input id="gpPass" class="mono masked" type="text" name="gp-wifi-key" autocomplete="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></label>
       </div>
       <div class="row wrap">
         <button class="btn small" id="btnGpSetup" title="Find every switched-on camera over Bluetooth, join it to this network and keep its certificate and credentials on this PC">Set up cameras</button>
