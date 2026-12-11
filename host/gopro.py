@@ -1017,36 +1017,44 @@ class GoProRig:
         os.makedirs(vdir, exist_ok=True)
         files = []
         trial = os.path.basename(os.path.normpath(session_dir))
+        t0 = time.time()
+
+        def progress(d, t):
+            if dl.get("cancel"):                # session sync cancelled: download() removes the half file
+                raise RuntimeError("cancelled")
+            dl.update(done=d, total=t)
         for i, rel in enumerate(paths, 1):      # long takes are split into several chapters
             # same names as video_import: <trial>_<cam>.mp4, or _chNN.mp4 per chapter
             fname = _vname(trial, name, i, len(paths))
             dl.update(file=fname, done=0, total=0, state="downloading")
-            n = cam.download(rel, os.path.join(vdir, fname), lambda d, t: dl.update(done=d, total=t))
+            n = cam.download(rel, os.path.join(vdir, fname), progress)
             files.append({"file": fname, "sd_path": rel, "bytes": n, "state": "copied"})
             if self.on_copied:
                 try:
                     self.on_copied(session_dir, fname)
                 except Exception as e:
                     self.log("warn", f"{fname}: {_err(e)}", "gopro")
-        dl["state"] = "done"
+        dt = max(time.time() - t0, 1e-3)
         self._write(session_dir, {"files": {name: files}})
         if files:
             self._timecode(name, session_dir, files[0]["file"])
         mb = sum(f["bytes"] for f in files) / 1e6
-        self.log("info", f"{name}: downloaded {len(files)} file(s), {mb:.0f} MB", "gopro")
+        dl.update(state="done", bytes=int(mb * 1e6), seconds=round(dt, 1))
+        self.log("info", f"{name}: downloaded {len(files)} file(s), {mb:.0f} MB in {dt:.0f} s ({mb / dt:.1f} MB/s)", "gopro")
 
     # ---------------- later: fetch a trial's video from the SD card (Review page) ----------------
-    def fetch_trial(self, session_dir):
+    def fetch_trial(self, session_dir, only=None):
         """Copy a finished trial's videos from the cameras' SD cards into <trial>/video/, in the background.
         Which files: the SD paths noted at Stop (video.json "files"); for trials without them, the video whose
-        creation time on the card matches the camera's start time. Returns the cameras queued."""
+        creation time on the card matches the camera's start time. only: camera names to fetch (session sync:
+        the cameras whose video is not in the folder yet), None = all. Returns the cameras queued."""
         p = os.path.join(session_dir, "video", "video.json")
         try:
             with open(p, encoding="utf-8") as f:
                 vj = json.load(f)
         except (OSError, ValueError):
             raise RuntimeError("this trial has no GoPro record (video/video.json)") from None
-        start = {n: r for n, r in (vj.get("start") or {}).items() if r.get("ok")}
+        start = {n: r for n, r in (vj.get("start") or {}).items() if r.get("ok") and (only is None or n in only)}
         if not start:
             raise RuntimeError("no camera recorded this trial")
         online = self.online()
@@ -1070,6 +1078,12 @@ class GoProRig:
         if missing:
             self.log("warn", "not connected, not fetched: " + ", ".join(missing), "gopro")
         return queued
+
+    def cancel_downloads(self, session_dir):
+        """Stop the downloads into this trial (session sync: Cancel); each ends as "error: cancelled", no half file."""
+        for dl in list(self.downloads.values()):
+            if dl.get("dir") == session_dir and dl.get("state") in ("waiting", "downloading"):
+                dl["cancel"] = True
 
     def _fetch_later(self, name, cam, session_dir, paths, t0, t1):
         dl = self.downloads[name] = {"file": "", "done": 0, "total": 0, "state": "waiting", "error": "", "dir": session_dir}

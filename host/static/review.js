@@ -122,38 +122,21 @@ function renderList() {
 }
 
 // ---------------- every SD copy of one session (date + subject) ----------------
-// The Teensy's SD card holds every frame of every board recording; one button per session fetches all copies that
+// The Teensy's SD card holds every frame of every board recording; the session sync (below) fetches all copies that
 // are not in their folders yet, one after the other (server: fetch_sd_all), checks each against the frames that
-// arrived over the link and fills the gaps. BATCH = the server's running / last run (state.sd_batch).
+// arrived over the link and fills the gaps. BATCH = the server's running / last run (state.sd_batch); a run the sync
+// started (BATCH.sync) is shown in the sync's own summary.
 let BATCH = null, batchPoll = false, batchHide = "";
 const sdHas = (s) => (s.files || []).some((f) => f.name.startsWith("sd_"));
 const batchKey = (b) => `${b.date}|${b.subject}|${b.t0}`;
 function sdGroupUi(box, head, date, subject) {
+  syncGroupUi(box, head, date, subject);             // the head's button: Sync session (SD + video + aligned)
   const recs = SESS.filter((s) => s.date === date && s.subject_id === subject && s.sd_file && s.rel);
-  if (!recs.length) return;
-  const todo = recs.filter((s) => !sdHas(s)).length;
-  const mine = BATCH && BATCH.date === date && BATCH.subject === subject ? BATCH : null;
-  const b = document.createElement("button");
-  b.className = "btn small ghost rv-sdall";
-  if (mine && mine.running) {
-    const n = mine.items.filter((i) => i.state !== "have").length, k = mine.items.filter((i) => ["fetched", "filled", "failed", "not_fetched"].includes(i.state)).length;
-    b.dataset.run = "1";
-    b.title = "Stop after aborting the running download; what was fetched stays";
-    b.textContent = mine.cancel ? "Cancelling…" : `Cancel · ${Math.min(k + 1, n)} / ${n}`;
-    b.disabled = !!mine.cancel;
-    b.onclick = async () => { b.disabled = true; b.textContent = "Cancelling…"; try { await fetch("/api/fetch_sd_all/cancel", { method: "POST" }); } catch { /* the poll shows the state */ } };
-  } else if (todo) {
-    b.title = `Download the Teensy's SD copy of the ${todo} recording${todo > 1 ? "s" : ""} of this session that ${todo > 1 ? "have" : "has"} none yet, ` +
-      "check each against the frames that arrived over the link, and fill the missing frames";
-    b.innerHTML = `<i class="ic ic-download" aria-hidden="true"></i>`; b.append(`Fetch all SD · ${todo}`);
-    b.disabled = !!(BATCH && BATCH.running);
-    b.onclick = () => fetchSdAll(date, subject, b);
-  } else {
-    b.disabled = true; b.title = `The SD copy of all ${recs.length} board recordings of this session is on the PC`;
-    b.innerHTML = `<i class="ic ic-check" aria-hidden="true"></i>`; b.append(`SD ${recs.length} / ${recs.length}`);
-  }
-  head.appendChild(b);
-  if (!mine || batchHide === batchKey(mine)) return;
+  const mine = BATCH && BATCH.date === date && BATCH.subject === subject && !BATCH.sync ? BATCH : null;
+  if (!recs.length || !mine || batchHide === batchKey(mine)) return;
+  sdBatchSummary(box, mine);
+}
+function sdBatchSummary(box, mine) {
   // progress while it runs, then the result (until closed or the server restarts)
   const it = mine.items, n = (...st) => it.filter((i) => st.includes(i.state)).length, sum = (k) => it.reduce((a, i) => a + (i[k] || 0), 0);
   const el = document.createElement("div");
@@ -180,15 +163,121 @@ function sdGroupUi(box, head, date, subject) {
   }
   box.appendChild(el);
 }
-async function fetchSdAll(date, subject, b) {
+// ---------------- session sync after the experiment (server: session_sync.py) ----------------
+// One button per session head (user, 2026-12-11: "add data syncing after experiment over: fetch all sd card, fetch
+// all video, align videos, save aligned videos"): 1 the Teensy's SD copies, 2 the camera videos still on the cards,
+// 3 the aligned copies. Anything already on the PC is skipped, so it is safe to press again (also after a failure).
+// SYNC = the server's running / last run (state.session_sync).
+let SYNC = null, syncPoll = false, syncHide = "";
+const syncKey = (j) => `${j.date}|${j.subject}|${j.t0}`;
+const STEPS = { sd: [1, "SD copies"], video: [2, "Camera videos"], align: [3, "Aligned videos"] };
+function syncTodo(s) {
+  const v = s.video && s.video.cams ? s.video : null;
+  return (s.sd_file && !sdHas(s)) || (v && (v.missing || []).length > 0) || (v && v.aligned !== "done");
+}
+function syncGroupUi(box, head, date, subject) {
+  const recs = SESS.filter((s) => s.date === date && s.subject_id === subject && s.rel && (s.sd_file || (s.video && s.video.cams)));
+  const mine = SYNC && SYNC.date === date && SYNC.subject === subject ? SYNC : null;
+  if (recs.length || mine) {
+    const todo = recs.filter(syncTodo).length;
+    const b = document.createElement("button");
+    b.className = "btn small ghost rv-sdall rv-sync";
+    if (mine && mine.running) {
+      const st = STEPS[mine.step] || [0, ""];
+      b.dataset.run = "1";
+      b.title = "Stop the sync after aborting the running download / encoding; what is on the PC stays";
+      b.textContent = mine.cancel ? "Cancelling…" : `Cancel · step ${st[0] || 1} / 3`;
+      b.disabled = !!mine.cancel;
+      b.onclick = async () => { b.disabled = true; b.textContent = "Cancelling…"; try { await fetch("/api/session_sync/cancel", { method: "POST" }); } catch { /* the poll shows it */ } };
+    } else if (todo) {
+      b.title = `After the experiment: bring everything of this session onto the PC (${todo} recording${todo > 1 ? "s" : ""} not complete). ` +
+        "1 the Teensy's SD copies (gaps filled), 2 the GoPro videos still on the cameras' cards, 3 the aligned videos (video/aligned/). " +
+        "What is already on the PC is skipped. Board and cameras must be connected; nothing can be recorded while it runs.";
+      b.innerHTML = `<i class="ic ic-download" aria-hidden="true"></i>`; b.append(`Sync session · ${todo}`);
+      b.disabled = !!(SYNC && SYNC.running) || !!(BATCH && BATCH.running);
+      b.onclick = () => startSync(date, subject, b);
+    } else {
+      b.disabled = true;
+      b.title = `All ${recs.length} recordings of this session are complete on the PC: SD copies, camera videos, aligned videos`;
+      b.innerHTML = `<i class="ic ic-check" aria-hidden="true"></i>`; b.append(`Synced · ${recs.length}`);
+    }
+    head.appendChild(b);
+  }
+  if (!mine || syncHide === syncKey(mine)) return;
+  const tr = mine.trials || [], el = document.createElement("div");
+  const okN = tr.filter((t) => t.complete).length;
+  el.className = "rv-sdsum" + (mine.running ? "" : okN === tr.length && !mine.cancel && !mine.stopped ? " ok" : " bad");
+  const line = (t, cls) => { const d = document.createElement("div"); if (cls) d.className = cls; d.textContent = t; el.appendChild(d); return d; };
+  const sdN = tr.filter((t) => t.sd_file), sdOk = sdN.filter((t) => ["have", "fetched", "filled"].includes(t.sd));
+  const vN = tr.filter((t) => (t.cams || []).length), vOk = vN.filter((t) => !(t.missing || []).length), aOk = vN.filter((t) => t.aligned === "done");
+  const counts = `SD ${sdOk.length} / ${sdN.length} · video ${vOk.length} / ${vN.length} · aligned ${aOk.length} / ${vN.length}`;
+  if (mine.running) {
+    const st = STEPS[mine.step];
+    line(st ? `${st[0]} / 3 ${st[1]}${mine.detail ? " · " + mine.detail : ""}` : "Starting…", "t one").id = "rvSyncNow";
+    line(counts, "one");
+  } else {
+    const x = document.createElement("button"); x.className = "tx"; x.textContent = "×"; x.title = "Close";
+    x.onclick = () => { syncHide = syncKey(mine); renderList(); };
+    el.appendChild(x);
+    const part = mine.cancel ? " (cancelled)" : mine.stopped ? ` (stopped: ${mine.stopped})` : "";
+    const mins = mine.seconds >= 90 ? `${Math.round(mine.seconds / 60)} min` : `${Math.round(mine.seconds || 0)} s`;
+    line(`Sync${part}: ${okN} of ${tr.length} recordings complete · ${mins}`, "t one");
+    // two one-line rows, as while it runs, so a complete session does not move the cards below (only what is
+    // missing adds rows); the download speed is in the tooltip
+    line(counts, "one").title = mine.speed ? `Camera videos copied: ${mine.speed.mb.toLocaleString()} MB at ${mine.speed.mb_per_s_per_camera} MB/s per camera` : "";
+    for (const [k, v] of Object.entries(mine.notes || {})) line(`${(STEPS[k] || [0, k])[1]}: ${v}`, "w");
+    for (const t of tr.filter((t) => !t.complete)) {
+      const why = [];
+      if (t.sd_file && !["have", "fetched", "filled"].includes(t.sd)) why.push(`SD copy ${t.sd_file} missing` + (t.sd_error ? ` (${t.sd_error})` : ""));
+      for (const c of t.missing || []) {
+        const v = (t.video || {})[c];
+        why.push(`${c} video missing` + (v && v.startsWith("error: ") ? ` (${v.slice(7)})` : ""));
+      }
+      if ((t.cams || []).length && t.aligned !== "done") why.push(t.align_error ? `not aligned: ${t.align_error}` : "not aligned");
+      line(`${t.name}: ${why.join(" · ") || "incomplete"}`, "e");
+    }
+  }
+  box.appendChild(el);
+}
+async function startSync(date, subject, b) {
   b.disabled = true;
   let j;
-  try { j = await (await fetch("/api/fetch_sd_all", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ date, subject }) })).json(); }
+  try { j = await (await fetch("/api/session_sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ date, subject }) })).json(); }
   catch { j = { ok: false, error: "server not reachable" }; }
-  if (!j.ok) { toast(j.error || "SD fetch failed", true); b.disabled = false; return; }
-  batchHide = "";
-  watchBatch();
+  if (!j.ok) { toast(j.error || "Sync could not start", true); b.disabled = false; return; }
+  syncHide = "";
+  watchSync();
 }
+async function watchSync() {                   // also on page load: a sync started before the page was opened
+  if (syncPoll) return;
+  syncPoll = true;
+  let sig = "";
+  try {
+    for (;;) {
+      let st;
+      try { st = await (await fetch("/api/state", { cache: "no-store" })).json(); } catch { await new Promise((r) => setTimeout(r, 1500)); continue; }
+      const was = SYNC && SYNC.running;
+      SYNC = st.session_sync || null;
+      BATCH = st.sd_batch || null;
+      if (!SYNC) return;
+      if (!SYNC.running) {
+        if (was) {
+          const bad = SYNC.trials.filter((t) => !t.complete).length;
+          toast(SYNC.cancel ? "Sync cancelled" : bad ? `Sync ended: ${bad} recording${bad > 1 ? "s" : ""} not complete` : "Session synced: everything is on the PC", !!bad || SYNC.cancel);
+          await loadList();
+          if (D && SYNC.trials.some((t) => t.rel === D.meta.rel)) openRec(D.meta.rel);
+        } else renderList();
+        return;
+      }
+      const now = SYNC.step + "|" + SYNC.current + "|" + SYNC.cancel + "|" + SYNC.trials.map((t) => `${t.sd}${(t.missing || []).length}${t.aligned}`).join();
+      if (now !== sig) { sig = now; await loadList(); }
+      const el = $("rvSyncNow"), stp = STEPS[SYNC.step];
+      if (el && stp) el.title = el.textContent = `${stp[0]} / 3 ${stp[1]}${SYNC.detail ? " · " + SYNC.detail : ""}`;
+      await new Promise((r) => setTimeout(r, 700));
+    }
+  } finally { syncPoll = false; }
+}
+
 async function watchBatch() {                  // also on page load: a run started before the page was opened
   if (batchPoll) return;
   batchPoll = true;
@@ -1054,6 +1143,7 @@ spineReady = createSpine($("rvThree")).then((s) => { spine = s; s.setAxes($("rvA
 try { TASKS = await (await fetch("/static/tasks.json", { cache: "no-store" })).json(); } catch { TASKS = []; }
 await loadList();
 watchBatch();
+watchSync();
 // a link to one recording (?rel=) opens it even when it belongs to another participant (the list then shows all);
 // the last recording opened is reopened only when it belongs to the selected session
 const asked = new URLSearchParams(location.search).get("rel"), want = asked || LS.get("last", "");

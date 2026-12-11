@@ -138,6 +138,7 @@
 .rv-sdsum .t { font-weight: 600; color: var(--text); }
 .rv-sdsum .w { color: var(--warn); }
 .rv-sdsum .e { color: var(--bad); }
+.rv-sdsum .one { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* session sync: fixed height while it runs */
 .rv-sdsum .tx { position: absolute; right: 4px; top: 2px; border: 0; background: none; color: var(--text-3); font-size: 16px; cursor: pointer; padding: 2px 6px; }
 
 /* GoPro video, kept in step with the cursor (review.js: video section) */

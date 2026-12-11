@@ -14,7 +14,7 @@ Behaviour is set with attributes (tests change them on the fly):
                  timecode); first_frame_pc holds the PC time of that frame for the tests
     mp4          path of a real MP4 that every new recording serves instead of the random bytes
     fault        "" | "hang_start" (start never answers) | "no_encode" (answers, never records) |
-                 "cut_download" (closes a download half way) | "sd_full" |
+                 "cut_download" (closes a download half way) | "cut_download_once" (the same, once) | "sd_full" |
                  "usb_stale" (every start answers HTTP 500 until wired USB control is switched off and on again)
 The video bytes are deterministic (seeded by the file name), so a test can check a copy byte for byte.
 
@@ -222,7 +222,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "video/mp4")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
-            if cam.fault == "cut_download":
+            if cam.fault in ("cut_download", "cut_download_once"):
+                if cam.fault == "cut_download_once":
+                    cam.fault = ""
                 self.wfile.write(data[:len(data) // 2])
                 self.wfile.flush()
                 self.close_connection = True
