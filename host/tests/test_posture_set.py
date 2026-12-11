@@ -8,12 +8,14 @@ Criteria set before the code (2026-12-11):
   P2 parity: kyphosis / lordosis equal spine_export.compute's kyphosis_deg / lordosis_deg for a frame in the still-hold
      posture (the per-trial export) within the 3-decimal rounding.
   P3 server flow: jig -> still hold -> forward bend from saved recordings with no restart: posture_set.json "current"
-     valid, static_posture.csv written. A later still hold with an IMU restarted between the jig and it (standing
-     heading) and its bend: not kept, current unchanged, candidate names the IMU. A new jig + still + bend: kept, the
-     earlier set in "replaced".
+     valid, static/ holds copies of both trial folders, the jig capture, calibration_set.json and static_posture.csv.
+     A later still hold with an IMU restarted between the jig and it and its bend: not kept, current unchanged,
+     candidate names the IMU. A new jig + still + bend that passes: NOT kept either (user 2026-12-12: the first
+     complete set stays), noted in "later_valid"; static/ unchanged and no second static folder.
   P4 an IMU restart during the forward-bend recording (events.csv row): not kept.
   P5 a jig capture that failed its check (ok false): not kept.
-  P6 a re-zero after the still hold (align changes, q0 same) does not change the judged still hold or the kept set.
+  P6 a re-zero after the still hold (align changes, q0 same) does not change the judged still hold, the kept set or
+     the spine_cal.json copy in static/.
   P7 imu.csv of the recordings is not changed.
 """
 import hashlib
@@ -161,13 +163,18 @@ class TestPostureServer(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def jig(self, b, t, ok=True):
-        recorder.write_json(os.path.join(self.d, "jig_alignment.json"), b.jig(sc.iso_utc(t), ok))
+        j = b.jig(sc.iso_utc(t), ok)
+        j["capture_file"] = f"jig_captures/jig_{int(t)}.json"
+        os.makedirs(os.path.join(self.d, "jig_captures"), exist_ok=True)
+        recorder.write_json(os.path.join(self.d, j["capture_file"]), dict(j, samples={n: [list(b.off[n])] for n in NAMES}))
+        recorder.write_json(os.path.join(self.d, "jig_alignment.json"), j)
 
     def rec(self, task, rows, t, restart_ev=None):
         self.n += 1
         f = os.path.join(self.d, f"P01_{task}_trial{self.n:02d}")
         write_trial(f, rows, t)
         recorder.write_json(os.path.join(f, "summary.json"), {"frames": len(rows)})
+        recorder.write_json(os.path.join(f, "spine_cal.json"), self.app.spine_cal or {})   # copied in at the start
         os.utime(os.path.join(f, "summary.json"), (t + len(rows) * 0.01, t + len(rows) * 0.01))
         with open(os.path.join(f, "events.csv"), "w", encoding="utf-8") as e:
             e.write("pc_time_s,frame,t_us,kind,text\n")
@@ -196,7 +203,13 @@ class TestPostureServer(unittest.TestCase):
         self.assertTrue(cur and cur["valid"], doc["candidate"]["checks"])
         self.assertEqual((cur["still"]["rel"], cur["bend"]["rel"]), (rs.replace(os.sep, "/"), rb.replace(os.sep, "/")))
         self.assertAlmostEqual(cur["posture"]["kyphosis_deg"], 28.0, places=1)
-        self.assertTrue(os.path.isfile(os.path.join(self.d, "static_posture.csv")))
+        st = os.path.join(self.d, "static")
+        self.assertEqual(cur["static_dir"], "static")
+        for f in ("static_posture.csv", "calibration_set.json", "jig_alignment.json", "jig_capture.json",
+                  os.path.basename(rs) + "/imu.csv", os.path.basename(rb) + "/imu.csv", os.path.basename(rb) + "/spine_cal.json"):
+            self.assertTrue(os.path.isfile(os.path.join(st, f)), f)
+        self.assertEqual(md5(os.path.join(st, os.path.basename(rs), "imu.csv")), md5(os.path.join(self.app.data_dir, rs, "imu.csv")))
+        static_md5 = {f: md5(os.path.join(r, f)) for r, _, fs in os.walk(st) for f in fs}
         imu_md5 = md5(os.path.join(app.data_dir, rs, "imu.csv"))
         kept = cur["kept"]
         print(f"P3 valid set kept: kyphosis {cur['posture']['kyphosis_deg']}, lordosis {cur['posture']['lordosis_deg']}")
@@ -204,7 +217,14 @@ class TestPostureServer(unittest.TestCase):
         # P6 a re-zero after the still hold changes align, not the kept set
         cal = dict(app.spine_cal)
         cal["align"] = dict(cal["align"], T7=list(sc.qmul(ax("z", 3), np.asarray(cal["align"]["T7"]))))
+        cal["align_when_imu"] = {"T7": sc.iso_utc(now - 2860)}
+        old_align = dict(app.spine_cal["align"])
         app.set_spine_cal(cal)
+        app.imu_started["T7"] = now - 2880                      # restarted after the still hold, before the bend recording
+        fixed = app._rezero_trials(cal, old_align, ["T7"])
+        self.assertIn(rb, fixed)                                # the original bend trial gets the new offset ...
+        self.assertFalse([f for f in fixed if "/static" in f.replace(os.sep, "/")], fixed)   # ... its static/ copy not
+        self.assertEqual({f: md5(os.path.join(r, f)) for r, _, fs in os.walk(st) for f in fs}, static_md5)
         self.assertEqual(self.doc()["current"]["kept"], kept)
         self.assertEqual(self.doc()["candidate"]["still"]["heading_from"]["T7"], "jig")
 
@@ -220,16 +240,20 @@ class TestPostureServer(unittest.TestCase):
         self.assertIn("T7", bad[0]["text"])
         print("P3b restart between jig and still hold: not kept:", bad[0]["text"])
 
-        # P3c new jig + still + bend: kept, the earlier one in replaced
+        # P3c new jig + still + bend that passes: noted, NOT kept (the first complete set stays)
         time.sleep(1.1)
         b2 = Body(yaw=-60.0)
         self.jig(b2, now - 1500)
         self.still_bend(b2, now - 1400)
         doc = self.doc()
-        self.assertNotEqual(doc["current"]["kept"], kept)
-        self.assertEqual(len(doc["replaced"]), 1)
-        self.assertEqual(doc["replaced"][0]["kept"], kept)
-        kept2 = doc["current"]["kept"]
+        self.assertEqual(doc["current"]["kept"], kept)
+        self.assertTrue(doc["candidate"]["valid"])
+        self.assertFalse(doc["candidate"]["is_kept"])
+        self.assertEqual(len(doc["later_valid"]), 1)
+        self.assertEqual([x for x in os.listdir(self.d) if x.startswith("static")], ["static"])
+        self.assertEqual({f: md5(os.path.join(r, f)) for r, _, fs in os.walk(st) for f in fs}, static_md5)
+        print("P3c later valid set noted, not kept; static/ unchanged")
+        kept2 = kept
 
         # P4 restart during the bend recording
         time.sleep(1.1)
@@ -251,7 +275,8 @@ class TestPostureServer(unittest.TestCase):
         self.assertEqual(md5(os.path.join(app.data_dir, rs, "imu.csv")), imu_md5)
         info = app.cal_info()["posture_set"]
         self.assertEqual(info["current"]["kept"], kept2)
-        self.assertEqual(info["replaced"], 1)
+        self.assertEqual(info["later_valid"], 1)
+        self.assertEqual(info["current"]["static_dir"], "static")
         print("P4 / P5 not kept; P7 imu.csv unchanged; GUI summary", {k: info["current"][k] for k in ("still", "bend")})
 
 

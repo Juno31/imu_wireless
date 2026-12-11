@@ -1920,7 +1920,7 @@
     $("posturePill").textContent = cur ? "KEPT " + new Date(cur.kept).toTimeString().slice(0, 5) : "NONE";
     $("posturePill").className = "pill " + (cur ? "ok" : "");
     $("postureSrc").textContent = cur ? `Jig ${cur.jig_when ? new Date(cur.jig_when).toTimeString().slice(0, 5) : "?"} · still hold ${short(cur.still)} · forward bend ${short(cur.bend)}` +
-      (ps.replaced ? ` · ${ps.replaced} earlier set${ps.replaced > 1 ? "s" : ""} kept in posture_set.json` : "")
+      ` · saved in ${cur.static_dir || "static"}/`
       : "No set kept yet: jig alignment, then still hold and forward bend with no IMU restart in between.";
     const pr = Object.fromEntries((po.pairs || []).map((r) => [r.up + "-" + r.lo, r]));
     $("postureRows").innerHTML = POSTURE_ROWS.map(([u, l]) => { const r = pr[u + "-" + l] || {};
@@ -1928,11 +1928,14 @@
       `<tr><td><b>Kyphosis</b> <span class="hint">T1–T12</span></td><td class="mono">${f(po.kyphosis_deg)}</td><td></td><td></td></tr>` +
       `<tr><td><b>Lordosis</b> <span class="hint">T12–S2</span></td><td class="mono">${f(po.lordosis_deg)}</td><td></td><td></td></tr>`;
     // the newest attempt, when it is not the kept one: why it was not kept (one line, always there)
+    // the newest attempt, when it is not the kept one: why it is not used (one line, always there)
     const fails = cand && !cand.valid ? (cand.checks || []).filter((c) => !c.ok).map((c) => c.text) : [];
-    const newer = cand && (!cur || cand.still !== cur.still || cand.bend !== cur.bend);
+    const newer = cand && !cand.is_kept;
+    const what = cand ? `Newest still hold ${short(cand.still)}${cand.bend ? " / bend " + short(cand.bend) : ""}` : "";
     const n = $("postureCand");
-    n.textContent = newer && fails.length ? `Newest still hold ${short(cand.still)}${cand.bend ? " / bend " + short(cand.bend) : ""} not kept: ${fails.join("; ")}.` : "\u00a0";
-    n.className = "cap " + (newer && fails.length ? (fails.length === 1 && !cand.bend ? "" : "warn") : "");
+    n.textContent = !newer ? "\u00a0" : fails.length ? `${what} not kept: ${fails.join("; ")}.`
+      : cur ? `${what} also passed, not used: the first complete set stays.` : "\u00a0";
+    n.className = "cap " + (newer && fails.length && !(fails.length === 1 && !cand.bend) ? "warn" : "");
   }
   // 3b / 3c from saved recordings (the default): the participant's Static and flexion trials
   async function loadCalSources() {

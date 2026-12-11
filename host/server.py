@@ -2208,7 +2208,7 @@ class App:
             cur = (doc or {}).get("current") or {}
             if cur.get("kept") and cur.get("kept") != before:
                 po = cur.get("posture") or {}
-                self.log("ok", "calibration set kept for the standing posture (posture_set.json, static_posture.csv): "
+                self.log("ok", f"calibration set kept for the standing posture, copied to {cur.get('static_dir')}/: "
                                f"kyphosis {po.get('kyphosis_deg')} deg, lordosis {po.get('lordosis_deg')} deg")
         except Exception as e:  # noqa: BLE001
             self.log("warn", f"posture set not updated: {e}")
@@ -2510,6 +2510,8 @@ class App:
         rec = self.rec if self.rec is not None and not self.rec.closed else None
         fixed = []
         for root, _dirs, files in os.walk(d):
+            if root == d:                               # the kept calibration set's copies stay as they were saved
+                _dirs[:] = [x for x in _dirs if not x.startswith(posture_set.STATIC_DIR)]
             if "spine_cal.json" not in files or root == d:
                 continue
             p = os.path.join(root, "spine_cal.json")

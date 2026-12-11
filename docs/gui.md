@@ -137,8 +137,9 @@ A set (jig capture + still hold + forward bend) is kept when the jig capture pas
 in the still hold comes straight from that jig capture (no IMU restarted between the jig and the still hold, so no
 standing-posture, forward-bend, magnetometer or re-zero heading), no IMU restarted during the still-hold or bend
 recording (`events.csv`), and the bend had at most 25° of twist (the card's existing warning limit; lab threshold,
-no source). The newest set that passes replaces the kept one; a failed attempt, or a still hold without its bend
-yet, does not. The card's last line says why the newest attempt was not kept. A heading re-zero after the still hold
+no source). The **first** set that passes is kept and copied complete into `static/`; a newer set never replaces it
+(user, 2026-12-12), and neither does a failed attempt or a still hold without its bend yet. The card's last line
+says why the newest attempt was not kept, or that it also passed but is not used. A heading re-zero after the still hold
 does not affect the kept set (the still hold was taken before it).
 
 Angles: for each adjacent pair (T1–T7 … L5–S2) the upper sensor relative to the lower one, rel = conj(q0<sub>lo</sub>)·q0<sub>up</sub>
@@ -155,8 +156,8 @@ Files in `data/<date>/<subject>/` (recordings and `spine_cal.json` are not chang
 
 | File | Content |
 |---|---|
-| `posture_set.json` | `current` = the kept set: the jig values (offsets, means, its check), the still hold (recording, window, q0, alignment, where each heading came from), the bend (recording, B, peak, twist), the checks and the posture; `candidate` = the newest still hold / bend and its checks; `replaced` = earlier kept sets |
-| `static_posture.csv` | the kept set's posture: one row per pair (flexion, lateral bend, axial rotation) and kyphosis / lordosis, degrees |
+| `static/` | the kept set, complete: copies of the still-hold and forward-bend trial folders, `jig_capture.json` (the jig capture's raw samples), `jig_alignment.json` (the jig values used), `calibration_set.json` (the set, its checks and the posture) and `static_posture.csv` (one row per pair: flexion, lateral bend, axial rotation; kyphosis / lordosis; degrees). Never overwritten; a heading re-zero does not touch the copies |
+| `posture_set.json` | `current` = the kept set (same content as `static/calibration_set.json`); `candidate` = the newest still hold / bend and its checks; `later_valid` = later sets that also passed (noted, not used) |
 | `jig_captures/jig_<time>.json` | every jig capture with its raw quaternion samples per IMU (the jig "recording"); `jig_alignment.json` keeps the averages only and names its capture in `capture_file` |
 
 Checked with `tests/test_posture_set.py` (synthetic postures, parity with `spine_export.py`, the keep / not-keep rules)
