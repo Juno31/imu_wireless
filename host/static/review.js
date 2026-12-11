@@ -675,12 +675,12 @@ function setupVideo() {
   for (const c of v.cams) {
     const el = document.createElement("div");
     el.className = "rv-vidtile";
-    el.innerHTML = `<div class="rv-vidstage"><video preload="metadata" muted playsinline></video><div class="rv-vidmsg"></div>`
+    el.innerHTML = `<div class="rv-vidstage"><video preload="metadata" muted playsinline></video><canvas class="rv-vidpose"></canvas><div class="rv-vidmsg"></div>`
       + `<span class="rv-vidlabel"></span></div><div class="rv-vidtime mono">—</div>`;
     el.querySelector(".rv-vidlabel").textContent = c.name;
     el.title = [c.name, c.model, c.settings ? Object.values(c.settings).join(" · ") : ""].filter(Boolean).join(" · ");
     row.appendChild(el);
-    const x = { cam: c, el, vid: el.querySelector("video"), msg: el.querySelector(".rv-vidmsg"), time: el.querySelector(".rv-vidtime"),
+    const x = { cam: c, el, vid: el.querySelector("video"), pcv: el.querySelector(".rv-vidpose"), pose: null, msg: el.querySelector(".rv-vidmsg"), time: el.querySelector(".rv-vidtime"),
       idx: -1, dur: c.files.map(() => null), off: c.offset_s, fps: camFps(c), err: "" };
     x.vid.playbackRate = speed;
     el.onclick = () => selectCam(c.name, true);
@@ -698,6 +698,7 @@ function setupVideo() {
   selectCam(v.cams.some((c) => c.name === want) ? want : v.cams[0].name, false);
   $("rvVidAlign").disabled = !v.cams.some((c) => c.files.length);
   alignPoll(false);
+  posePoll(false);
   syncVideo(true);
 }
 // "Save aligned videos": the server cuts every camera's file to the span covered by the IMU recording and all cameras
@@ -725,6 +726,78 @@ async function alignPoll(start) {
   }
 }
 $("rvVidAlign").onclick = () => alignPoll(true);
+
+// "Video pose" (markerless pose, phase 1): the server finds the body keypoints in every aligned video (video_pose.py,
+// RTMPose on this PC); the line under the card shows the progress or, per camera, how often shoulders and hips were
+// found. The keypoints are drawn over the videos at the cursor's IMU time (row k = IMU t0 + k / fps).
+function poseText(j) {
+  if (j.state === "installing") return `Video pose: ${j.step || "installing the pose model"}… (once; needs internet)`;
+  if (j.state === "running") return `Video pose… ${j.pct || 0} %${j.step ? " (" + j.step + ")" : ""}`;
+  if (j.state === "error") return `Video pose not made: ${j.error}`;
+  if (j.state !== "done") return "";
+  const per = Object.entries(j.cams).map(([c, v]) => `${c} ${v.trunk_ok_pct ?? Math.round(100 * v.frames_trunk_ok / Math.max(1, v.frames))} %`
+    + (v.frames_per_s ? ` (${v.frames_per_s} frames/s, ${v.device})` : ""));
+  return `Video pose saved in video/pose/ (${j.created}). Shoulders and hips found with confidence ≥ ${j.trunk_min_score} in: ${per.join(", ")}.`
+    + " Made from the aligned videos as saved: after changing an offset, save the aligned videos and run Video pose again.";
+}
+async function posePoll(start) {
+  const rel = D && D.meta.rel;
+  if (!rel) return;
+  for (;;) {
+    const r = await (await fetch("/api/video/pose", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rel, action: start ? "start" : "state" }) })).json().catch((e) => ({ ok: false, error: e.message }));
+    start = false;
+    if (!D || D.meta.rel !== rel) return;
+    if (!r.ok) { $("rvVidPoseMsg").textContent = `Video pose not made: ${r.error || "the server refused"}`; $("rvVidPose").disabled = false; return; }
+    const j = r.job;
+    $("rvVidPoseMsg").textContent = poseText(j);
+    $("rvVidPose").disabled = j.state === "running" || j.state === "installing";
+    $("rvVidSkelL").classList.toggle("hidden", j.state !== "done");
+    if (j.state === "done") { loadPose(rel, j); return; }
+    if (j.state !== "running" && j.state !== "installing") return;
+    await new Promise((ok) => setTimeout(ok, 1000));
+  }
+}
+async function loadPose(rel, j) {
+  for (const x of VCS) {
+    if (!j.cams[x.cam.name] || (x.pose && x.pose.created === j.created)) continue;
+    const r = await (await fetch("/api/video/pose", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rel, action: "data", cam: x.cam.name }) })).json().catch(() => ({ ok: false }));
+    if (!D || D.meta.rel !== rel) return;
+    if (r.ok) { r.created = j.created; x.pose = r; drawPose(x); }
+  }
+}
+$("rvVidPose").onclick = () => posePoll(true);
+$("rvVidSkel").onchange = () => eachVid(drawPose);
+// Halpe26 edges (pose_worker.KEYPOINTS order); the trunk (shoulders, hips, neck-to-hip line) is drawn in the accent colour
+const POSE_EDGES = [[5, 7], [7, 9], [6, 8], [8, 10], [11, 13], [13, 15], [12, 14], [14, 16], [17, 18],
+  [15, 20], [15, 22], [15, 24], [16, 21], [16, 23], [16, 25]];
+const POSE_TRUNK = [[5, 6], [11, 12], [5, 11], [6, 12], [18, 19]];
+const POSE_MIN_S = 0.3;                          // display only: points below this confidence are not drawn
+function drawPose(x) {
+  const c = x.pcv;
+  if (!c) return;
+  const W = c.clientWidth, H = c.clientHeight, dpr = window.devicePixelRatio || 1;
+  if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const p = x.pose;
+  if (!p || !$("rvVidSkel").checked || x.err || x.msg.textContent) return;
+  const k = Math.round((cur - p.t0_imu_s) * p.fps);
+  const f = k >= 0 && k < p.frames ? p.kp[k] : null;
+  if (!f) return;
+  const vw = p.width || x.vid.videoWidth || 1920, vh = p.height || x.vid.videoHeight || 1080;
+  const s = Math.min(W / vw, H / vh), ox = (W - vw * s) / 2, oy = (H - vh * s) / 2;
+  const P = (i) => (f[3 * i + 2] >= POSE_MIN_S ? [ox + f[3 * i] * s, oy + f[3 * i + 1] * s] : null);
+  const line = (edges, col, w) => {
+    g.strokeStyle = col; g.lineWidth = w; g.lineCap = "round"; g.beginPath();
+    for (const [a, b] of edges) { const A = P(a), B = P(b); if (A && B) { g.moveTo(A[0], A[1]); g.lineTo(B[0], B[1]); } }
+    g.stroke();
+  };
+  line(POSE_EDGES, "rgba(255,255,255,.85)", 2);
+  line(POSE_TRUNK, css("--accent"), 3);
+  g.fillStyle = "#fff";
+  for (let i = 0; i < 26; i++) { const A = P(i); if (A) { g.beginPath(); g.arc(A[0], A[1], 2.5, 0, 2 * Math.PI); g.fill(); } }
+}
 $("rvVidCam").onchange = () => selectCam($("rvVidCam").value, true);
 function selectCam(name, remember) {
   VC = VCS.find((x) => x.cam.name === name) || VCS[0];
@@ -812,7 +885,7 @@ function vidTarget(x, t) {                       // IMU time -> [chapter, video 
   }
   return null;
 }
-function syncVideo(force) { eachVid((x) => syncOne(x, force)); }
+function syncVideo(force) { eachVid((x) => { syncOne(x, force); drawPose(x); }); }
 function syncOne(x, force) {
   const vid = x.vid;
   if (!x.cam.files.length || x.err) return;

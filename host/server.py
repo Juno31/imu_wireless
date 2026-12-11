@@ -39,6 +39,7 @@ import participants                       # noqa: E402
 import recorder                           # noqa: E402
 import video_h264                         # noqa: E402
 import video_aligned                      # noqa: E402
+import video_pose                         # noqa: E402
 
 APP_VERSION = "1.0.0"
 STATIC = os.path.join(HERE, "static")
@@ -182,6 +183,8 @@ class App:
         self.gopro.on_copied = self._video_copied
         # Review: "Save aligned videos" = every camera cut to the same span of the IMU recording (video_aligned.py)
         self.aligner = video_aligned.Aligner(lambda level, text, src="video": self.log(level, text, src))
+        # Review: "Video pose" = 2D body keypoints in every aligned video (video_pose.py, markerless pose phase 1)
+        self.poser = video_pose.Poser(self.aligner, lambda level, text, src="video": self.log(level, text, src))
         # the WiFi setup adds cameras (certificate, credentials, address) by itself: keep them in settings.json
         self.gopro.on_cfg = lambda c: None if getattr(self, "sim_gopro", False) else save_settings({"gopro": c})
         # GoPros on this PC's Windows mobile hotspot (hotspot.py): its name and key become the cameras' network, and
@@ -2559,6 +2562,7 @@ class App:
         self.link.close()
         self.gopro.shutdown()
         self.h264.shutdown()
+        self.poser.shutdown()
         if self.mvc.active:
             self.mvc.abort()
         self.emg.shutdown()
@@ -2944,6 +2948,29 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"ok": True, "job": APP.aligner.start(
                         folder, {"cams": d["video"]["cams"], "imu_end_s": t[-1] if len(t) else None})})
                 return self._json({"ok": True, "job": APP.aligner.state(folder)})
+            if path == "/api/video/pose":              # Review: 2D keypoints of the aligned videos (video/pose/)
+                folder = APP._folder(b.get("rel"))
+                if b.get("action") == "start":
+                    if APP.state in ("recording", "starting", "stopping"):
+                        raise ValueError("not while recording")
+                    import review_data
+                    d = review_data.load(folder, APP.data_dir)
+                    if not d.get("video") or not d["video"].get("cams"):
+                        raise ValueError("no camera video in this recording")
+                    t = (d.get("imu") or {}).get("t") or []
+                    return self._json({"ok": True, "job": APP.poser.start(
+                        folder, {"cams": d["video"]["cams"], "imu_end_s": t[-1] if len(t) else None})})
+                if b.get("action") == "data":          # keypoints of one camera for the overlay
+                    st = APP.poser.state(folder)
+                    cam = str(b.get("cam") or "")
+                    if st.get("state") != "done" or cam not in st.get("cams", {}):
+                        raise ValueError("no video pose for this camera")
+                    trial = os.path.basename(os.path.normpath(folder))
+                    kp = video_pose.read_keypoints(os.path.join(folder, "video", video_pose.SUBDIR,
+                                                                video_pose.csv_name(trial, cam)))
+                    return self._json({"ok": True, "t0_imu_s": st["t0_imu_s"], "fps": st["fps"],
+                                       "width": st["cams"][cam].get("width"), "height": st["cams"][cam].get("height"), **kp})
+                return self._json({"ok": True, "job": APP.poser.state(folder)})
             if path == "/api/video/h264":              # Review: the browser cannot decode a video; make H.264 copies
                 return self._json({"ok": True, "files": APP.video_h264(b.get("rel"), b.get("files"))})
             if path == "/api/gopro/video":             # resolution / frame rate / lens / HyperSmooth for all cameras

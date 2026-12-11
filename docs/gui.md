@@ -138,7 +138,7 @@ from the jig alignment, not from north.
 | `imu_filled.csv` | `imu.csv` with every missing frame taken from the SD copy (`src` = `link` or `sd`) |
 | `spine_cal.json`, `session_record.json` | calibration and the session + participant information at the time of recording. `session_record.json` = `{"session": {...}, "participant": {...}}`, one record saved by step 2 in the subject folder and copied into every trial. Folders from before 2026-12-04 have `session_info.json` and `participant.json` instead; the GUI reads both forms (`recorder.read_record`). |
 | `spine_kinematics.csv` · `spine_kinematics.json` | written by itself when a task recording stops (`host/spine_export.py`; not for the calibration recordings), one row per frame of `imu_filled.csv` (or `imu.csv`): **sensor-to-sensor orientations** of adjacent IMUs (`rel_<up>_<lo>_qw..qz` = conj(q<sub>lo</sub>)·q<sub>up</sub> of the jig-aligned quaternions: the upper sensor in the lower sensor's frame, identity when parallel as in the jig), the **joint rotations** since the still hold in the body frame (`<joint>_<up>_<lo>_qw..qz`) and their **joint angles** (`…_flex_deg`, `…_lat_deg`, `…_axial_deg`: intrinsic X-Y-Z, + = forward / left / left, 0 in the still hold), `kyphosis_deg`, `lordosis_deg` (`…_delta_deg` without a jig alignment). Same maths and calibration as the Review page (jig offsets, and the new offset from the restart on for an IMU that restarted mid-trial); cells are empty where an IMU of the pair was not running. The `.json` lists every column with its unit, sign and frame, and the calibration used. Rewritten when the gaps are filled from the SD copy or a heading re-zero changes the trial's `spine_cal.json`; made on first opening in Data review for older recordings, or `python host/spine_export.py <trial folder>`. `tests/test_spine_export.py` checks it against the page's JavaScript. |
-| `video/` | with GoPros on: `<trial>_cam1.mp4` (`_cam1_ch01.mp4`, … for long videos split into chapters on the card), and `video.json`: each camera's model, serial, video settings, PC times of the start request / answer / first "encoding" state and of the stop, the camera clock measured before the start (`clock`) and after the stop (`clock_after`), the video start from the timecode (`timecode`), and the files (copied, or still on the card with their SD path). `sync_tap.json` from `tools/gopro_sync.py`, `sync.json` = offsets set by hand in Review, `aligned/` = the aligned copies (*Save aligned videos*) |
+| `video/` | with GoPros on: `<trial>_cam1.mp4` (`_cam1_ch01.mp4`, … for long videos split into chapters on the card), and `video.json`: each camera's model, serial, video settings, PC times of the start request / answer / first "encoding" state and of the stop, the camera clock measured before the start (`clock`) and after the stop (`clock_after`), the video start from the timecode (`timecode`), and the files (copied, or still on the card with their SD path). `sync_tap.json` from `tools/gopro_sync.py`, `sync.json` = offsets set by hand in Review, `aligned/` = the aligned copies (*Save aligned videos*), `pose/` = 2D body keypoints of the aligned videos (*Video pose*) |
 | `<emg>.csv` · `<emg>_aux.csv` · `<emg>_timing.csv` · `emg.json` | with Delsys EMG on (`<emg>` = the file name set in Settings, default `emg`): EMG of the active sensors, or all 16 slots (`sample, t_s`, `<name>_emg`, 2000 Hz), the 9 AUX channels of each sensor active at Start (`<name>_aux1..9`, 148.148 Hz; optional), the PC arrival time of every data block (optional), and `emg.json` (always this name): base, sensors, rates, sample counts, START / STOP times, the sync window and `files` (the names used). `emg_sync_tap.json` from `tools/emg_sync.py` |
 | `imu_corrected.csv` · `imu_corrected.json` | optional, from `python host/sensor_correction.py <recording>`: every source column unchanged plus per IMU `ax_c … gz_c` (accelerometer / gyroscope corrected with the newest valid six-face jig calibration); the JSON names the calibration file (path, SHA-256) and the parameters used. The accelerometer is corrected only where a leave-one-face-out check shows the correction helps; the quaternions are not corrected. |
 
@@ -265,6 +265,27 @@ found from the PC's own address on that network, no setup. Press *Connect* in Se
   changing an offset. Re-encoded (libx264, CRF 18, audio kept as AAC), so it is for viewing and frame counting; for
   pixel analysis use the camera's file from `first_frame` on. The camera's files are not changed.
   `tests/test_video_aligned.py` checks the frame-for-frame match on synthetic videos. Not yet run on a real trial.
+- **Video pose** (Review, *Video pose*; `host/video_pose.py`, `host/pose_worker.py`, added 2026-12-11; phase 1 of
+  markerless pose, the plan with its sources is the project document "Markerless pose estimation from the GoPro
+  videos: plan"): finds the participant's 2D body keypoints in every aligned video (made first when the trial has
+  none) with RTMPose-m and the YOLOX-m person detector, Halpe26 keypoints (shoulders, hips, neck, knees, feet; no
+  spinal points), through rtmlib 0.0.16 (Apache-2.0) and OpenVINO. Writes `video/pose/<trial>_<cam>_keypoints.csv`
+  (row k = IMU time `t0_imu_s + k / fps`, as the aligned videos; `<kp>_x`, `<kp>_y` in pixels of the video, origin top
+  left, y down; `<kp>_s` = the model's confidence 0 to 1; empty when nobody was found; of several people the one with
+  the highest mean confidence) and `video/pose/pose.json` (model, device, speed, the aligned time base and offsets
+  used, and per camera how many frames have both shoulders and both hips at confidence 0.5 or more, a lab threshold).
+  Review draws the keypoints over the videos at the cursor (*Skeleton*; points below confidence 0.3 are not drawn).
+  The model runs in its own Python environment, `.pose_env` in the top folder, made from the GUI's Python with venv
+  and pip on the first press (about 300 MB, needs internet once; the weights, about 100 MB, go to `~/.cache/rtmlib`).
+  It uses the Intel Arc GPU in float32 when OpenVINO finds it, else the CPU. Measured on juno (2026-12-11): 29.8
+  frames/s on the Arc GPU against 5.7 frames/s with ONNX Runtime on the CPU (300 frames), and a whole trial of
+  3 × 1,898 frames in 131 s (about 46 frames/s per camera); the GPU's default float16 moved the keypoints by tens
+  of pixels in that test, float32 gave the CPU's coordinates to 0.1 px. Recorded files are only read: the SHA-256 of
+  all 24 files of S999_lifting_trial01 was unchanged after a run. `tests/test_video_pose.py` checks the time base,
+  the person choice and the files without the model. **Not verified yet:** detection on a participant (the
+  recordings on juno so far show the cameras' desk, not a person; validation V3 needs a trial with a person in view
+  of all cameras) and the NVIDIA GPU (not used: OpenVINO runs on the Intel GPU). Phase 2 (camera calibration,
+  triangulation, trunk angles next to the IMU angles) is not built yet.
 - **Without a camera:** `start.bat --sim --sim-gopro 2` adds two simulated cameras (`host/sim_gopro.py`);
   `--sim-gopro-mp4 FILE` makes them record a real MP4 (to try the player); `--sim-gopro-wifi` makes them WiFi cameras
   that are not set up yet (any network name, password `simwifi`) with a simulated hotspot `SIM-HOTSPOT` (off at
