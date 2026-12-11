@@ -38,6 +38,7 @@ import mvc                                # noqa: E402
 import participants                       # noqa: E402
 import recorder                           # noqa: E402
 import video_h264                         # noqa: E402
+import video_aligned                      # noqa: E402
 
 APP_VERSION = "1.0.0"
 STATIC = os.path.join(HERE, "static")
@@ -179,6 +180,10 @@ class App:
         # every download, so the copy is ready when the trial is opened.
         self.h264 = video_h264.Converter(lambda level, text, src="video": self.log(level, text, src))
         self.gopro.on_copied = self._video_copied
+        # Review: "Save aligned videos" = every camera cut to the same span of the IMU recording (video_aligned.py)
+        self.aligner = video_aligned.Aligner(lambda level, text, src="video": self.log(level, text, src))
+        # the WiFi setup adds cameras (certificate, credentials, address) by itself: keep them in settings.json
+        self.gopro.on_cfg = lambda c: None if getattr(self, "sim_gopro", False) else save_settings({"gopro": c})
         # Delsys Trigno EMG through the Trigno SDK (delsys.py): started after the GoPros and before the IMUs, stopped
         # after the IMUs. Settings in settings.json "delsys" (Settings drawer).
         self.emg = Trigno(lambda level, text, src="emg": self.log(level, text, src), s.get("delsys"))
@@ -2796,8 +2801,21 @@ class Handler(BaseHTTPRequestHandler):
                 if not getattr(APP, "sim_gopro", False):
                     save_settings({"gopro": c})
                 APP.log("info", "GoPro: " + ("on" if c["enabled"] else "off") + (", download after stop" if c["download"]
-                        else ", keep on SD card") + (", required" if c["require"] else ""), "user")
-                return self._json({"ok": True, "cfg": c})
+                        else ", keep on SD card") + (", required" if c["require"] else "")
+                        + (", over WiFi" if c["transport"] == "cohn" else ", over USB"), "user")
+                return self._json({"ok": True, "cfg": APP.gopro.public_cfg()})
+            if path == "/api/gopro/wifi":              # WiFi (COHN): "setup" every camera found over Bluetooth, or
+                if APP.state in ("recording", "starting", "stopping"):   # "forget" one camera's setup on this PC
+                    raise RuntimeError("stop the recording first")
+                if b.get("action") == "forget":
+                    APP.gopro.on_cfg(APP.gopro.cohn_forget(b.get("name")))
+                    return self._json({"ok": True})
+                if b.get("action") != "setup":
+                    raise ValueError("unknown action")
+                APP.gopro.cohn_setup(b.get("ssid"), b.get("password"), bool(b.get("renew")))
+                APP.gopro.on_cfg(APP.gopro.cfg)        # the network name
+                APP.log("info", f"GoPro WiFi setup for '{APP.gopro.cfg['cohn']['ssid']}'", "user")
+                return self._json({"ok": True})
             if path == "/api/emg":                     # Settings drawer: Record EMG / Require / SDK host / sensor names
                 if APP.state in ("recording", "starting", "stopping"):
                     raise RuntimeError("stop the recording first")
@@ -2906,6 +2924,17 @@ class Handler(BaseHTTPRequestHandler):
                                 "when": time.strftime("%Y-%m-%d %H:%M:%S")}
                 recorder.write_json(os.path.join(d, "sync.json"), cur)
                 return self._json({"ok": True})
+            if path == "/api/video/aligned":           # Review: aligned copies of the trial's videos (video/aligned/)
+                folder = APP._folder(b.get("rel"))
+                if b.get("action") == "start":
+                    import review_data
+                    d = review_data.load(folder, APP.data_dir)
+                    if not d.get("video") or not d["video"].get("cams"):
+                        raise ValueError("no camera video in this recording")
+                    t = (d.get("imu") or {}).get("t") or []
+                    return self._json({"ok": True, "job": APP.aligner.start(
+                        folder, {"cams": d["video"]["cams"], "imu_end_s": t[-1] if len(t) else None})})
+                return self._json({"ok": True, "job": APP.aligner.state(folder)})
             if path == "/api/video/h264":              # Review: the browser cannot decode a video; make H.264 copies
                 return self._json({"ok": True, "files": APP.video_h264(b.get("rel"), b.get("files"))})
             if path == "/api/gopro/video":             # resolution / frame rate / lens / HyperSmooth for all cameras
@@ -3011,8 +3040,13 @@ def main():
     ap.add_argument("--sim-jig", action="store_true", help="simulator: IMUs sit in a jig; with extras on it rests on its 6 faces")
     ap.add_argument("--sim-gopro", type=int, default=0, metavar="N",
                     help="also N simulated GoPros (sim_gopro.py) instead of cameras on USB")
+    ap.add_argument("--sim-gopro-wifi", action="store_true",
+                    help="the simulated GoPros are WiFi (COHN) cameras, not set up yet: Settings > GoPro cameras > "
+                         "Set up cameras, any network name, password 'simwifi'")
     ap.add_argument("--sim-gopro-mp4", default="", metavar="FILE", help="simulated GoPros record this MP4 (player tests)")
     ap.add_argument("--sim-delsys", action="store_true", help="also a simulated Trigno SDK server (sim_delsys.py)")
+    ap.add_argument("--sim-emg-sensors", type=int, default=4, metavar="N",
+                    help="simulated Trigno base: sensors paired in slots 1..N (default 4)")
     ap.add_argument("--sim-dongle", action="store_true", help="simulator: look like the USB dongle (ESP-NOW link)")
     ap.add_argument("--sim-fault", default="", help="simulator faults, e.g. imu:T7,busB,rx (see sim_board.py)")
     a = ap.parse_args()
@@ -3027,17 +3061,22 @@ def main():
     if a.sim_gopro:                                  # not saved: the real cameras' settings stay as they were
         import sim_gopro
         APP.sim_gopro = True
-        addrs = []
+        addrs, sims = [], []
         for _ in range(a.sim_gopro):
-            cam, addr, _srv = sim_gopro.start_background()
+            cam, addr, _srv = sim_gopro.start_background(cohn=a.sim_gopro_wifi)
             cam.mp4 = os.path.abspath(a.sim_gopro_mp4) if a.sim_gopro_mp4 else None
             addrs.append(addr)
-        APP.gopro.cfg.update(enabled=True, manual_ips=addrs)
-        APP.gopro.request("connect")
+            sims.append((cam, addr))
+        if a.sim_gopro_wifi:                         # the real cameras' WiFi setup is neither shown nor changed
+            APP.gopro.cfg.update(enabled=True, transport="cohn", cohn={"ssid": "", "cams": {}})
+            APP.gopro.cohn_ble = sim_gopro.SimBle(sims)
+        else:
+            APP.gopro.cfg.update(enabled=True, transport="usb", manual_ips=addrs)
+            APP.gopro.request("connect")
     if a.sim_delsys:                                 # not saved: the real SDK host setting stays as it was
         import sim_delsys
         APP.sim_delsys = True
-        sim = sim_delsys.start_background()
+        sim = sim_delsys.start_background(paired=tuple(range(1, max(1, min(16, a.sim_emg_sensors)) + 1)))
         APP.emg.ports = sim.ports
         APP.emg.cfg.update(enabled=True, host="127.0.0.1")
         import random

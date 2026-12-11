@@ -1111,7 +1111,20 @@
     const j = await tryApi("/api/gopro/video", { values });
     if (j) { for (const sel of $("gpVideo").querySelectorAll("select")) delete sel.dataset.dirty; toast("Applying camera settings…"); }
   };
-  $("btnGpRescan").onclick = async () => { if (await tryApi("/api/gopro/action", { action: "connect" })) toast("Looking for cameras on USB…"); };
+  $("btnGpRescan").onclick = async () => { if (await tryApi("/api/gopro/action", { action: "connect" }))
+    toast(S.gopro && S.gopro.link === "WiFi" ? "Connecting to the cameras over WiFi…" : "Looking for cameras on USB…"); };
+  for (const b of $("gpLink").querySelectorAll("button"))
+    b.onclick = () => tryApi("/api/gopro", { transport: b.dataset.t });
+  $("btnGpSetup").onclick = async () => {
+    const ssid = $("gpSsid").value.trim();
+    if (!ssid) { toast("Give the WiFi network name (SSID)", true); $("gpSsid").focus(); return; }
+    const j = await tryApi("/api/gopro/wifi", { action: "setup", ssid, password: $("gpPass").value, renew: $("gpRenew").checked });
+    if (j) { $("gpPass").value = ""; $("gpRenew").checked = false; toast("Looking for cameras over Bluetooth…"); }
+  };
+  $("gpSetupList").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-forget]");
+    if (b) tryApi("/api/gopro/wifi", { action: "forget", name: b.dataset.forget });
+  });
   $("btnGpDisconnect").onclick = async () => { if (await tryApi("/api/gopro/action", { action: "disconnect" })) toast("Disconnecting cameras…"); };
   for (const id of ["gpEnabled", "gpDownload", "gpRequire"])
     $(id).addEventListener("change", () => tryApi("/api/gopro", { enabled: $("gpEnabled").checked,
@@ -1126,7 +1139,26 @@
       if (document.activeElement !== $(id)) $(id).checked = !!cfg[k];
       $(id).disabled = lock;
     }
-    $("btnGpRescan").disabled = lock || !cfg.enabled || !!g.action;
+    const wifi = cfg.transport === "cohn", co = cfg.cohn || { ssid: "", cams: [] }, job = g.setup;
+    for (const b of $("gpLink").querySelectorAll("button")) { b.classList.toggle("on", b.dataset.t === (cfg.transport || "usb")); b.disabled = lock || !!(job && job.running); }
+    $("gpWifi").hidden = !wifi;
+    $("gpUsbNote").hidden = wifi;
+    setTxt("gpHint", wifi ? `WiFi (COHN)${co.ssid ? " · " + co.ssid : ""}` : "USB-C · GoPro Connect");
+    if (wifi) {
+      if (document.activeElement !== $("gpSsid") && !$("gpSsid").value) $("gpSsid").value = co.ssid || "";
+      const running = !!(job && job.running);
+      $("btnGpSetup").disabled = lock || running;
+      setTxt("btnGpSetup", running ? "Setting up…" : "Set up cameras");
+      const jobRows = job ? Object.entries(job.cams || {}).map(([n, r]) =>
+        `<div class="camrow ${r.state === "done" ? "ok" : r.state === "error" ? "bad" : "busy"}"><i></i><b>${esc(n)}</b><span>${esc(r.text || r.state)}</span></div>`).join("")
+        + `<div class="camrow ${job.error ? "bad" : job.running ? "busy" : ""}"><i></i><span>${esc(job.error || job.phase)}</span></div>` : "";
+      const saved = (co.cams || []).map((c) => `<div class="camrow" title="${esc((c.serial ? "serial " + c.serial + " · " : "") + "set up " + c.when)}"><i></i><b>${esc(c.name)}</b>` +
+        `<span>${esc(c.ssid || "")}${(c.mhz_all || []).length > 1 ? " · 2.4 + 5 GHz, camera picks" : c.mhz ? " · " + (c.mhz >= 4900 ? "5 GHz" : "2.4 GHz") : ""}</span><span class="mono">${esc(c.ip)}</span>` +
+        `<button class="btn small ghost" data-forget="${esc(c.name)}" ${lock || running ? "disabled" : ""} title="Remove this camera's WiFi setup from this PC (the camera is not changed)">Forget</button></div>`).join("");
+      const html = jobRows + (saved ? `<div class="camnote">Set up on this PC:</div>` + saved : `<div class="camnote">No camera set up for WiFi yet.</div>`);
+      if ($("gpSetupList").dataset.h !== html) { $("gpSetupList").dataset.h = html; $("gpSetupList").innerHTML = html; }
+    }
+    $("btnGpRescan").disabled = lock || !cfg.enabled || !!g.action || (wifi && !(co.cams || []).length);
     $("btnGpDisconnect").disabled = lock || !!g.action || (!g.connected && !cams.length);
     setTxt("btnGpRescan", g.action === "connect" ? "Connecting…" : g.connected ? "Rescan" : "Connect");
     // video settings: one select per setting; per-camera current values under it
@@ -1176,7 +1208,8 @@
     let html;
     if (!cfg.enabled) html = `<span class="camnote">Video off (Settings → GoPro cameras)</span>`;
     else if (!g.connected && !cams.length) html = `<span class="camnote warn">Cameras not connected: Settings → GoPro cameras → Connect</span>`;
-    else if (!cams.length) html = `<span class="camnote warn">No GoPro found over USB: plug in each camera by USB-C and set USB Connection → GoPro Connect</span>`;
+    else if (!cams.length) html = wifi ? `<span class="camnote warn">No camera set up for WiFi: Settings → GoPro cameras → Set up cameras</span>`
+      : `<span class="camnote warn">No GoPro found over USB: plug in each camera by USB-C and set USB Connection → GoPro Connect</span>`;
     else html = cams.map((c) => { const x = cell(c);
       return `<span class="cam ${x.cls}" title="${esc(x.tip)}"><i></i><b>${esc(c.name)}</b><span>${esc(x.state)}</span><span class="mono">bat ${x.bat}</span><span class="mono">SD ${x.sd}</span></span>`; }).join("");
     const strip = $("camStrip");
@@ -1192,11 +1225,11 @@
       .map((x) => `${x.name} ${x.battery != null && x.battery < 20 ? "battery " + x.battery + "%" : "SD " + x.sd_free_gb + " GB"}`);
     const recN = on.filter((x) => x.encoding).length;
     const bats = on.map((x) => x.battery).filter((x) => x != null), sds = on.map((x) => x.sd_free_gb).filter((x) => x != null);
-    const info = ["USB", bats.length ? `min battery ${Math.min(...bats)}%` : "", sds.length ? `SD ≥${Math.min(...sds).toFixed(0)} GB` : ""].filter(Boolean).join(" · ");
+    const info = [wifi ? "WiFi" : "USB", bats.length ? `min battery ${Math.min(...bats)}%` : "", sds.length ? `SD ≥${Math.min(...sds).toFixed(0)} GB` : ""].filter(Boolean).join(" · ");
     if (!cfg.enabled) tile("stCam", "", "Off", "trials without video");
-    else if (g.action) tile("stCam", "warn", g.action === "disconnect" ? "Disconnecting…" : "Connecting…", "USB");
+    else if (g.action) tile("stCam", "warn", g.action === "disconnect" ? "Disconnecting…" : "Connecting…", wifi ? "WiFi" : "USB");
     else if (!g.connected) tile("stCam", "warn", "Not connected", "Settings → GoPro cameras → Connect");
-    else if (!cams.length) tile("stCam", "bad", "None found", "plug in USB-C (GoPro Connect)");
+    else if (!cams.length) tile("stCam", "bad", "None found", wifi ? "set up the cameras for WiFi" : "plug in USB-C (GoPro Connect)");
     else if (off.length) tile("stCam", "bad", `${on.length} / ${cams.length} on`, `offline: ${off.join(", ")}`);
     else if (recN) tile("stCam", "ok live", `${recN} REC`, info);
     else if (low.length) tile("stCam", "warn", `${on.length} connected`, low.join(" · "));

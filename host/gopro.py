@@ -1,9 +1,17 @@
-"""GoPro control over USB (Open GoPro HTTP API), for HERO9 and newer, tested target: HERO13 Black.
+"""GoPro control with the Open GoPro HTTP API, over the USB cable or over WiFi ("Camera on the Home Network", COHN).
+USB: HERO9 and newer, tested target HERO13 Black. COHN: HERO12 Black and newer (HTTP specification,
+x-supported-cameras of the COHN operations); not tested on a real camera as of 2026-12-11.
 
-Copied from the IMU DAQ GUI (host/gopro.py) so both GUIs drive the cameras the same way; IMU Wireless keeps to the
-USB cable (no Bluetooth). Endpoints and status ids: Open GoPro HTTP API (https://gopro.github.io/OpenGoPro/http) /
-GoPro's open_gopro SDK. A camera address may carry a port ("127.0.0.1:8081"), which the simulated camera
-(sim_gopro.py) uses.
+Copied from the IMU DAQ GUI (host/gopro.py) so both GUIs drive the cameras the same way. Endpoints and status ids:
+Open GoPro HTTP API (https://gopro.github.io/OpenGoPro/http) / GoPro's open_gopro SDK. A camera address may carry a
+port ("127.0.0.1:8081"), which the simulated camera (sim_gopro.py) uses.
+
+WiFi (COHN, added 2026-12-11 because the cameras kept dropping off the USB dock): every camera joins the same WiFi
+network as a station and is reached at https://<its address on that network>/ with the same paths as over USB. Every
+request carries HTTP Basic credentials and the connection is checked against the camera's own root certificate; both
+come from the camera during the one-time setup over Bluetooth (gopro_cohn.py) and are kept in settings.json. The
+camera remembers the setup over power cycles ("the camera will remember and apply the COHN configuration on future
+boots", HTTP specification, COHN). Settings.json "gopro": {"transport": "cohn", "cohn": {"ssid", "cams": {...}}}.
 
 Each camera plugged in by USB-C shows up as its own network adapter. The camera is at
 172.2X.1YZ.51:8080 (X, Y, Z = last three digits of its serial number) and the PC gets an
@@ -16,13 +24,17 @@ The rig is used by server.py:
     rig.stop_all(unix)    - stop them, then find the new files and download them in the background
     rig.snapshot()        - status for the GUI (battery, SD card, encoding, download progress)
 """
+import base64
+import http.client
 import json
 import os
 import re
 import socket
+import ssl
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
@@ -82,7 +94,107 @@ def camera_ip_from_serial(serial):
     return f"172.2{s[0]}.1{s[1]}{s[2]}.51"
 
 
+# ---------------- camera clock and timecode (video start time; added 2026-12-11) ----------------
+# Why: the start request and "encoding seen" only bracket a video's first frame (0.7 to 1.2 s apart over WiFi,
+# measured 2026-12-11 on three HERO13). Stock HERO13 MP4 files carry a timecode track; measured on juno 2026-12-11
+# (three HERO13 Black, firmware H24.01.02.10.00, 119.88 fps): its value is the camera clock's time of day at the
+# first frame, counted in frames at the nominal rate (120 per timecode second) while the video runs at the true rate,
+# so real seconds = timecode frames / 119.88. With the camera clock measured against the PC clock (clock_from_reads)
+# this places the first frame on the PC clock: start beeps heard in three cameras' audio agreed between the cameras
+# within about 6 ms. Other frame rates follow the same rule by assumption (not measured).
+
+def pc_tod(t):
+    """PC local time of day (s) at unix time t; the GUI sets the camera clock to PC local time (set_clock)."""
+    lt = time.localtime(t)
+    return lt.tm_hour * 3600 + lt.tm_min * 60 + lt.tm_sec + (t % 1.0)
+
+
+def clock_from_reads(reads):
+    """Camera clock - PC clock (s) from back-to-back reads of the camera clock: reads = [(pc_sent, pc_answered,
+    camera second of day)]. The camera's second changes between two reads, so the change happened after the earlier
+    request was sent and before the later answer came: offset in [s1 - tod(answered1), s1 - tod(sent0)]. Every
+    change narrows the interval. Returns {offset_s, bound_s (half the interval), edges, rtt_ms, unix} or None."""
+    lo = hi = ref = None
+    n = 0
+    for (a0, _b0, s0), (_a1, b1, s1) in zip(reads, reads[1:]):
+        if s1 == s0:
+            continue
+        v = s1 - pc_tod(a0)
+        ref = v if ref is None else ref
+        v -= round((v - ref) / 86400.0) * 86400.0          # midnight between the reads
+        lo = v - (b1 - a0) if lo is None else max(lo, v - (b1 - a0))
+        hi = v if hi is None else min(hi, v)
+        n += 1
+    if not n or lo > hi:                                    # no change seen, or the clock jumped (set meanwhile)
+        return None
+    off = (lo + hi) / 2
+    off -= round(off / 86400.0) * 86400.0
+    return {"offset_s": round(off, 4), "bound_s": round((hi - lo) / 2, 4), "edges": n,
+            "rtt_ms": round(1e3 * min(b - a for a, b, _s in reads), 1), "unix": round(reads[-1][1], 3)}
+
+
+TC_RE = re.compile(r"timecode\s*:\s*(\d+):(\d\d):(\d\d)([:;.])(\d+)")
+FPS_RE = re.compile(r"Video:.*?(\d+(?:\.\d+)?) fps")
+
+
+def parse_timecode(banner):
+    """{tc, fps, tod_s} from ffmpeg's banner of an MP4 (tod_s = camera time of day of the first frame), or
+    {error}. Drop-frame timecode (';') is not handled: not seen on the HERO13."""
+    m = TC_RE.search(banner or "")
+    if not m:
+        return {"error": "no timecode in the video"}
+    h, mi, s, sep, f = int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4), int(m.group(5))
+    tc = f"{h:02d}:{mi:02d}:{s:02d}{sep}{f:02d}"
+    if sep != ":":
+        return {"tc": tc, "error": "drop-frame timecode is not handled"}
+    fm = FPS_RE.search(banner)
+    if not fm:
+        return {"tc": tc, "error": "no frame rate in the video"}
+    fps = float(fm.group(1))
+    n = max(1, round(fps))
+    real = n * 1000.0 / 1001.0 if abs(fps - n * 1000.0 / 1001.0) < 0.005 else fps     # 119.88 = 120000 / 1001
+    return {"tc": tc, "fps": fps, "tod_s": round(((h * 3600 + mi * 60 + s) * n + f) / real, 4)}
+
+
+def video_timecode(path, exe=None):
+    """parse_timecode() of a video file, read with ffmpeg (the copy the GUI already uses for Review)."""
+    import subprocess
+    import video_h264
+    exe = exe or video_h264.find_ffmpeg()
+    if not exe:
+        return {"error": "ffmpeg not found (imageio-ffmpeg)"}
+    try:
+        r = subprocess.run([exe, "-hide_banner", "-i", path], capture_output=True, text=True, errors="replace",
+                           timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except Exception as e:
+        return {"error": f"ffmpeg: {_err(e)}"}
+    return parse_timecode(r.stderr)
+
+
+def timecode_start(tod_s, offset_s, t_ref):
+    """Unix time (PC clock) of a first frame at camera time of day tod_s, camera clock = PC + offset_s; the day is
+    the one that puts it closest to t_ref (the start request)."""
+    lt = time.localtime(t_ref)
+    midnight = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1))
+    base = midnight + tod_s - offset_s
+    return min((base + k * 86400.0 for k in (-1, 0, 1)), key=lambda t: abs(t - t_ref))
+
+
+# Lab thresholds, no source: a timecode start earlier than the start request by more than TC_EARLY_S (a first frame
+# cannot come before the request; the margin covers the clock measurement's bound) or later than "encoding seen" by
+# more than TC_LATE_S is not used (a clock that moved since it was measured, or a timecode rule that does not hold
+# for that camera / frame rate). On 2026-12-11 the first frame came 0.56 to 1.36 s after the request and before
+# "encoding seen" in every WiFi trial with a valid clock (three HERO13 on the lab PC's Windows mobile hotspot).
+TC_EARLY_S = 0.1
+TC_LATE_S = 0.5
+CLOCK_SECS = 6.0          # length of one clock measurement (2026-12-11: 4 to 8 s gave +-26 to 41 ms over WiFi)
+CLOCK_MOVE_S = 0.02      # lab threshold: before / after measurements further apart than their bounds + this = moved
+CLOCK_EVERY_S = 300.0     # lab choice: measure again while idle after this long (clock drift not measured)
+
+
 class GoPro:
+    wired = True                    # on the USB cable: wired control has to be enabled (and can be reset)
+
     def __init__(self, ip):
         self.ip = ip
         self.base = f"http://{ip}" if ":" in ip else f"http://{ip}:{PORT}"
@@ -93,9 +205,42 @@ class GoPro:
         self.last_seen = 0.0
         self.usb_ok = False     # wired USB control enabled
         self.seen = False       # answered at least once (IMU Wireless: Hyper-V / WSL adapters also use 172.2X.1YZ.n)
+        self.clock = None       # last clock_offset() result
+        self.clock_busy = False
+        self.clock_try = 0.0    # time of the last clock_offset() attempt
+
+    def _open(self, path, timeout):
+        return urllib.request.urlopen(self.base + path, timeout=timeout)
+
+    def _conn(self, timeout):
+        """One kept-open connection (clock_offset: a new connection per read would add a handshake to each)."""
+        u = urllib.parse.urlsplit(self.base)
+        return http.client.HTTPConnection(u.hostname, u.port or 80, timeout=timeout), {}
+
+    def clock_offset(self, secs=6.0, abort=None):
+        """Camera clock - PC clock: reads GET /gopro/camera/get_date_time (whole seconds) back to back for `secs`
+        and narrows the offset at each change of the camera's second (clock_from_reads). Over WiFi on 2026-12-11 the
+        fastest read took 45 to 55 ms and 4 to 8 s gave about +-26 to 41 ms. abort(): stop early (a start)."""
+        h, hdr = self._conn(5.0)
+        reads = []
+        try:
+            end = time.time() + secs
+            while time.time() < end and not (abort and abort()):
+                a = time.time()
+                h.request("GET", "/gopro/camera/get_date_time", headers=hdr)
+                r = h.getresponse()
+                body = r.read()
+                b = time.time()
+                if r.status != 200:
+                    raise RuntimeError(f"get_date_time: HTTP {r.status}")
+                hh, mm, ss = (int(x) for x in str(json.loads(body or b"{}").get("time", "")).split("_"))
+                reads.append((a, b, hh * 3600 + mm * 60 + ss))
+        finally:
+            h.close()
+        return clock_from_reads(reads)
 
     def _get(self, path, timeout=3.0, raw=False):
-        with urllib.request.urlopen(self.base + path, timeout=timeout) as r:
+        with self._open(path, timeout) as r:
             data = r.read()
         if raw:
             return data
@@ -193,7 +338,7 @@ class GoPro:
         """Download one file; progress(bytes_done, bytes_total). Writes to dest.part, then renames."""
         tmp = dest + ".part"
         try:
-            with urllib.request.urlopen(f"{self.base}/videos/DCIM/{rel}", timeout=30) as r:
+            with self._open(f"/videos/DCIM/{rel}", 30) as r:
                 total = int(r.headers.get("Content-Length") or 0)
                 done = 0
                 with open(tmp, "wb") as fh:
@@ -217,15 +362,67 @@ class GoPro:
         return done
 
 
+class CohnGoPro(GoPro):
+    """A camera on the WiFi network (COHN): the same HTTP paths, over HTTPS with Basic credentials.
+
+    TLS: the camera is its own certificate authority ("The camera acts as the Root Certificate Authority in creating
+    the COHN certificate", BLE specification, COHN); the root certificate from the setup is the only one trusted
+    here, so only that camera passes. The host name is not compared: the camera's certificate carries the address
+    it had when it was made, and a router can hand out another one later; the root certificate already identifies
+    the camera. Timeouts are longer than on the cable (a TLS handshake over WiFi per request)."""
+    wired = False
+
+    def __init__(self, ip, creds):
+        super().__init__(ip)
+        self.base = f"https://{ip}"
+        self.creds = creds or {}
+        self.usb_ok = False
+        tok = base64.b64encode(f"{self.creds.get('username', '')}:{self.creds.get('password', '')}".encode()).decode()
+        self.headers = {"Authorization": "Basic " + tok}
+        self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        self.ctx.check_hostname = False
+        self.ctx.verify_mode = ssl.CERT_REQUIRED
+        self.ctx_error = ""
+        try:
+            self.ctx.load_verify_locations(cadata=self.creds.get("cert") or "")
+        except Exception as e:                  # no / broken certificate: every request fails with this text
+            self.ctx_error = f"no usable certificate from the WiFi setup ({_err(e)}): run the setup again"
+
+    def _open(self, path, timeout):
+        if self.ctx_error:
+            raise RuntimeError(self.ctx_error)
+        req = urllib.request.Request(self.base + path, headers=self.headers)
+        return urllib.request.urlopen(req, timeout=max(timeout, 5.0), context=self.ctx)
+
+    def _conn(self, timeout):
+        if self.ctx_error:
+            raise RuntimeError(self.ctx_error)
+        u = urllib.parse.urlsplit(self.base)
+        return (http.client.HTTPSConnection(u.hostname, u.port or 443, timeout=timeout, context=self.ctx),
+                dict(self.headers))
+
+    def enable_usb(self):                       # nothing to enable: the credentials are the permission
+        self.usb_ok = True
+
+    def reset_usb(self):
+        pass
+
+
 class GoProRig:
-    """All GoPros (USB or Bluetooth): discovery, keep-alive/status polling, start/stop, download (USB only)."""
+    """All GoPros (USB cable or WiFi / COHN): discovery, keep-alive/status polling, start/stop, download."""
 
     def __init__(self, log, cfg=None):
         self.log = log                      # log(level, text, source)
         self.cfg = {"enabled": False, "transport": "usb", "download": True, "require": False,
                     "names": {}, "manual_ips": []}
         self.cfg.update(cfg or {})
-        self.cfg["transport"] = "usb"           # IMU Wireless: USB cable only
+        if self.cfg.get("transport") not in ("usb", "cohn"):
+            self.cfg["transport"] = "usb"
+        co = self.cfg.get("cohn") if isinstance(self.cfg.get("cohn"), dict) else {}
+        self.cfg["cohn"] = {"ssid": str(co.get("ssid") or ""), "cams": dict(co.get("cams") or {})}
+        self.cohn_ble = None                # module with scan() / provision() (gopro_cohn; the simulator sets its own)
+        self.cohn_job = None                # WiFi setup in progress or last result, for the GUI
+        self.on_cfg = None                  # called with the cfg after the WiFi setup changed it (server: save)
         self.ble_names = {}                 # BLE address -> advertised name
         self.cams = {}                      # ip -> GoPro
         self.lock = threading.RLock()
@@ -233,7 +430,8 @@ class GoProRig:
         self.rec = None                     # current take: {"t_start", "cams": {name: {...}}, "before": {...}}
         self.last_take = None               # last finished take summary (for the GUI)
         self.downloads = {}                 # name -> {"file", "done", "total", "state", "error"}
-        self.pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="gopro")
+        self.pool = ThreadPoolExecutor(max_workers=12, thread_name_prefix="gopro")   # 6 x (copy + clock)
+        self.clock_after = {}               # name -> (trial folder, future of the clock measurement after its stop)
         self._stop = False
         self._reset = False                 # transport changed: the poller drops all cameras
         self.action = ""                    # "rescan" / "pair" / "settings" / "apply" requested from the GUI
@@ -258,6 +456,14 @@ class GoProRig:
     def ble(self):
         return self.cfg.get("transport") == "ble"
 
+    @property
+    def cohn(self):
+        return self.cfg.get("transport") == "cohn"
+
+    @property
+    def link_name(self):
+        return "WiFi" if self.cohn else "USB"
+
     def _candidate_ips(self):
         if self.ble:
             import gopro_ble
@@ -269,6 +475,8 @@ class GoProRig:
                     self.log("warn", f"Bluetooth scan failed: {_err(e)}", "gopro")
                     self._scan_warned = True
             return set(self.ble_names)       # once seen, keep trying (connected cameras stop advertising)
+        if self.cohn:                        # the cameras of the WiFi setup, at the addresses they reported
+            return {str(c.get("ip")) for c in self.cfg["cohn"]["cams"].values() if c.get("ip")}
         ips = {ip.rsplit(".", 1)[0] + ".51" for ip in local_usb_ips()}
         for x in self.cfg.get("manual_ips") or []:
             ips.add(str(x).strip())
@@ -278,6 +486,11 @@ class GoProRig:
         if self.ble:
             import gopro_ble
             return gopro_ble.BleGoPro(key, self.ble_names.get(key, ""))
+        if self.cohn:
+            creds = next((c for c in self.cfg["cohn"]["cams"].values() if c.get("ip") == key), {})
+            cam = CohnGoPro(key, creds)
+            cam.seen = True                  # a set-up camera is listed (as offline) even before it answers
+            return cam
         return GoPro(key)
 
     def discover(self):
@@ -314,6 +527,14 @@ class GoProRig:
                     cam.set_clock()
                 except Exception as e:
                     self.log("warn", f"{self.name_of(cam)}: could not set the camera clock: {_err(e)}", "gopro")
+                cam.clock = None              # set again: measure it again (video start from the timecode)
+                self.pool.submit(self._measure, cam, True)
+                if self.cohn and cam.serial:  # remember which camera this is (shown while it is off)
+                    for c in self.cfg["cohn"]["cams"].values():
+                        if c.get("ip") == cam.ip and c.get("serial") != cam.serial:
+                            c["serial"] = cam.serial
+                            if self.on_cfg:
+                                self.on_cfg(self.cfg)
                 if self.cfg.get("video"):     # same video settings on every camera
                     err = self._apply_one(cam, self.cfg["video"])
                     if err:
@@ -373,6 +594,10 @@ class GoProRig:
                 with self.lock:
                     cams = list(self.cams.values())
                 list(self.pool.map(self._connect_one, cams))
+                if not self.rec:              # keep the camera clock measurement fresh while idle
+                    for c in self.online():
+                        if not c.clock_busy and time.time() - c.clock_try > CLOCK_EVERY_S:
+                            self.pool.submit(self._measure, c)
                 if act:
                     now_on = [self.name_of(c) for c in self.online()]
                     new = [n for n in now_on if n not in before]
@@ -384,6 +609,94 @@ class GoProRig:
                                         + (" and in pairing mode?" if act == "pair" else "?")), "gopro")
                     self.action = ""
             time.sleep(2.0)
+
+    # ---------------- camera clock (video start from the timecode) ----------------
+    def _measure(self, cam, announce=False, wait=False):
+        """Measure camera clock - PC clock (GoPro.clock_offset) into cam.clock; stops early when a start or stop
+        begins. Returns the result or None."""
+        end = time.time() + (CLOCK_SECS + 10.0 if wait else 0.0)
+        while cam.clock_busy and time.time() < end:     # an idle measurement still running: let it finish
+            time.sleep(0.1)
+        if cam.clock_busy:
+            return None
+        cam.clock_busy, cam.clock_try = True, time.time()
+        try:
+            c = cam.clock_offset(CLOCK_SECS, abort=lambda: self.busy.is_set() or self._stop)
+            if c is None:
+                return None
+            if (not wait and cam.clock and c["bound_s"] > cam.clock["bound_s"]
+                    and time.time() - cam.clock["unix"] < 60):
+                return cam.clock              # a recent, tighter result stays
+            cam.clock = c
+            if announce:
+                self.log("info", f"{self.name_of(cam)}: camera clock {1e3 * c['offset_s']:+.0f} ms from the PC "
+                                 f"(+-{1e3 * c['bound_s']:.0f} ms)", "gopro")
+            return c
+        except Exception as e:
+            if not getattr(cam, "clock_warned", False):
+                cam.clock_warned = True
+                self.log("warn", f"{self.name_of(cam)}: camera clock not measured ({_err(e)}); the video start "
+                                 "comes from the start timestamps only", "gopro")
+            return None
+        finally:
+            cam.clock_busy = False
+
+    def _measure_after(self, name, cam, session_dir):
+        clk = self._measure(cam, wait=True)
+        if clk:
+            self._write(session_dir, {"clock_after": {name: clk}})
+        return clk
+
+    def _timecode(self, name, session_dir, fname):
+        """Video start on the PC clock from the first file's timecode and the camera clock measurement nearest the
+        trial (before the start or after the stop, whichever is tighter): video.json "timecode": {cam: {...}}."""
+        try:
+            with open(os.path.join(session_dir, "video", "video.json"), encoding="utf-8") as f:
+                vj = json.load(f)
+        except (OSError, ValueError):
+            return
+        r = (vj.get("start") or {}).get(name) or {}
+        job = self.clock_after.get(name)
+        if job and job[0] == session_dir:   # the measurement after the stop, running next to the download
+            try:
+                job[1].result(timeout=CLOCK_SECS + 20.0)
+            except Exception:
+                pass
+            try:
+                with open(os.path.join(session_dir, "video", "video.json"), encoding="utf-8") as f:
+                    vj = json.load(f)
+            except (OSError, ValueError):
+                return
+        before, after = r.get("clock"), (vj.get("clock_after") or {}).get(name)
+        out = video_timecode(os.path.join(session_dir, "video", fname))
+        clocks = [c for c in (before, after) if c]
+        if not out.get("error") and not clocks:
+            out["error"] = "camera clock not measured"
+        if not out.get("error") and r.get("t_send_unix"):
+            c = min(clocks, key=lambda x: x["bound_s"])
+            t0 = timecode_start(out["tod_s"], c["offset_s"], r["t_send_unix"])
+            hi = r.get("t_encoding_unix") or r.get("t_ack_unix") or r["t_send_unix"]
+            ok = r["t_send_unix"] - TC_EARLY_S <= t0 <= hi + TC_LATE_S
+            out.update(t0_unix=round(t0, 4), after_send_ms=round(1e3 * (t0 - r["t_send_unix"]), 1),
+                       offset_ms=round(1e3 * c["offset_s"], 1), bound_ms=round(1e3 * c["bound_s"], 1),
+                       clock="before start" if c is before else "after stop", ok=ok)
+            moved = False
+            if before and after:          # how far the camera clock moved during the trial
+                ch = after["offset_s"] - before["offset_s"]
+                out["clock_change_ms"] = round(1e3 * ch, 1)
+                moved = abs(ch) > before["bound_s"] + after["bound_s"] + CLOCK_MOVE_S
+            if moved:                     # which of the two held at the start is unknown
+                out["ok"] = False
+                out["error"] = f"the camera clock moved {out['clock_change_ms']:+.0f} ms during the trial: not used"
+            elif not ok:
+                out["error"] = (f"timecode start {out['after_send_ms']:+.0f} ms from the start request, outside the "
+                                "start timestamps: not used")
+        self._write(session_dir, {"timecode": {name: out}})
+        if out.get("error"):
+            self.log("warn", f"{name}: video start from the timecode: {out['error']}", "gopro")
+        else:
+            self.log("info", f"{name}: first frame {out['after_send_ms']:.0f} ms after the start request "
+                             f"(timecode {out['tc']}, camera clock +-{out['bound_ms']:.0f} ms)", "gopro")
 
     # ---------------- video settings ----------------
     def _read_one(self, cam):
@@ -484,6 +797,8 @@ class GoProRig:
             if not cams:
                 msg = ("no GoPro connected (Settings > GoPro cameras > Connect)" if not self.want
                        else "no GoPro connected")
+                if self.cohn and not self.cfg["cohn"]["cams"]:
+                    msg = "no GoPro set up for WiFi (Settings > GoPro cameras > Set up cameras)"
                 if self.cfg.get("require"):
                     raise RuntimeError(msg)
                 self.log("warn", msg + "; recording without video", "gopro")
@@ -500,15 +815,17 @@ class GoProRig:
 
             def go(c):
                 cur = self.cam_cfg.get(self.name_of(c), {}).get("current", {})
-                r = {"ip": c.ip, "serial": c.serial, "model": c.info.get("model_name", ""),
+                r = {"ip": c.ip, "serial": c.serial, "model": c.info.get("model_name", ""), "link": self.link_name,
                      "settings": {name: video_label(sid, cur.get(str(sid))) for sid, name, _l in VIDEO_SETTINGS
                                   if cur.get(str(sid)) is not None}}
+                if c.clock:
+                    r["clock"] = dict(c.clock)      # camera clock - PC, measured before this start
                 r["t_send_unix"] = unix()
                 try:
                     try:
                         c.shutter(True)
                     except urllib.error.HTTPError as e:
-                        if e.code != 500 or not hasattr(c, "reset_usb"):
+                        if e.code != 500 or not getattr(c, "wired", False):
                             raise
                         c.reset_usb()               # the camera refused: wired control off / on, then once more
                         r["retried"] = "HTTP 500, wired USB control reset"
@@ -598,7 +915,8 @@ class GoProRig:
             self._write(take["dir"], {"files": {n: {"note": "Bluetooth: copy the video from the SD card"}
                                                 for n in names}})
         else:                               # find the trial's files now; copy them now or later (Fetch video)
-            for n in names:
+            for n in names:                 # the camera clock again right after the trial, next to the download
+                self.clock_after[n] = (take["dir"], self.pool.submit(self._measure_after, n, byname[n], take["dir"]))
                 self.pool.submit(self._fetch, n, byname[n], take, bool(self.cfg.get("download")))
         return res
 
@@ -651,6 +969,8 @@ class GoProRig:
                     self.log("warn", f"{fname}: {_err(e)}", "gopro")
         dl["state"] = "done"
         self._write(session_dir, {"files": {name: files}})
+        if files:
+            self._timecode(name, session_dir, files[0]["file"])
         mb = sum(f["bytes"] for f in files) / 1e6
         self.log("info", f"{name}: downloaded {len(files)} file(s), {mb:.0f} MB", "gopro")
 
@@ -730,18 +1050,115 @@ class GoProRig:
         for k in ("enabled", "download", "require"):
             if k in cfg:
                 self.cfg[k] = bool(cfg[k])
-        if cfg.get("transport") not in (None, "usb"):
-            raise RuntimeError("IMU Wireless drives the GoPros over the USB cable only")
+        t = cfg.get("transport")
+        if t not in (None, "usb", "cohn"):
+            raise RuntimeError("the GoPros are driven over the USB cable (usb) or over WiFi (cohn)")
+        if t and t != self.cfg["transport"]:    # other link: drop the cameras; nothing connects until Connect
+            if self.rec:
+                raise RuntimeError("stop the recording first")
+            self.cfg["transport"] = t
+            self.want, self.action, self._reset = False, "", True
+        if isinstance(cfg.get("cohn"), dict) and "ssid" in cfg["cohn"]:
+            self.cfg["cohn"]["ssid"] = str(cfg["cohn"]["ssid"]).strip()[:32]
         if "names" in cfg and isinstance(cfg["names"], dict):
             self.cfg["names"] = {str(k): str(v).strip()[:20] for k, v in cfg["names"].items() if str(v).strip()}
         if "manual_ips" in cfg:
             self.cfg["manual_ips"] = [str(x).strip() for x in cfg["manual_ips"] if str(x).strip()]
         return self.cfg
 
+    def public_cfg(self):
+        """The settings without the cameras' certificates and passwords (those stay in settings.json; the page
+        only needs to know which cameras are set up)."""
+        c = dict(self.cfg)
+        co = self.cfg["cohn"]
+        c["cohn"] = {"ssid": co["ssid"],
+                     "cams": [{"name": k, "ip": v.get("ip", ""), "ssid": v.get("ssid", ""), "mhz": v.get("mhz"), "mhz_all": v.get("mhz_all"),
+                               "serial": v.get("serial", ""), "when": v.get("when", "")}
+                              for k, v in sorted(co["cams"].items())]}
+        return c
+
     def snapshot(self):
-        return {"cfg": self.cfg, "cams": self.snapshot_cams(), "recording": bool(self.rec), "action": self.action,
-                "connected": self.want,
-                "video": self.video_view()}
+        return {"cfg": self.public_cfg(), "cams": self.snapshot_cams(), "recording": bool(self.rec),
+                "action": self.action, "connected": self.want, "link": self.link_name,
+                "setup": self.cohn_job, "video": self.video_view()}
+
+    # ---------------- WiFi (COHN) setup, from the GUI ----------------
+    def cohn_setup(self, ssid, password, renew=False):
+        """Bring every camera that advertises over Bluetooth onto the WiFi network `ssid` and keep what is needed to
+        reach it there (gopro_cohn.py). Runs in the background; snapshot()["setup"] shows the progress. The WiFi
+        password goes to the cameras only and is not saved here."""
+        ssid = str(ssid or "").strip()
+        if not ssid:
+            raise RuntimeError("give the name of the WiFi network (SSID)")
+        if self.rec:
+            raise RuntimeError("stop the recording first")
+        if self.cohn_job and self.cohn_job.get("running"):
+            raise RuntimeError("the WiFi setup is already running")
+        self.cfg["cohn"]["ssid"] = ssid
+        self.cohn_job = {"running": True, "ssid": ssid, "phase": "looking for cameras over Bluetooth", "cams": {},
+                         "error": "", "t0": time.time()}
+        threading.Thread(target=self._cohn_setup, args=(ssid, str(password or ""), bool(renew)),
+                         name="gopro-cohn-setup", daemon=True).start()
+        return self.cohn_job
+
+    def _cohn_setup(self, ssid, password, renew):
+        job = self.cohn_job
+        try:
+            ble = self.cohn_ble
+            if ble is None:
+                import gopro_cohn as ble
+            found = ble.scan(10.0)
+            if not found:
+                raise RuntimeError("no camera found over Bluetooth: switch the cameras on; a camera that was never "
+                                   "connected to this PC must be in pairing mode (Connections > Connect Device > "
+                                   "Quik App)")
+            job["cams"] = {name: {"state": "waiting", "text": ""} for _a, name in found}
+            job["phase"] = f"setting up {len(found)} camera(s)"
+            self.log("info", f"WiFi setup for '{ssid}': found {', '.join(n for _a, n in found)}", "gopro")
+            done = 0
+            for addr, name in found:            # one after the other: one Bluetooth adapter
+                row = job["cams"][name]
+                row.update(state="working", text="connecting over Bluetooth")
+
+                def note(text, row=row):
+                    row["text"] = text
+                try:
+                    c = ble.provision(addr, ssid, password, note, renew)
+                    c.update(ble=addr, when=time.strftime("%Y-%m-%d %H:%M:%S"))
+                    old = self.cfg["cohn"]["cams"].get(name) or {}
+                    for k in ("serial", "mhz", "mhz_all"):  # a camera already on the network skips the scan
+                        if c.get(k) is None and old.get(k) is not None:
+                            c[k] = old[k]
+                    self.cfg["cohn"]["cams"][name] = c
+                    band = (f", network seen on {' and '.join(map(str, c['mhz_all']))} MHz (the camera picks the band)"
+                            if len(c.get("mhz_all") or []) > 1 else f", {c['mhz']} MHz" if c.get("mhz") else "")
+                    row.update(state="done", text=f"on '{c.get('ssid') or ssid}' at {c['ip']}{band}")
+                    self.log("info", f"{name}: on WiFi '{c.get('ssid') or ssid}' at {c['ip']}{band}", "gopro")
+                    done += 1
+                    if self.on_cfg:
+                        self.on_cfg(self.cfg)
+                except Exception as e:
+                    row.update(state="error", text=_err(e))
+                    self.log("warn", f"{name}: WiFi setup failed: {_err(e)}", "gopro")
+            job["phase"] = f"{done} of {len(found)} camera(s) set up"
+            if done and self.cohn:              # fresh addresses / credentials: connect with them
+                self.want, self.action, self._reset = True, "connect", True
+        except Exception as e:
+            job["error"] = _err(e)
+            job["phase"] = "failed"
+            self.log("warn", f"WiFi setup: {job['error']}", "gopro")
+        finally:
+            job["running"] = False
+
+    def cohn_forget(self, name):
+        """Remove one camera's WiFi setup from this PC (the camera itself is not changed)."""
+        if self.rec:
+            raise RuntimeError("stop the recording first")
+        if self.cfg["cohn"]["cams"].pop(str(name), None) is None:
+            raise RuntimeError(f"no camera '{name}' in the WiFi setup")
+        if self.cohn:
+            self._reset = True
+        return self.cfg
 
     def snapshot_cams(self):
         with self.lock:                     # addresses that never answered are not cameras (virtual adapters)

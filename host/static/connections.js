@@ -6,6 +6,9 @@
 // (I2C error counters, link_bad, SD) and @pod scan results, and the ping (p -> @pong) for the XIAO -> Teensy wire.
 // Delsys Trigno EMG (Settings → Delsys EMG on, or connected): PC ~ Trigno Control Utility ~ base station ~ each paired
 // sensor, from the server's EMG status (connected, base, SENSOR n PAIRED? / ACTIVE? re-read every 3 s between trials).
+// GoPro cameras (Settings → GoPro cameras, 2026-12-11): PC → USB-C cable per camera, or PC → WiFi network (router or
+// the PC's hotspot, COHN) → each camera, from the server's GoPro status (connected / online / recording, battery, SD,
+// address; WiFi band from the camera's setup). Drawn top right, where the map had no parts; dimmed when video is off.
 // An IMU can be left out of the setup (click it, Exclude; server setting "excluded_imus"): it is drawn dimmed, is not
 // counted or listed as a problem, and is not shown, checked or recorded anywhere else until it is included again.
 // app.js calls window.connRender(S, helpers) on every status tick.
@@ -40,6 +43,16 @@
   // dimmed like an excluded IMU, is not counted and raises no problem; the EMG chain is checked as usual.
   const imuOff = () => !!(S && S.settings && S.settings.record_imu === false);
   const emgPaired = () => ((S && S.emg && S.emg.sensors) || []).filter((x) => x.paired);
+  // GoPro part: PC right edge (450, GW) → trunk → camera boxes in the IMU column (IX) above Mux B (y 220)
+  const GW = 18;                                   // y of the PC → cameras line (VIN → 5V runs at y 40)
+  const GN = [770, 900, 2, 34];                    // WiFi network box x0 x1 y0 y1
+  const GY0 = 84, GYMAX = 204;                     // first and last possible camera row (centre y)
+  let gpSig = null, gpCams = [];                   // drawn cameras: [{key, name, ip, live}]
+  const gp = () => (S && S.gopro) || null;
+  const gpOn = () => !!(gp() && gp().cfg && gp().cfg.enabled);
+  const gpWifi = () => !!(gp() && gp().cfg && gp().cfg.transport === "cohn");
+  const gpKey = (n) => "gp_" + String(n).replace(/[^A-Za-z0-9_-]/g, "_");
+  const band = (mhz) => (mhz ? (mhz >= 4900 ? "5 GHz" : "2.4 GHz") : "");
 
   // ---------------- drawing ----------------
   function el(tag, attrs, parent, text) {
@@ -147,6 +160,7 @@
       });
     }
     el("g", { id: "cxEmg" }, svg);
+    el("g", { id: "cxGopro" }, svg);
     svg.addEventListener("click", (e) => { const g = e.target.closest("[data-k]"); select(g ? g.dataset.k : null); });
   }
   // Delsys part of the map: drawn again when the paired sensors change
@@ -181,6 +195,56 @@
       el("rect", { x: x0, y: y0, width: wBox, height: step - 6, rx: 6, class: "cx-box" }, sg);
       txt(sg, x0 + 8, y0 + (step - 6) / 2 + 4, `${x.slot} · ${emgName(x.slot)}`, two ? "cx-pl b" : "cx-t");
       badge(sg, x0 + wBox - 7, y0 + (step - 6) / 2 + 4);
+    });
+  }
+  // the cameras to draw: those the server has seen (live), plus, over WiFi, those set up on this PC that never answered
+  function gpList() {
+    const g = gp(); if (!g) return [];
+    const list = (g.cams || []).map((c) => ({ key: gpKey(c.name), name: c.name, ip: c.ip, live: c }));
+    if (gpWifi()) for (const c of ((g.cfg.cohn || {}).cams || []))
+      if (c.ip && !list.some((x) => x.ip === c.ip)) list.push({ key: gpKey(c.name), name: c.name, ip: c.ip, live: null });
+    return list;
+  }
+  // a camera's WiFi setup on this PC (network, band), found by its address
+  const gpSetup = (ip) => ((((gp() || {}).cfg || {}).cohn || {}).cams || []).find((c) => c.ip === ip) || null;
+  // GoPro part of the map: drawn again when the cameras or the link (USB / WiFi) change
+  function buildGopro() {
+    const g = gp(), wifi = gpWifi(), list = gpList();
+    const sig = g ? JSON.stringify([wifi, list.map((x) => x.key)]) : "";
+    gpCams = list;
+    if (sig === gpSig) return;
+    gpSig = sig;
+    const root = svg.querySelector("#cxGopro");
+    root.innerHTML = "";
+    if (!g) return;
+    const wires = el("g", {}, root), parts = el("g", {}, root);
+    const lk = (key, pts, cls) => { const l = el("g", { class: "cx-lk", "data-k": key }, wires);
+      el("path", { d: P(pts), class: "cx-halo" }, l); el("path", { d: P(pts), class: "cx-w " + cls }, l); };
+    const rows = list.length ? list : [{ key: "gopro", name: "GoPro cameras", ip: "" }];
+    const n = rows.length, step = n > 1 ? Math.min(40, (GYMAX - GY0) / (n - 1)) : 40, hBox = Math.min(32, step - 6);
+    const tx = (i) => 912 + i * Math.min(12, 36 / Math.max(1, n - 1));   // one line per camera, side by side
+    if (wifi) {
+      lk("gplink", [[450, GW], [GN[0], GW]], "w-wifi dash");
+      txt(wires, 462, 10, "WiFi · COHN (HTTPS)", "cx-s");
+      const nb = el("g", { class: "cx-part", "data-k": "gpnet" }, parts);
+      el("rect", { x: GN[0], y: GN[2], width: GN[1] - GN[0], height: GN[3] - GN[2], rx: 7, class: "cx-box" }, nb);
+      el("text", { x: (GN[0] + GN[1]) / 2, y: 16, class: "cx-t", "text-anchor": "middle", "data-gpssid": "1" }, nb, "WiFi network");
+      badge(nb, (GN[0] + GN[1]) / 2, 29, "middle");
+    } else {
+      lk("gplink", [[450, GW], [tx(n - 1), GW]], "w-usb cable");
+      txt(wires, 700, 36, "USB-C · one cable per camera", "cx-s");
+    }
+    rows.forEach((r, i) => {
+      const y = GY0 + i * step;
+      lk(r.key, wifi ? [[GN[1], GW], [tx(i), GW], [tx(i), y], [IX[0], y]] : [[tx(i), GW], [tx(i), y], [IX[0], y]],
+        wifi ? "w-wifi dash" : "w-usb cable");
+      const cg = el("g", { class: "cx-part", "data-k": r.key }, parts);
+      el("rect", { x: IX[0], y: y - hBox / 2, width: IX[1] - IX[0], height: hBox, rx: 7, class: "cx-box" }, cg);
+      const two = hBox >= 30;                     // address · band · battery on a second line when there is room
+      txt(cg, IX[0] + 12, two ? y - 1.5 : y + 4.5, r.name, "cx-t");
+      if (two) el("text", { x: IX[0] + 12, y: y + 11, class: "cx-pl", "data-gpinfo": r.key }, cg, "");
+      el("text", { x: IX[0] + 22 + 7.5 * r.name.length, y: two ? y - 1.5 : y + 4.5, class: "cx-s", "data-gpble": r.key }, cg, "");
+      badge(cg, IX[1] - 10, two ? y - 1.5 : y + 4.5);
     });
   }
   const emgName = (slot) => ((S && S.emg && S.emg.cfg.names) || {})[String(slot)] || `S${slot}`;
@@ -376,6 +440,70 @@
       ST[k] = { s: "off", badge: "OFF", title: ST[k].title, facts: ["IMU recording is off: not connected, checked or recorded"],
         fix: "Turn on Record IMU (Settings, IMU recording) to use the IMU set." };
     computeEmg();
+    computeGopro();
+  }
+  function computeGopro() {
+    const g = gp(); if (!g) return;
+    const cfg = g.cfg || {}, wifi = gpWifi(), co = cfg.cohn || { ssid: "", cams: [] }, cams = co.cams || [];
+    const ssid = co.ssid || (cams[0] || {}).ssid || "";
+    const rows = gpCams.length ? gpCams : [{ key: "gopro", name: "GoPro cameras", ip: "", live: null }];
+    const busy = g.action === "connect" || g.action === "disconnect", info = {};
+    rows.forEach((r) => {
+      const c = r.live, su = wifi && r.ip ? gpSetup(r.ip) : null, title = r.key === "gopro" ? "GoPro cameras" : `GoPro · ${r.name}`;
+      const bd = su ? ((su.mhz_all || []).length > 1 ? "2.4 + 5 GHz" : band(su.mhz)) : "";
+      info[r.key] = !cfg.enabled ? "video off" : [r.ip || (wifi ? "" : "USB-C"), bd, c && c.online && c.battery != null ? `battery ${c.battery}%` : ""].filter(Boolean).join(" · ");
+      // the camera's own name (Bluetooth name from the WiFi setup, e.g. "GoPro 8587") next to the GUI's cam1, cam2, ...
+      const ne = svg && svg.querySelector(`[data-gpble="${r.key}"]`), nt = su && su.name !== r.name ? su.name : "";
+      if (ne && ne.textContent !== nt) ne.textContent = nt;
+      const f = [c ? `${c.model || "GoPro"}${c.serial ? " · serial " + c.serial : ""}` : su ? `set up for WiFi on this PC${su.serial ? " · serial " + su.serial : ""}${su.when ? " · " + su.when : ""}` : "",
+        wifi ? `WiFi '${ssid || "?"}'${r.ip ? " · " + r.ip : ""}${bd ? " · " + bd + (bd.includes("+") ? " seen, the camera picks" : "") : ""}` : `USB-C${r.ip ? " · camera network " + r.ip : ""}`,
+        c && c.online ? `battery ${c.battery != null ? c.battery + " %" : "?"} · SD ${c.sd_free_gb != null ? c.sd_free_gb + " GB free" : "?"}` : "",
+        c && c.error ? "last error: " + c.error : ""].filter(Boolean);
+      const dl = c && c.download;
+      if (!cfg.enabled) set(r.key, "off", "OFF", title, f.concat(["video is off: trials are recorded without the cameras"]), "Turn on video in Settings → GoPro cameras to record with the cameras.");
+      else if (busy) set(r.key, "warn", g.action === "connect" ? "CONNECTING" : "STOPPING", title, f, g.action === "connect" ? "Connecting to the cameras." : "Disconnecting the cameras.");
+      else if (!g.connected) {
+        set(r.key, "warn", "NOT CONN.", title, f, "The cameras are not connected: press Connect (here, or in Settings → GoPro cameras).");
+        ST[r.key].acts = [["gpconnect", "", "Connect cameras"]];
+      } else if (r.key === "gopro") {
+        set(r.key, "bad", "NONE FOUND", title, f, wifi ? (cams.length ? "No camera answers over WiFi: are the cameras on, and on the same network as this PC?"
+          : "No camera is set up for WiFi yet: Settings → GoPro cameras → Set up cameras.")
+          : "No GoPro found over USB: plug each camera in by USB-C and set Preferences → Connections → USB Connection → GoPro Connect on it.");
+        ST[r.key].acts = [["gpconnect", "", "Look again"]];
+      } else if (!c || !c.online) {
+        set(r.key, "bad", c ? "OFFLINE" : "NOT FOUND", title, f, wifi
+          ? `${r.name} does not answer at ${r.ip}: is it switched on and in range of the network '${ssid || "?"}'? If the network or the camera's address changed, run Set up cameras again (Settings → GoPro cameras).`
+          : `${r.name} does not answer over USB: check its USB-C cable and that it is switched on. If it drops again and again, plug it into a port of the PC itself: a USB hub that resets drops every camera on it.`);
+        ST[r.key].acts = [["gpconnect", "", "Look again"]];
+      } else if (c.encoding) set(r.key, "ok", "REC", title, f);
+      else if (dl && dl.state === "downloading") set(r.key, "ok", "COPYING", title, f.concat([`copying the last video: ${dl.total ? Math.round(100 * dl.done / dl.total) + " %" : (dl.done / 1e6).toFixed(0) + " MB"}`]));
+      // low battery / SD: the same limits as the Cameras card of the status bar in app.js (20 %, 5 GB; lab thresholds)
+      else if (c.battery != null && c.battery < 20) set(r.key, "warn", `BAT ${c.battery}%`, title, f, `${r.name}'s battery is at ${c.battery} %: charge it or swap the battery before the next trials.`);
+      else if (c.sd_free_gb != null && c.sd_free_gb < 5) set(r.key, "warn", `SD ${c.sd_free_gb} GB`, title, f, `${r.name}'s SD card has only ${c.sd_free_gb} GB free: empty it or use another card.`);
+      else set(r.key, "ok", "READY", title, f);
+    });
+    for (const [k, t] of Object.entries(info)) {
+      const e = svg && svg.querySelector(`[data-gpinfo="${k}"]`); if (e && e.textContent !== t) e.textContent = t;
+    }
+    const keys = rows.map((r) => r.key), on = keys.filter((k) => ST[k].s === "ok" || ST[k].s === "warn" && !/^(NOT CONN|CONNECTING|STOPPING)/.test(ST[k].badge)).length;
+    const lt = wifi ? `WiFi · PC → network '${ssid || "?"}'` : "USB-C cables · PC → cameras";
+    const lf = [wifi ? "PC → WiFi network → each camera, HTTPS with the camera's certificate (COHN)" : "PC USB port → each camera's USB-C, HTTP over the camera's USB network",
+      `${on} of ${gpCams.length} camera(s) answering`];
+    if (!cfg.enabled) set("gplink", "off", "OFF", lt, lf);
+    else if (on) set("gplink", "ok", "OK", lt, lf);
+    else set("gplink", ST[keys[0]].s === "bad" ? "bad" : "unk", "—", lt, lf, ST[keys[0]].fix);
+    if (wifi) {
+      const e = svg && svg.querySelector("[data-gpssid]"), t = ssid ? `WiFi · ${ssid}` : "WiFi network";
+      if (e && e.textContent !== t) e.textContent = t;
+      const nt = "WiFi network for the cameras";
+      const nf = [`network '${ssid || "?"}' (a router, or this PC's hotspot): the PC and the cameras must be on it`,
+        ...cams.map((c) => `${c.name}: ${c.ip}${(c.mhz_all || []).length > 1 ? " · 2.4 + 5 GHz seen, the camera picks" : c.mhz ? " · " + band(c.mhz) : ""}`)];
+      if (!cfg.enabled) set("gpnet", "off", "OFF", nt, nf);
+      else if (!cams.length) set("gpnet", "warn", "NOT SET UP", nt, nf, "No camera is set up for WiFi yet: Settings → GoPro cameras → Set up cameras.");
+      else if (on) set("gpnet", "ok", `${on}/${gpCams.length}`, nt, nf);
+      else set("gpnet", g.connected && !busy ? "bad" : "unk", g.connected && !busy ? "NO CAMERA" : "—", nt, nf,
+        g.connected && !busy ? `No camera answers: is this PC on '${ssid || "?"}', and are the cameras switched on?` : "");
+    }
   }
   function computeEmg() {
     const m = S && S.emg;
@@ -457,6 +585,18 @@
     if (eOn) tiles.push([ST.emgsdk.s !== "ok" ? "emgsdk" : (eKeys.find((k) => ST[k].s === "bad") || "emgbase"), "Delsys EMG", worst(eKeys),
       ST.emgsdk.s === "ok" ? `${eAct} / ${eList.length} ON` : ST.emgsdk.badge,
       ST.emgsdk.s !== "ok" ? "Trigno Control Utility" : eList.filter((x) => ST["emg_" + x.slot].s !== "ok").map((x) => `${emgName(x.slot)} ${ST["emg_" + x.slot].badge}`).join(" · ") || "all active"]);
+    // Cameras card (only while video is on, as the Delsys EMG card): n / m READY, or why not
+    const cOn = gpOn(), cKeys = cOn ? (gpCams.length ? gpCams.map((r) => r.key) : ["gopro"]).filter((k) => ST[k]) : [];
+    const cOkN = cKeys.filter((k) => ST[k].s === "ok").length, camOk = !cOn || (gpCams.length > 0 && cOkN === cKeys.length);
+    const cState = cKeys.length && /^(NOT CONN|CONNECTING|STOPPING)/.test(ST[cKeys[0]].badge) ? ST[cKeys[0]].badge : "";
+    const cTxt = () => cState || `${cOkN}/${gpCams.length}`;
+    if (cOn) {
+      const live = (gp().cams || []).filter((c) => c.online), bats = live.map((c) => c.battery).filter((x) => x != null);
+      const rec = cKeys.filter((k) => ST[k].badge === "REC").length;
+      tiles.push([cKeys.find((k) => ST[k].s === "bad") || cKeys.find((k) => ST[k].s === "warn") || (gpWifi() ? "gpnet" : cKeys[0]), "Cameras", worst(cKeys),
+        cState || `${cOkN} / ${gpCams.length} ${rec ? "REC" : "READY"}`,
+        (!cState && firstFix(cKeys)) || [gpWifi() ? "WiFi" : "USB-C", bats.length ? `min battery ${Math.min(...bats)}%` : ""].filter(Boolean).join(" · ")]);
+    }
     $("connTiles").style.setProperty("--n", tiles.length);
     const th = tiles.map(([k, label, s, big, small]) => `<button class="ctile ${s}" data-k="${k}"><span class="ctl">${esc(label)}</span>` +
       `<span class="ctb"><i class="dot"></i>${esc(big)}</span><span class="cts">${esc(small)}</span></button>`).join("");
@@ -464,15 +604,16 @@
       $("connTiles").dataset.h = th; $("connTiles").innerHTML = th;
       for (const b of $("connTiles").querySelectorAll("[data-k]")) b.onclick = () => select(b.dataset.k);
     }
-    const all = iOff ? emgOk : USE.length > 0 && imuOk === USE.length && linkOk === 3 && ST.sd.s === "ok" && emgOk;
+    const all = iOff ? emgOk && camOk : USE.length > 0 && imuOk === USE.length && linkOk === 3 && ST.sd.s === "ok" && emgOk && camOk;
     const conn = S && S.link && S.link.connected;
     const pill = $("connPill");
-    pill.textContent = iOff ? "IMU OFF" + (eOn ? ` · EMG ${ST.emgsdk.s === "ok" ? `${eAct}/${eList.length}` : ST.emgsdk.badge}` : "") : all ? "ALL CONNECTED" : `LINK ${linkOk}/3 · IMU ${imuOk}/${USE.length} · SD ${ST.sd.s === "ok" ? "OK" : ST.sd.badge}` +
-      (eOn ? ` · EMG ${ST.emgsdk.s === "ok" ? `${eAct}/${eList.length}` : ST.emgsdk.badge}` : "");
-    pill.className = "pill " + (iOff ? (!eOn ? "" : emgOk ? "good" : "warn") : all ? "good" : conn ? "warn" : "bad");
+    const camPill = cOn ? ` · CAM ${cTxt()}` : "";
+    pill.textContent = iOff ? "IMU OFF" + (eOn ? ` · EMG ${ST.emgsdk.s === "ok" ? `${eAct}/${eList.length}` : ST.emgsdk.badge}` : "") + camPill : all ? "ALL CONNECTED" : `LINK ${linkOk}/3 · IMU ${imuOk}/${USE.length} · SD ${ST.sd.s === "ok" ? "OK" : ST.sd.badge}` +
+      (eOn ? ` · EMG ${ST.emgsdk.s === "ok" ? `${eAct}/${eList.length}` : ST.emgsdk.badge}` : "") + camPill;
+    pill.className = "pill " + (iOff ? (!eOn && !cOn ? "" : emgOk && camOk ? "good" : "warn") : all ? "good" : conn ? "warn" : "bad");
     if (window.FlowMark) window.FlowMark("connect", all);
     // problem list
-    const order = ["wifi", "xiao", "x5v", "xgnd", "tx", "rx", "teensy", "pbank", "sd", "busA", "busB", ...ORDER.map((n) => "imu_" + n), ...eKeys];
+    const order = ["wifi", "xiao", "x5v", "xgnd", "tx", "rx", "teensy", "pbank", "sd", "busA", "busB", ...ORDER.map((n) => "imu_" + n), ...eKeys, ...(cOn && gpWifi() ? ["gpnet"] : []), ...(cState ? cKeys.slice(0, 1) : cKeys)];   // not connected: one entry, not one per camera
     const probs = order.filter((k) => ST[k] && (ST[k].s === "bad" || ST[k].s === "warn") && ST[k].badge !== "BUS DOWN");
     const key = probs.map((k) => k + ST[k].s + ST[k].badge + (ST[k].acts || []).length).join("|") + (conn ? "c" : "") + (S && S.state) + (iOff ? "o" : "");
     if (key !== lastProbs) {
@@ -480,7 +621,7 @@
       $("connProblems").innerHTML = probs.length ? probs.map((k) => {
         const st = ST[k];
         return `<li class="cx-prob ${st.s}" data-k="${k}"><b>${esc(st.title)}</b><span class="pill ${st.s === "bad" ? "bad" : "warn"}">${esc(st.badge)}</span><p>${esc(st.fix)}</p>${actHtml(st)}</li>`;
-      }).join("") : `<li class="cx-none">${conn || (eOn && ST.emgsdk.s === "ok") ? "No problem found on any link." : iOff ? "IMU recording is off: nothing to check here." : "Connect a board to check it."}</li>`;
+      }).join("") : `<li class="cx-none">${conn || (eOn && ST.emgsdk.s === "ok") || cOkN ? "No problem found on any link." : iOff ? "IMU recording is off: nothing to check here." : "Connect a board to check it."}</li>`;
     }
     detail();
     const C = (S && S.conn) || {};
@@ -505,7 +646,7 @@
     if (box.dataset.h !== html) { box.dataset.h = html; box.innerHTML = html; $("connDetailX").onclick = () => select(null); }
   }
   function actHtml(st) {
-    const soft = (w) => w === "exclude" || w === "include" || /^emg/.test(w);   // settings / EMG actions: also with no board connected
+    const soft = (w) => w === "exclude" || w === "include" || /^(emg|gp)/.test(w);   // settings / EMG / camera actions: also with no board connected
     const conn = S && S.link && S.link.connected;
     const list = (st.acts || []).filter(([w]) => conn || soft(w));
     return list.length ? `<div class="cx-acts">${list.map(([w, t, l]) =>
@@ -524,6 +665,12 @@
     if (b.dataset.rst === "emgrestart") {
       b.disabled = true;
       H_.api("/api/emg/action", { action: "restart_tcu" }).then(() => H_.toast("Trigno Control Utility restarted and connected"))
+        .catch((er) => H_.toast(er.message, "bad")).finally(() => { b.disabled = false; });
+      return true;
+    }
+    if (b.dataset.rst === "gpconnect") {
+      b.disabled = true;
+      H_.api("/api/gopro/action", { action: "connect" }).then(() => H_.toast(gpWifi() ? "Connecting to the cameras over WiFi…" : "Looking for cameras on USB…"))
         .catch((er) => H_.toast(er.message, "bad")).finally(() => { b.disabled = false; });
       return true;
     }
@@ -558,6 +705,7 @@
     if (!$("connMap")) return;
     if (!svg) build();
     buildEmg();
+    buildGopro();
     compute();
     paint();
   };
