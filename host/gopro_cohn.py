@@ -299,14 +299,19 @@ class Session:
     async def join(self, ssid, password):
         """-> the access point's scan entry. Raises with the networks the camera does see when ssid is not there."""
         entries = await self.scan()
-        ap = next((e for e in entries if e["ssid"] == ssid), None)
+        same = [e for e in entries if e["ssid"] == ssid]
+        # one name on 2.4 and 5 GHz (seen on the lab router 2026-12-11): the camera gets only the name and picks the
+        # band itself, so every frequency it saw under that name is reported (5 GHz first when both are there)
+        same.sort(key=lambda e: (e["mhz"] < 4900, -e["bars"]))
+        ap = dict(same[0], mhz_all=sorted({e["mhz"] for e in same})) if same else None
         if ap is None:
             seen = ", ".join(f"{e['ssid']} ({e['mhz']} MHz)" for e in entries if e["ssid"]) or "none"
             raise RuntimeError(f"the camera does not see the network '{ssid}'. It sees: {seen}")
         if ap["flags"] & SCAN_FLAG_UNSUPPORTED:
             raise RuntimeError(f"the camera cannot use the network '{ssid}' (unsupported type)")
         known = bool(ap["flags"] & SCAN_FLAG_CONFIGURED)
-        self.log(f"joining '{ssid}' ({ap['mhz']} MHz" + (", known to the camera)" if known else ")"))
+        self.log(f"joining '{ssid}' ({' / '.join(map(str, ap['mhz_all']))} MHz"
+                 + (", known to the camera)" if known else ")"))
         await self._send(NET, request(F_NET, A_CONNECT, [(1, ssid)]) if known else connect_new_request(ssid, password))
         timeout = 40.0
         while True:
@@ -340,11 +345,11 @@ class Session:
         except Exception as e:                   # the certificate dates then come from the camera's own clock
             self.log(f"clock not set: {e}")
         st = await self.status()
-        mhz = None
+        mhz, mhz_all = None, None
         on_net = st["state"] == COHN_CONNECTED and st["ssid"] == ssid and st["ip"]
         if not on_net:
             ap = await self.join(ssid, password)
-            mhz = ap["mhz"]
+            mhz, mhz_all = ap["mhz"], ap["mhz_all"]
         if renew or not st["provisioned"]:
             self.log("creating the certificate")
             if st["provisioned"]:
@@ -372,7 +377,8 @@ class Session:
             except TimeoutError:
                 pass
         return {"cert": cert, "username": st["username"], "password": st["password"], "ip": st["ip"],
-                "mac": st["mac"], "ssid": st["ssid"] or ssid, "mhz": mhz}
+                "mac": st["mac"], "ssid": st["ssid"] or ssid, "mhz": mhz,
+                "mhz_all": mhz_all}
 
 
 # ---------------- Bluetooth (bleak) ----------------

@@ -835,7 +835,7 @@ class GoProRig:
         c = dict(self.cfg)
         co = self.cfg["cohn"]
         c["cohn"] = {"ssid": co["ssid"],
-                     "cams": [{"name": k, "ip": v.get("ip", ""), "ssid": v.get("ssid", ""), "mhz": v.get("mhz"),
+                     "cams": [{"name": k, "ip": v.get("ip", ""), "ssid": v.get("ssid", ""), "mhz": v.get("mhz"), "mhz_all": v.get("mhz_all"),
                                "serial": v.get("serial", ""), "when": v.get("when", "")}
                               for k, v in sorted(co["cams"].items())]}
         return c
@@ -892,7 +892,8 @@ class GoProRig:
                     if old.get("serial"):
                         c["serial"] = old["serial"]
                     self.cfg["cohn"]["cams"][name] = c
-                    band = f", {c['mhz']} MHz" if c.get("mhz") else ""
+                    band = (f", network seen on {' and '.join(map(str, c['mhz_all']))} MHz (the camera picks the band)"
+                            if len(c.get("mhz_all") or []) > 1 else f", {c['mhz']} MHz" if c.get("mhz") else "")
                     row.update(state="done", text=f"on '{c.get('ssid') or ssid}' at {c['ip']}{band}")
                     self.log("info", f"{name}: on WiFi '{c.get('ssid') or ssid}' at {c['ip']}{band}", "gopro")
                     done += 1
