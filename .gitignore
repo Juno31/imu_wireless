@@ -7,6 +7,7 @@ host/settings.json
 __pycache__/
 *.pyc
 .venv/
+.pose_env/
 # Arduino / editor
 build/
 .vscode/
