@@ -27,7 +27,7 @@ prefix here.
   `esp32_espnow_dongle`. `espnow_link.h` / `espnow_radio.h` exist in both ESP32 sketches and must stay identical.
 - **Host** (`host/`): `server.py` (HTTP API, state, start / stop sequence), `link.py` (packet link),
   `recorder.py` (trial folder and files), `spinecal.py` (jig alignment, still hold, forward bend, heading re-zero),
-  `spine_export.py` (`spine_kinematics.csv`), `delsys.py`, `mvc.py`, `gopro.py` (USB or WiFi / COHN), `hotspot.py` + `hotspot.ps1` (this PC's Windows mobile hotspot for the cameras), `gopro_cohn.py`
+  `spine_export.py` (`spine_kinematics.csv`), `delsys.py`, `emg_xlsx.py` (Excel copy of the EMG with the Raw EMG Signals chart), `mvc.py`, `gopro.py` (USB or WiFi / COHN), `hotspot.py` + `hotspot.ps1` (this PC's Windows mobile hotspot for the cameras), `gopro_cohn.py`
   (WiFi setup of the cameras over Bluetooth), `video_h264.py`, `video_aligned.py` (Review: videos cut to the IMU recording), `session_sync.py` (Review: Sync session = SD copies, videos, aligned videos), `mag_compare.py`, `review_data.py`, `hwdiag.py`
   (hardware diagnose over the Teensy's USB cable), simulators `sim_board.py` / `sim_delsys.py` / `sim_gopro.py`.
 - **GUI** (`host/static/`): plain HTML / CSS / JavaScript, no framework and no build step. `index.html`
