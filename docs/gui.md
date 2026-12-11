@@ -186,6 +186,9 @@ heading is good enough to use: steel and electronics bend the field indoors, by 
   `mag_compare.json` (`host/mag_compare.py`, also `python mag_compare.py <trial folder>`).
 - IMU cards: magnetometer accuracy, field strength, and Δ = heading of the rotation vector minus the game rotation
   vector's. Review: a *Magnetometer comparison* card.
+- After an IMU restart the comparison is also used for one thing: the heading jump of the restarted IMU is measured
+  from Δ just before and after the restart (*magnetometer bridge*, `docs/hardware.md` *After an IMU restart*). Only
+  the jump is taken from the magnetometer; the recorded quaternion stays the game rotation vector.
 - What is compared: both quaternions agree on "up", so `q_rv = Rz(δ) · q_game`. δ of one IMU is constant while neither
   is wrong. For a pair of neighbours, `δ_upper − δ_lower` (minus its start value) is the disagreement of the two methods
   about the pair's relative heading. *Return* (first vs last second, per method) is that method's own error when the

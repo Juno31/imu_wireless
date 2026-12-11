@@ -30,6 +30,7 @@ sys.path.insert(0, HERE)
 
 import link as linkmod                    # noqa: E402
 import mag_compare                        # noqa: E402
+import magbridge                          # noqa: E402
 import linktest                           # noqa: E402
 import hwdiag                             # noqa: E402
 from gopro import GoProRig                # noqa: E402
@@ -170,6 +171,12 @@ class App:
         self.imu_off_link = None                          # (kind, addr) of the link closed when Record IMU went off
         self.rezero_arm = None                 # PC time of the Start press: the still stand counts from there
         self.rezero_lock = threading.Lock()   # the live check (loop) and the "Re-zero heading now" button
+        # magnetometer bridge (magbridge.py, 2026-12-11): with the magnetometer comparison on, the heading jump of a
+        # restarted IMU is taken from the rotation vector right before and after the restart
+        self.mag_hist = {}                     # imu -> deque of (pc_s, delta_deg, mag_acc, rv_err_deg)
+        self.last_q_pc = {}                    # imu -> PC time of its last frame with ok=1
+        self.mag_bridge = {}                   # imu -> pending bridge (restart seen, window after not complete)
+        self.mag_bridge_last = {}              # imu -> last result (for the GUI and the log)
         # GoPros on the USB cable (gopro.py, the IMU DAQ GUI's module): started before and stopped after every trial
         # (not six-face jig trials). Their settings live in settings.json "gopro" (Settings drawer).
         self.gopro = GoProRig(lambda level, text, src="gopro": self.log(level, text, src), s.get("gopro"))
@@ -472,6 +479,13 @@ class App:
                            "rv_err_deg": round(math.degrees(m["rv_err"][k]), 1),
                            "field_uT": round(math.sqrt(sum(v * v for v in b)), 1),
                            "delta_deg": None if d[0] is None else round(d[0], 1)}
+                if (d[0] is not None and m["rv_new"][k] and pc - self.last_q_pc.get(n, 0) < self.MAG_Q_MAX_AGE_S):
+                    h = self.mag_hist.get(n)
+                    if h is None:
+                        h = self.mag_hist[n] = collections.deque()
+                    h.append((pc, d[0], m["mag_acc"][k], math.degrees(m["rv_err"][k])))
+                    while h and h[0][0] < pc - self.MAG_HIST_S:
+                        h.popleft()
             self.last_m = {"t": pc, "imus": live}
             r = self.rec
             if r is not None and not r.closed and r.started and r.imu and self._rec_takes_mag(r, m["frame"], pc):
@@ -1164,6 +1178,7 @@ class App:
                 for k, nm in enumerate(self.used[:n]):
                     if f["ok"][k]:
                         self.last_q[nm] = f["q"][k]
+                        self.last_q_pc[nm] = pc
             self.recent_t.append(t)
             self.last_frame_pc = pc
             x = self.pending_x if self.pending_x and self.pending_x["frame"] == f["frame"] else None
@@ -1238,7 +1253,7 @@ class App:
                 t_jig = datetime.fromisoformat(str(rec.jig.get("when")).replace("Z", "+00:00")).timestamp()
             except ValueError:
                 t_jig = None
-            restarted = [n for n in rec.jig_ref if t_jig is None or self.imu_started.get(n, 0) > t_jig + 2]
+            restarted = [n for n in rec.jig_ref if t_jig is None or self.imu_started.get(n, 0) > self._jig_valid_t(rec.jig, n) + 2]
             rec.meta["jig_zero"].update(valid=not restarted, restarted_since=restarted)
             recorder.write_json(os.path.join(rec.dir, "session.json"), rec.meta)
             if restarted:
@@ -1997,6 +2012,8 @@ class App:
                 "spine_cal_rev": self.spine_cal_rev, "spine_cal_stale": self.cal_stale(), "spine_cal_who": self.cal_who,
                 "spine_cal_jig_lost": self.cal_jig_lost(),
                 "rezero": self.rezero_live,
+                "mag_bridge": {"pending": sorted(self.mag_bridge),
+                               "last": {n: {k: v.get(k) for k in ("ok", "why", "jump_deg", "when")} for n, v in self.mag_bridge_last.items()}},
                 "extras": self.extras_on, "gopro": self.gopro.snapshot(), "emg": self.emg.snapshot(),
                 "mvc": self.mvc.snapshot(),
                 # magnetometer comparison: supported (firmware 2.5 reports mag_us), the board's rate now, per IMU the
@@ -2079,6 +2096,7 @@ class App:
         changed = False
         for n in names:
             if t > self.imu_started.get(n, 0) + 1:
+                self._mag_bridge_register(n, t)
                 self.imu_started[n] = t
                 changed = True
         if changed:
@@ -2153,13 +2171,13 @@ class App:
         t_jig = self._ts((jig or {}).get("when"))
         if jig and t_jig and not (c.get("q0") and c.get("align") and c.get("align_when") == jig.get("when")):
             names = [n for n in (jig.get("imus") or {}) if n not in self.excluded and n in self.used]
-            return {"imus": [n for n in names if self.imu_started.get(n, 0) > t_jig + 2], "stage": "before_still"}
+            return {"imus": [n for n in names if self.imu_started.get(n, 0) > self._jig_valid_t(jig, n) + 2], "stage": "before_still"}
         if jig and t_jig and c.get("q0") and "jig_lost" not in c:
             # a still hold taken by the GUI before 2026-12-07 (it did not check): IMUs that restarted between the jig
             # alignment and that still hold. Recording the still hold again takes their heading from the standing posture.
             t_old = self._ts(c.get("when"))
             if t_old:
-                return {"imus": [n for n in c["q0"] if n not in self.excluded and t_jig + 2 < self.imu_started.get(n, 0) <= t_old + 2],
+                return {"imus": [n for n in c["q0"] if n not in self.excluded and self._jig_valid_t(jig, n) + 2 < self.imu_started.get(n, 0) <= t_old + 2],
                         "stage": "before_still"}
         return {"imus": [n for n in (c.get("jig_lost") or []) if n not in self.excluded], "stage": "in_cal"}
 
@@ -2206,7 +2224,7 @@ class App:
             keep, todo, lost = [], [], []
             for n in (names if align and t_jig else []):
                 st = self.imu_started.get(n, 0)
-                if st <= t_jig + 2 or n not in align:
+                if st <= self._jig_valid_t(jig, n) + 2 or n not in align:
                     continue
                 if t_rec is not None and st > t_rec:
                     raise RuntimeError(f"{n} restarted during this still hold: record it again")
@@ -2355,6 +2373,138 @@ class App:
                  + f"; tilt mismatch {res['tilt_mismatch_deg']:.1f} deg; {len(fixed)} trial(s) updated")
         return dict(out, result=res)
 
+    # ---------------- magnetometer bridge: heading jump of a restarted IMU (magbridge.py) ----------------
+    # User, 2026-12-11 ("procede" on: automatic first estimate after each restart from the magnetometer, the 3 s
+    # stand kept as the check and the fallback). Needs Settings > Magnetometer comparison on (firmware 2.5 or newer).
+    # A restart registers a pending bridge for the IMU when its heading was valid just before (in the active
+    # calibration, or in the jig alignment while no still hold uses it yet). Once the window after the restart is
+    # complete, magbridge.estimate_jump gives the jump j; the IMU's offset becomes Rz(j) * offset:
+    #   calibration in use  -> _apply_rezero (source "magnetometer"): same record, trials and GUI as a stand
+    #   jig alignment only  -> jig_alignment.json q_world_offset and q_mean of that IMU, old values kept in
+    #                          "before_mag_bridge", "heading_valid_from" = when the jig values became valid again
+    # Refused (gates of magbridge, too long a gap, the IMU was not valid before): nothing changes, the stand applies.
+    MAG_HIST_S = 40.0          # rotation vector history kept per IMU [s] (longest burst seen in the replay 25 s)
+    MAG_Q_MAX_AGE_S = 0.1      # delta only from a game quaternion at most this old (10 frames at 100 Hz)
+    MAG_MAX_GAP_S = 30.0       # last magnetometer sample before the restart at most this long before it (lab threshold)
+    MAG_GIVE_UP_S = 60.0       # no complete window after the restart within this time: give up (stand applies)
+
+    def _jig_valid_t(self, jig, n):
+        """PC time from which IMU n's values in the jig alignment hold: the alignment's time, or later when the
+        magnetometer bridge carried them over a restart."""
+        t = self._ts((jig or {}).get("when")) or 0.0
+        v = (((jig or {}).get("imus") or {}).get(n) or {}).get("heading_valid_from")
+        return max(t, self._ts(v) or 0.0)
+
+    def _mag_bridge_register(self, n, t):
+        """IMU n restarted at PC time t (called before imu_started is updated)."""
+        p = self.mag_bridge.get(n)
+        if p is not None:                              # again before the window after was complete: one burst
+            p.update(t_mark=t, t_lost_last=self._mag_last_before(n, t) or p["t_lost_last"])
+            return
+        if not self.settings.get("mag_hz"):
+            return
+        t_lost = self._mag_last_before(n, t)
+        if t_lost is None or t - t_lost > self.MAG_MAX_GAP_S:
+            return
+        c, jig, jl = self.spine_cal or {}, self._jig_file(), self.cal_jig_lost()
+        target = None
+        if n in (jl.get("imus") or []):
+            return                                     # its heading was already lost before this restart
+        if (jig and jl.get("stage") == "before_still" and jig.get("when") != c.get("align_when")
+                and ((jig.get("imus") or {}).get(n) or {}).get("q_world_offset")):
+            target = {"kind": "jig", "when": jig.get("when")}       # jig alignment not used by a still hold yet
+        elif c.get("q0") and c.get("align") and n in c["q0"] and n in c["align"] and n not in self.cal_stale():
+            target = {"kind": "cal", "q0": c["q0"]}
+        if target is None:
+            return
+        self.mag_bridge[n] = {"t_mark": t, "t_lost": t_lost, "t_lost_last": t_lost, "target": target}
+
+    def _mag_last_before(self, n, t):
+        """PC time of IMU n's last magnetometer sample before t (its old heading's last sample)."""
+        h = self.mag_hist.get(n)
+        if not h:
+            return None
+        for pc, *_ in reversed(h):
+            if pc <= t:
+                return pc
+        return None
+
+    def _mag_bridge_step(self):
+        """Finish the pending bridges whose window after the restart is complete (the rezero loop calls this)."""
+        import numpy as np
+        import spinecal
+        done = []
+        for n, p in list(self.mag_bridge.items()):
+            if abs(self.imu_started.get(n, 0) - p["t_mark"]) > 1e-6:   # undone (taken over after a Teensy restart)
+                self.mag_bridge.pop(n, None)
+                continue
+            hist = list(self.mag_hist.get(n) or [])
+            est = magbridge.estimate_jump(hist, p["t_lost"], magbridge.back_time(hist, p["t_lost_last"]))
+            if est.get("wait"):
+                if time.time() - p["t_mark"] > self.MAG_GIVE_UP_S:
+                    est = dict(est, wait=False, why="no magnetometer samples after the restart")
+                else:
+                    continue
+            self.mag_bridge.pop(n, None)
+            est["imu"], est["when"] = n, time.time()
+            self.mag_bridge_last[n] = est
+            with self.lock:
+                self._restart_event("mag_bridge", n, "ok" if est["ok"] else "refused",
+                                    note=f"jump {est['jump_deg']:+.2f} deg" if est["ok"] else est.get("why") or "")
+            if not est["ok"]:
+                self.log("warn", f"{n}: magnetometer bridge not used ({est['why']}): stand still to restore the heading", "board")
+                continue
+            j = math.radians(est["jump_deg"])
+            tg = p["target"]
+            if tg["kind"] == "cal":
+                c = self.spine_cal or {}
+                if not same_q0(c.get("q0"), tg["q0"]) or n not in self.cal_stale():
+                    continue                               # calibration replaced or already restored meanwhile
+                align = dict(c["align"])
+                new = spinecal.qmul(spinecal.zq(j), np.asarray(align[n], float))
+                new = new / np.linalg.norm(new)
+                align[n] = [round(float(v), 7) for v in (new if new[0] >= 0 else -new)]
+                info = {k: est.get(k) for k in ("jump_deg", "t_lost", "t_back", "before_n", "after_n", "before_sd_deg",
+                                                "after_sd_deg", "before_acc", "after_acc", "rv_err_before_deg", "rv_err_after_deg")}
+                res = {"align": align, "imus": {n: dict(info, role="re-zeroed", heading_deg=est["jump_deg"], tilt_mismatch_deg=0.0,
+                                                        align_before=c["align"][n])},
+                       "mode": "magnetometer", "ok": True, "tilt_mismatch_deg": 0.0}
+                out = self._apply_rezero(res, "magnetometer")
+                self.rezero_live = {"state": "done", "last": dict(out["result"], when=time.time())}   # "Heading restored"
+                done.append(n)
+            else:
+                if self._mag_bridge_jig(n, j, est, tg):
+                    done.append(n)
+        return done
+
+    def _mag_bridge_jig(self, n, j, est, tg):
+        """Carry IMU n's jig alignment values over its restart (no still hold uses that alignment yet)."""
+        import numpy as np
+        import spinecal
+        d = recorder.subject_dir(self.data_dir, self.cal_who.get("date"), self.cal_who.get("subject"))
+        path = os.path.join(d, "jig_alignment.json")
+        jig = recorder.read_json(path) or {}
+        v = dict((jig.get("imus") or {}).get(n) or {})
+        if jig.get("when") != tg["when"] or not v.get("q_world_offset"):
+            return False                                   # captured again meanwhile
+        rz = spinecal.zq(j)
+        now = spinecal.iso_utc(time.time())
+        old = {k: v.get(k) for k in ("q_world_offset", "q_mean")}
+        for k in ("q_world_offset", "q_mean"):
+            if v.get(k):
+                q = spinecal.qmul(rz, np.asarray(v[k], float))
+                q = q / np.linalg.norm(q)
+                v[k] = [round(float(x), 6) for x in (q if q[0] >= 0 else -q)]
+        v["before_mag_bridge"] = list(v.get("before_mag_bridge") or []) + [dict(old, when=now, jump_deg=est["jump_deg"])]
+        v["heading_valid_from"] = now
+        jig["imus"] = dict(jig["imus"], **{n: v})
+        recorder.write_json(path, jig)
+        with self.lock:
+            self.spine_cal_rev += 1                        # the GUI reloads the jig alignment with the calibration
+        self.log("ok", f"{n}: heading carried over the restart by the magnetometer ({est['jump_deg']:+.1f} deg): "
+                       "jig alignment still valid for it", "board")
+        return True
+
     # ---------------- heading check: automatic re-zero from a still stand (live) ----------------
     # One path after an IMU restart (2026-12-07): the GUI shows "stand still" with a bar that fills while every IMU is
     # still; after REZERO_WIN_S the heading is restored and a tone sounds. The jig alignment, still hold and forward
@@ -2380,6 +2530,10 @@ class App:
     def _auto_rezero_loop(self):
         while True:
             time.sleep(self.REZERO_POLL_S)
+            try:
+                self._mag_bridge_step()
+            except Exception as e:  # noqa: BLE001 - keep the loop alive
+                self.log("warn", f"magnetometer bridge: {e}")
             try:
                 st = self._auto_rezero_step()
                 out = st.pop("out", None)
