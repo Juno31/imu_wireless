@@ -3,6 +3,7 @@ rem One-time setup for IMU Wireless (IMU Record): Python packages + the "IMU Rec
 rem Uses the conda env "daq" (the same one as the wired IMU DAQ GUI, repository Juno31/imu-daq) when conda is
 rem available, otherwise .venv in this folder, which is where start.bat looks for Python. No goto labels: safe with
 rem LF line endings.
+rem   setup.bat --no-pause   does not wait for a key at the end (for a script or an assistant running the setup).
 cd /d "%~dp0"
 set "FAILED="
 where conda >nul 2>nul
@@ -30,6 +31,6 @@ if defined FAILED (
 ) else (
   echo Done. Double-click "IMU Record" on the desktop ^(or start.bat^) to open the GUI.
 )
-pause
+if /i not "%~1"=="--no-pause" pause
 if defined FAILED exit /b 1
 exit /b 0
