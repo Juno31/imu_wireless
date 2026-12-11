@@ -87,6 +87,26 @@ def local_usb_ips():
     return sorted(ips)
 
 
+def neighbors():
+    """This PC's neighbour (ARP) table: {"0457474644d9": "192.168.137.9", ...}. On a Windows mobile hotspot every
+    client is listed (ICS keeps an entry per client), so a COHN camera that got a new address from the hotspot is
+    found by its MAC without Bluetooth (2026-12-11: two cameras rejoined the hotspot at new addresses while
+    Bluetooth to them failed; their MACs in the table matched the "mac" the camera gave at the setup)."""
+    import subprocess
+    out = {}
+    try:
+        cmd = ["arp", "-a"] if os.name == "nt" else ["ip", "neigh"]
+        r = subprocess.run(cmd, capture_output=True, timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        text = r.stdout.decode("ascii", "replace")
+    except Exception:
+        return out
+    for m in re.finditer(r"(\d+\.\d+\.\d+\.\d+)[^\n]*?((?:[0-9a-fA-F]{2}[-:]){5}[0-9a-fA-F]{2})", text):
+        mac = re.sub(r"[-:]", "", m.group(2)).lower()
+        if mac not in ("000000000000", "ffffffffffff") and not m.group(1).endswith(".255"):
+            out[mac] = m.group(1)
+    return out
+
+
 def camera_ip_from_serial(serial):
     s = str(serial).strip()[-3:]
     if len(s) != 3 or not s.isdigit():
@@ -434,7 +454,10 @@ class GoProRig:
         self.hot_every_s = 30.0             # hotspot check interval (lab choice: a camera waits at most this long)
         self.auto_every_s = 60.0            # Bluetooth rescan interval while a set-up camera is unreachable (lab choice)
         self._hot_t = self._auto_t = 0.0
-        self._auto_errs = {}                # camera -> last automatic setup error (logged once per new text)
+        self._auto_errs = {}                # camera -> last automatic setup error (logged once per new reason)
+        self._auto_next = {}                # camera -> earliest time of its next automatic Bluetooth try
+        self.neighbors = neighbors          # MAC -> address on this PC's networks (tests set their own)
+        self._nb_t = 0.0
         self.on_cfg = None                  # called with the cfg after the WiFi setup changed it (server: save)
         self.ble_names = {}                 # BLE address -> advertised name
         self.cams = {}                      # ip -> GoPro
@@ -490,11 +513,35 @@ class GoProRig:
                     self._scan_warned = True
             return set(self.ble_names)       # once seen, keep trying (connected cameras stop advertising)
         if self.cohn:                        # the cameras of the WiFi setup, at the addresses they reported
+            self._readdress()
             return {str(c.get("ip")) for c in self.cfg["cohn"]["cams"].values() if c.get("ip")}
         ips = {ip.rsplit(".", 1)[0] + ".51" for ip in local_usb_ips()}
         for x in self.cfg.get("manual_ips") or []:
             ips.add(str(x).strip())
         return {ip for ip in ips if ip}
+
+    def _readdress(self):
+        """A set-up camera that does not answer at its saved address may have a new one (DHCP of the hotspot or
+        router): look its MAC up in the neighbour table and take the address found there."""
+        with self.lock:
+            on = {c.ip for c in self.cams.values() if c.online}
+        lost = {n: c for n, c in self.cfg["cohn"]["cams"].items() if c.get("ip") not in on and c.get("mac")}
+        if not lost or time.time() - self._nb_t < 10.0:
+            return
+        self._nb_t = time.time()
+        table = self.neighbors() or {}
+        moved = False
+        for name, c in lost.items():
+            ip = table.get(str(c["mac"]).lower().replace(":", "").replace("-", ""))
+            if ip and ip != c.get("ip"):
+                self.log("info", f"{name}: found at {ip} by its MAC (was {c.get('ip')})", "gopro")
+                with self.lock:
+                    old = self.cams.pop(c.get("ip"), None)
+                if old is not None and hasattr(old, "close"):
+                    old.close()
+                c["ip"], moved = ip, True
+        if moved and self.on_cfg:
+            self.on_cfg(self.cfg)
 
     def _new_cam(self, key):
         if self.ble:
@@ -1173,6 +1220,9 @@ class GoProRig:
                 if auto and name in self._online_names():
                     row.update(state="done", text="reachable over WiFi")
                     continue
+                if auto and time.time() < self._auto_next.get(name, 0.0):
+                    row.update(state="error", text=f"waiting before the next try: {self._auto_errs.get(name, '')}")
+                    continue
                 row.update(state="working", text="connecting over Bluetooth")
 
                 def note(text, row=row):
@@ -1195,16 +1245,23 @@ class GoProRig:
                     row.update(state="done", text=f"on '{c.get('ssid') or ssid}' at {c['ip']}{band}")
                     self.log("info", f"{name}: on WiFi '{c.get('ssid') or ssid}' at {c['ip']}{moved}{band}", "gopro")
                     self._auto_errs.pop(name, None)
+                    self._auto_next.pop(name, None)
                     done += 1
                     if self.on_cfg:
                         self.on_cfg(self.cfg)
                 except Exception as e:
                     row.update(state="error", text=_err(e))
-                    if not auto or self._auto_errs.get(name) != _err(e):   # automatic retries: each new reason once
-                        self.log("warn", f"{name}: {'automatic connect' if auto else 'WiFi setup'} failed: {_err(e)}",
-                                 "gopro")
+                    reason = _err(e).split(". It sees:")[0]           # the scan list changes from try to try
+                    if not auto or self._auto_errs.get(name) != reason:   # automatic retries: each new reason once
+                        hint = (" - is the hotspot / router on, on a band the camera uses (Wireless Band setting), "
+                                "and the camera close enough? Retried every 5 min" if "does not see the network" in reason
+                                else "")
+                        self.log("warn", f"{name}: {'automatic connect' if auto else 'WiFi setup'} failed: {_err(e)}"
+                                 + (hint if auto else ""), "gopro")
                     if auto:
-                        self._auto_errs[name] = _err(e)
+                        self._auto_errs[name] = reason
+                        # a camera that does not see the network is retried less often (lab choice: 5 min)
+                        self._auto_next[name] = time.time() + (300.0 if "does not see the network" in reason else 0.0)
             job["phase"] = f"{done} of {len(found)} camera(s) " + ("connected" if auto else "set up")
             if done and self.cohn:              # fresh addresses / credentials: connect with them
                 with self.lock:                 # only the cameras that changed are dropped and made again

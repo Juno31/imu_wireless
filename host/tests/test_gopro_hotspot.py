@@ -15,6 +15,10 @@ rescan, connect if they are not connected through bluetooth"):
       cameras that answer over WiFi get no Bluetooth call
   H5  no Bluetooth work during a recording, nor with Connect automatically off, nor after Disconnect
   H6  the hand-started setup with an empty key uses the saved key; a key that worked is saved
+  H7  (added 2026-12-11 after the real run: cameras rejoined the hotspot at new addresses while Bluetooth to them
+      failed) a set-up camera that does not answer is found at its new address by its MAC in the PC's neighbour
+      table, without Bluetooth; "does not see the network" is logged once per camera, not once per try, and that
+      camera is retried after 5 min instead of every minute
 
     python -m unittest host.tests.test_gopro_hotspot        (from the top folder; standard library only)
 """
@@ -179,6 +183,45 @@ class H4H5H6_Auto(_Rig):
         self.assertTrue(wait_for(lambda: not g.cohn_job["running"], 15))
         self.assertEqual(g.cfg["cohn"]["password"], "routerkey")
         self.assertEqual(self.saved()["cohn"]["password"], "routerkey")
+
+
+class H7_Readdress(_Rig):
+    def test_new_address_found_by_mac(self):
+        self.rig(2)
+        g = self.app.gopro
+        g.request("connect")
+        self.assertTrue(wait_for(lambda: len(g.online()) == 2, 30))
+        name = sorted(g.cfg["cohn"]["cams"])[0]
+        c = g.cfg["cohn"]["cams"][name]
+        right, mac = c["ip"], c["mac"]
+        g.set_cfg({"auto": False})                                  # no Bluetooth at all from here on
+        n0 = len(self.ble.calls)
+        table = {}
+        g.neighbors = lambda: dict(table)
+        c["ip"] = "127.0.0.1:9"                                     # the camera's old address
+        time.sleep(3.0)
+        table[mac.upper()[:2] + mac[2:]] = right                    # the hotspot gave it this address (any case)
+        table[mac.lower()] = right
+        self.assertTrue(wait_for(lambda: c["ip"] == right, 30), "new address not taken from the neighbour table")
+        self.assertTrue(wait_for(lambda: len(g.online()) == 2, 20))
+        self.assertEqual(len(self.ble.calls), n0)
+        self.assertEqual(self.saved()["cohn"]["cams"][name]["ip"], right)
+
+    def test_unseen_network_logged_once_and_retried_later(self):
+        logs = []
+        self.rig(1)
+        g = self.app.gopro
+        log0 = g.log
+        g.log = lambda lvl, text, src="gopro": (logs.append(text), log0(lvl, text, src))
+        self.ble.networks = ["OtherNet"]
+        g.request("connect")
+        self.assertTrue(wait_for(lambda: len(self.ble.calls) >= 1, 20))
+        time.sleep(6.0)                                             # several automatic rounds of 1 s
+        self.assertEqual(len(self.ble.calls), 1, "camera retried before 5 min")
+        self.assertEqual(sum("does not see the network" in t for t in logs), 1)
+        g._auto_next = {}                                           # 5 min later
+        self.ble.networks = None
+        self.assertTrue(wait_for(lambda: len(g.online()) == 1, 30))
 
 
 if __name__ == "__main__":
