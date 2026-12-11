@@ -2237,6 +2237,8 @@ class App:
                 now_iso = spinecal.iso_utc(time.time())
                 cal["align_when_imu"] = dict((cal.get("align_when_imu") or {}) if same_jig else {}, **{n: now_iso for n in standing})
             cal["heading_standing"] = sorted(set(cal.get("heading_standing") or [] if same_jig else []) - set(todo) | set(standing))
+            # headings taken from an earlier forward bend stay with the IMUs whose offset is kept (keep); not for the others
+            cal["heading_bend"] = {n: v for n, v in ((cal.get("heading_bend") or {}) if same_jig else {}).items() if n in keep}
             meta = recorder.read_json(os.path.join(folder, "session.json")) or {}
             when = spinecal.iso_utc(os.path.getmtime(os.path.join(folder, "summary.json")))   # end of that recording
             cal.update(q0=res["q0"], B=None, align=align or None, align_when=(jig or {}).get("when"), jig_lost=lost,
@@ -2255,12 +2257,73 @@ class App:
         else:
             if not cal.get("q0"):
                 raise RuntimeError("do the still hold first")
+            # IMUs whose heading came from the standing posture (jig alignment lost, 2026-12-07): heading from this
+            # forward bend instead (user, 2026-12-11), so a housing twisted on the back no longer counts 1:1. Done
+            # first, so the body axes below use the corrected headings. The old offsets are kept in heading_bend.
+            stale = set(self.cal_stale())
+            todo = [n for n in (cal.get("heading_standing") or []) if n in cal["q0"] and n not in stale and n not in self.excluded]
+            hb = None
+            if todo:
+                hb = spinecal.bend_headings_from_recording(folder, cal, todo, skip=stale | set(self.excluded))
+                if hb["imus"]:
+                    cal = self._apply_bend_headings(cal, hb, rel)
             res = spinecal.bend_from_recording(folder, cal["q0"], cal.get("align") or {})
+            if hb is not None:
+                res["heading_bend"] = {n: v["heading_deg"] for n, v in hb["imus"].items()}
+                res["heading_bend_failed"] = hb["failed"]
+                res["heading_bend_spread_deg"] = hb["reference_spread_deg"]
+                res["trials_fixed"] = hb.get("trials_fixed", [])
             cal["B"] = res["B"]
             cal["source"] = dict(cal.get("source") or {}, bend=rel, bend_peak_deg=res["peak_deg"], bend_twist_deg=res["twist_deg"])
             out = self.set_spine_cal(cal)
             self.log("ok", f"body axes from {rel}: peak bend {res['peak_deg']:.0f} deg")
         return dict(out, result=res)
+
+    def _apply_bend_headings(self, cal, hb, rel):
+        """New headings from the forward bend (spinecal.bend_headings) into the calibration: align and q0 of those IMUs
+        replaced, the old ones kept in heading_bend, the IMUs taken off heading_standing. Trials of this participant
+        that carry the same calibration (q0) get the same change (old values kept there as before_bend_heading)."""
+        import spinecal
+        now = spinecal.iso_utc(time.time())
+        done = list(hb["imus"])
+        old_q0, old_al = dict(cal["q0"]), dict(cal.get("align") or {})
+        cal = dict(cal, align=hb["align"], q0=hb["q0"])
+        cal["heading_bend"] = dict(cal.get("heading_bend") or {}, **{
+            n: dict(hb["imus"][n], when=now, rel=rel, reference=hb["reference"], reference_spread_deg=hb["reference_spread_deg"],
+                    align_before=old_al.get(n), q0_before=old_q0[n]) for n in done})
+        cal["heading_standing"] = sorted(set(cal.get("heading_standing") or []) - set(done))
+        hb["trials_fixed"] = self._bend_heading_trials(old_q0, cal, done)
+        spread = hb["reference_spread_deg"]
+        self.log("ok" if hb["ok"] else "warn",
+                 "heading from the forward bend for " + ", ".join(f"{n} {hb['imus'][n]['heading_deg']:+.1f} deg" for n in done)
+                 + (f" (reference IMUs' bend axes within {spread:.1f} deg)" if spread is not None else " (every IMU: relative headings only)")
+                 + "".join(f"; {n} not changed: {why}" for n, why in hb["failed"].items()))
+        return cal
+
+    def _bend_heading_trials(self, old_q0, cal, done):
+        """spine_cal.json of the active participant's trials with the calibration before the bend heading (same q0):
+        new q0 / align for the IMUs `done`, old values kept as before_bend_heading."""
+        d = recorder.subject_dir(self.data_dir, self.cal_who.get("date"), self.cal_who.get("subject"))
+        rec = self.rec if self.rec is not None and not self.rec.closed else None
+        fixed = []
+        for root, _dirs, files in os.walk(d):
+            if "spine_cal.json" not in files or root == d:
+                continue
+            p = os.path.join(root, "spine_cal.json")
+            sc = recorder.read_json(p) or {}
+            if not same_q0(sc.get("q0"), old_q0):
+                continue
+            al, q0 = dict(sc.get("align") or {}), dict(sc["q0"])
+            sc["before_bend_heading"] = dict(sc.get("before_bend_heading") or {}, **{n: {"align": al.get(n), "q0": q0[n]} for n in done})
+            al.update({n: cal["align"][n] for n in done})
+            q0.update({n: cal["q0"][n] for n in done})
+            sc.update(align=al, q0=q0, heading_standing=cal.get("heading_standing") or [])
+            recorder.write_json(p, sc)
+            fixed.append(os.path.relpath(root, self.data_dir).replace(os.sep, "/"))
+            live = rec is not None and os.path.normpath(root) == os.path.normpath(rec.dir)
+            if not live:
+                self._spine_export(root, quiet=True)
+        return sorted(fixed)
 
     def rezero_heading(self, rel):
         """After IMU restarts: new heading offsets for the restarted IMUs from a short still stand (saved recording rel),

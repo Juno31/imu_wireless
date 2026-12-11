@@ -1841,7 +1841,8 @@
     jigPill(JIG_O);
     const rz = Object.entries(c.align_when_imu || {}).map(([n, t]) => `${n} ${new Date(t).toLocaleTimeString()}`).join(", ");
     $("calAlign").textContent = !c.q0 ? "" : c.align ? `Headings aligned with the jig alignment of ${c.align_when ? new Date(c.align_when).toLocaleTimeString() : "?"}` +
-      (rz ? `; set again after a restart: ${rz}.` : ".") + ((c.heading_standing || []).length ? ` From the standing posture (jig alignment lost): ${c.heading_standing.join(", ")}.` : "")
+      (rz ? `; set again after a restart: ${rz}.` : ".") + ((c.heading_standing || []).length ? ` From the standing posture (jig alignment lost): ${c.heading_standing.join(", ")}.` : "") +
+      (Object.keys(c.heading_bend || {}).length ? ` From the forward bend (jig alignment lost): ${Object.keys(c.heading_bend).join(", ")}.` : "")
       : "No jig alignment was used: the IMUs' headings are not aligned (do 3a first, then the still hold).";
     $("calAlign").className = "cap " + (c.q0 && !c.align ? "warn" : "");
     markFlow("cal-still", still); markFlow("cal-bend", bend);
@@ -1880,10 +1881,14 @@
     out.innerHTML = kind === "still"
       ? `<span class="good">Neutral from ${esc(rel.split("/").pop())} (${Object.keys(r.q0).length} IMUs, stillest 3 s at ${r.window_s[0]}–${r.window_s[1]} s, moved ${r.moved_deg}°).</span>` +
         (Object.keys(r.rezeroed || {}).length ? ` <span class="good">Heading restored from this still hold: ${Object.entries(r.rezeroed).map(([n, v]) => `${esc(n)} ${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}°`).join(", ")}.</span>` : "") +
-        (Object.keys(r.standing || {}).length ? ` <span class="warn">Jig alignment lost for ${esc(Object.keys(r.standing).join(", "))} (restarted before this still hold): heading taken from the standing posture, yaw offset ${Object.entries(r.standing).map(([n, v]) => `${esc(n)} ${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}°`).join(", ")}. A housing twisted on the back counts 1:1.</span>` : "") +
+        (Object.keys(r.standing || {}).length ? ` <span class="warn">Jig alignment lost for ${esc(Object.keys(r.standing).join(", "))} (restarted before this still hold): heading taken from the standing posture, yaw offset ${Object.entries(r.standing).map(([n, v]) => `${esc(n)} ${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}°`).join(", ")}. A housing twisted on the back counts 1:1 until the forward bend (c) sets it from the bend axis.</span>` : "") +
         ((r.jig_lost || []).length ? ` <span class="warn">${esc(r.jig_lost.join(", "))} restarted before this still hold and its x axis is not horizontal: no heading. Redo the jig alignment (a), then this still hold.</span>` : "")
       : `<span class="${r.twist_deg > 25 ? "warn" : "good"}">Body axes from ${esc(rel.split("/").pop())} · peak bend ${r.peak_deg.toFixed(0)}°` +
-        (r.twist_deg > 25 ? ` · ${r.twist_deg.toFixed(0)}° of twist in the bend: use a straighter trial if angles look mixed` : "") + "</span>";
+        (r.twist_deg > 25 ? ` · ${r.twist_deg.toFixed(0)}° of twist in the bend: use a straighter trial if angles look mixed` : "") + "</span>" +
+        // jig alignment lost: heading of those IMUs from this bend (2026-12-11), instead of the standing posture
+        (Object.keys(r.heading_bend || {}).length ? ` <span class="${r.heading_bend_spread_deg != null && r.heading_bend_spread_deg >= 5 ? "warn" : "good"}">Heading from this bend for ${Object.entries(r.heading_bend).map(([n, v]) => `${esc(n)} ${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}°`).join(", ")}` +
+          (r.heading_bend_spread_deg != null ? ` (the other IMUs' bend axes within ${r.heading_bend_spread_deg.toFixed(1)}°${r.heading_bend_spread_deg >= 5 ? ": a twisted or sideways bend, use a straighter trial" : ""})` : " (every IMU: relative headings only)") + ".</span>" : "") +
+        (Object.keys(r.heading_bend_failed || {}).length ? ` <span class="warn">Heading still from the standing posture: ${Object.entries(r.heading_bend_failed).map(([n, why]) => `${esc(n)} (${esc(why)})`).join(", ")}.</span>` : "");
     if (kind === "still") $("bendRes").innerHTML = "";
   }
   // 3b / 3c are recorded right here and saved like any trial (tasks "calstill" / "calbend", 2026-12-04: no separate
