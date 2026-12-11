@@ -171,3 +171,18 @@
 .rv-magt td { text-align: right; padding: 4px 8px; font-family: var(--mono); border-bottom: 1px solid var(--border); }
 .rv-magt th:first-child, .rv-magt td:first-child { text-align: left; }
 .rv-magt td.bad { color: var(--bad); font-weight: 600; }
+
+/* progress bar of the long jobs (user, 2026-12-12: "show progress status (bar percentage)"): fill = the server's
+   percentage; .ind = running but no percentage known yet (installing, connecting) */
+.rv-prog { display: flex; align-items: center; gap: 8px; margin: 4px 0 2px; max-width: 520px; }
+.rv-prog.hidden { display: none; }
+.rv-prog-track { position: relative; flex: 1; height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; }
+.rv-prog-track i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--accent); border-radius: 4px; transition: width .4s; }
+.rv-prog.ind .rv-prog-track i { width: 30%; animation: rvProgInd 1.2s ease-in-out infinite; }
+@keyframes rvProgInd { 0% { left: -30%; } 100% { left: 100%; } }
+.rv-prog span { font-size: 12px; color: var(--text-2); white-space: nowrap; min-width: 3.5em; text-align: right; }
+.rv-vidmsg .rv-prog { width: 70%; margin-top: 10px; }
+.rv-vidmsg .rv-prog span { color: #d8d8d8; }
+.rv-vidmsg { flex-direction: column; }
+.rv-sdsum .rv-prog { margin: 4px 0 0; }
+.rv-sdsum .rv-prog span { min-width: 3em; }

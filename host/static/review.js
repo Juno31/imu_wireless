@@ -164,6 +164,24 @@ function sdBatchSummary(box, mine) {
   }
   box.appendChild(el);
 }
+// ---------------- progress bars (user, 2026-12-12: "during pose estimation and long term processing, show progress
+// status (bar percentage)") ----------------
+// el = a .rv-prog box; pct = the server's percentage, null = running without a known percentage yet (indeterminate),
+// false = hide. The percentage is the job's own (frames read, bytes copied), not a time estimate.
+function progBar(el, pct, label) {
+  if (!el) return;
+  if (pct === false) { el.classList.add("hidden"); return; }
+  if (!el.firstChild) el.innerHTML = `<div class="rv-prog-track"><i></i></div><span class="mono"></span>`;
+  el.classList.remove("hidden");
+  const ind = pct == null || !isFinite(pct), p = ind ? 0 : Math.max(0, Math.min(100, Math.round(pct)));
+  el.classList.toggle("ind", ind);
+  el.querySelector("i").style.width = ind ? "" : p + "%";
+  el.querySelector("span").textContent = (label ? label + " · " : "") + (ind ? "…" : p + " %");
+  el.setAttribute("role", "progressbar");
+  if (ind) el.removeAttribute("aria-valuenow"); else el.setAttribute("aria-valuenow", String(p));
+}
+function newProg() { const d = document.createElement("div"); d.className = "rv-prog"; return d; }
+
 // ---------------- session sync after the experiment (server: session_sync.py) ----------------
 // One button per session head (user, 2026-12-11: "add data syncing after experiment over: fetch all sd card, fetch
 // all video, align videos, save aligned videos"): 1 the Teensy's SD copies, 2 the camera videos still on the cards,
@@ -216,6 +234,9 @@ function syncGroupUi(box, head, date, subject) {
     const st = STEPS[mine.step];
     line(st ? `${st[0]} / 3 ${st[1]}${mine.detail ? " · " + mine.detail : ""}` : "Starting…", "t one").id = "rvSyncNow";
     line(counts, "one");
+    const pb = newProg(); pb.id = "rvSyncBar"; el.appendChild(pb);
+    progBar(pb, mine.item_pct);
+    pb.title = syncPos(mine);
   } else {
     const x = document.createElement("button"); x.className = "tx"; x.textContent = "×"; x.title = "Close";
     x.onclick = () => { syncHide = syncKey(mine); renderList(); };
@@ -239,6 +260,11 @@ function syncGroupUi(box, head, date, subject) {
     }
   }
   box.appendChild(el);
+}
+// tooltip of the sync bar: step and which recording (the bar is that file's own percentage)
+function syncPos(s) {
+  const st = STEPS[s.step];
+  return (st ? `step ${st[0]} / 3` : "starting") + (s.index ? ` · recording ${s.index} of ${(s.trials || []).length}` : "");
 }
 async function startSync(date, subject, b) {
   b.disabled = true;
@@ -274,6 +300,8 @@ async function watchSync() {                   // also on page load: a sync star
       if (now !== sig) { sig = now; await loadList(); }
       const el = $("rvSyncNow"), stp = STEPS[SYNC.step];
       if (el && stp) el.title = el.textContent = `${stp[0]} / 3 ${stp[1]}${SYNC.detail ? " · " + SYNC.detail : ""}`;
+      progBar($("rvSyncBar"), SYNC.item_pct);
+      if ($("rvSyncBar")) $("rvSyncBar").title = syncPos(SYNC);
       await new Promise((r) => setTimeout(r, 700));
     }
   } finally { syncPoll = false; }
@@ -809,8 +837,9 @@ async function alignPoll(start) {
       body: JSON.stringify({ rel, action: start ? "start" : "state" }) })).json().catch((e) => ({ ok: false, error: e.message }));
     start = false;
     if (!D || D.meta.rel !== rel) return;
-    if (!r.ok) { $("rvVidAligned").textContent = `Aligned videos not saved: ${r.error || "the server refused"}`; $("rvVidAlign").disabled = false; return; }
+    if (!r.ok) { $("rvVidAligned").textContent = `Aligned videos not saved: ${r.error || "the server refused"}`; $("rvVidAlign").disabled = false; progBar($("rvVidAlignedBar"), false); return; }
     $("rvVidAligned").textContent = alignText(r.job);
+    progBar($("rvVidAlignedBar"), r.job.state === "running" ? r.job.pct || 0 : false);
     $("rvVidAlign").disabled = r.job.state === "running";
     if (r.job.state !== "running") return;
     await new Promise((ok) => setTimeout(ok, 800));
@@ -854,9 +883,10 @@ async function posePoll(action) {
       body: JSON.stringify({ rel, action: action || "state" }) })).json().catch((e) => ({ ok: false, error: e.message }));
     action = null;
     if (!D || D.meta.rel !== rel) return;
-    if (!r.ok) { $("rvVidPoseMsg").textContent = `Not made: ${r.error || "the server refused"}`; for (const b of ["rvVidPose", "rvVidCal", "rvVid3d"]) $(b).disabled = false; return; }
+    if (!r.ok) { progBar($("rvVidPoseBar"), false); $("rvVidPoseMsg").textContent = `Not made: ${r.error || "the server refused"}`; for (const b of ["rvVidPose", "rvVidCal", "rvVid3d"]) $(b).disabled = false; return; }
     const j = r.job, busy = j.state === "running" || j.state === "installing";
     $("rvVidPoseMsg").textContent = poseText(j);
+    progBar($("rvVidPoseBar"), j.state === "installing" ? null : j.state === "running" ? j.pct || 0 : false);
     $("rvVidCalMsg").textContent = calText(j.calibration);
     for (const b of ["rvVidPose", "rvVidCal", "rvVid3d"]) $(b).disabled = busy;
     $("rvVidSkelL").classList.toggle("hidden", j.state !== "done");
@@ -1093,9 +1123,10 @@ async function makeH264(x) {
         return;
       }
       const pct = Math.round(st.reduce((a, s) => a + (s.state === "done" ? 100 : s.pct || 0), 0) / st.length);
-      x.msg.textContent = st.some((s) => s.state === "installing")
-        ? "The camera's video is HEVC. Installing the converter (ffmpeg), once…"
-        : `The camera's video is HEVC. Making an H.264 copy for the player… ${pct} %`;
+      const inst = st.some((s) => s.state === "installing");
+      x.msg.textContent = inst ? "The camera's video is HEVC. Installing the converter (ffmpeg), once…"
+        : "The camera's video is HEVC. Making an H.264 copy for the player…";
+      const pb = newProg(); x.msg.appendChild(pb); progBar(pb, inst ? null : pct);
       await new Promise((ok) => setTimeout(ok, 700));
     }
   } catch (e) {
