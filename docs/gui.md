@@ -319,7 +319,10 @@ range, a router restart.
   cameras over Bluetooth and joins each one it cannot reach over WiFi (new address, never set up, or not on the
   network) to the saved network with the saved key, as *Set up cameras* does. Cameras that answer over WiFi get no
   Bluetooth call; nothing runs during a recording, after *Disconnect*, or without a saved key. A failure is logged
-  once per new reason. Tested on the simulator (`tests/test_gopro_hotspot.py`); not yet on the real cameras and
+  once per new reason; a camera that "does not see the network" is tried again after 5 min (lab choice), not every
+  minute. A camera that does not answer at its saved address is first looked up by its MAC in this PC's neighbour
+  table (`arp -a`; on the Windows hotspot every client is listed), so a new address from the hotspot is found
+  without Bluetooth (seen 2026-12-11: two cameras rejoined JUNO31 at new addresses while Bluetooth to them failed). Tested on the simulator (`tests/test_gopro_hotspot.py`); not yet on the real cameras and
   the lab laptop's hotspot.
 - **5 GHz:** the IMU link (ESP32 WiFi / ESP-NOW) uses 2.4 GHz, so use a network on 5 GHz for the cameras where
   possible (a hotspot set to 2.4 GHz so the bridge can join it puts both on one band; not measured). The
