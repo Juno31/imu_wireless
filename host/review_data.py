@@ -202,6 +202,25 @@ def _video(folder, rel, events):
     manual = _json(os.path.join(vd, "sync.json")) or {}
     tap = _json(os.path.join(vd, "sync_tap.json")) or {}
     have = sorted(f for f in os.listdir(vd) if f.lower().endswith(".mp4"))
+    tcs = vj.get("timecode") or {}
+    pc_a = []                                          # IMU time = PC time - a (read once, only when needed)
+
+    def tc_page(name):
+        """(page time of the first frame, text) from the video's timecode and the camera clock (gopro.py), or None."""
+        t = tcs.get(name) or {}
+        if not t.get("ok") or t.get("error") or t.get("t0_unix") is None:
+            return None
+        if not pc_a:
+            pc_a.append(_pc_to_imu(folder)[0])
+        txt = f"camera timecode + camera clock, ±{t.get('bound_ms', 0):.0f} ms"
+        if pc_a[0] is not None:
+            return t["t0_unix"] - pc_a[0], txt
+        ev = {e["type"]: e["t"] for e in events if e["detail"].split(" ")[0] == name}
+        r = (vj.get("start") or {}).get(name) or {}
+        if ev.get("gopro_start_sent") is None or not r.get("t_send_unix"):
+            return None
+        return ev["gopro_start_sent"] + t["t0_unix"] - r["t_send_unix"], txt + " (through the start event)"
+
     cams = []
     for name, r in sorted((vj.get("start") or {}).items()):
         if not r.get("ok"):
@@ -219,6 +238,8 @@ def _video(folder, rel, events):
             off, src = manual[name]["offset_s"], "set by hand in Review"
         elif tap.get("cam") == name and tap.get("offset_s") is not None:
             off, src = tap["offset_s"], f"sync tap on {tap.get('imu')} ({tap.get('error_ms')} ms outside the timestamp window)"
+        elif tc_page(name) is not None:
+            off, src = tc_page(name)
         elif window:
             off, src = (lo + hi) / 2, f"timestamps: start request .. encoding seen, ±{1000 * (hi - lo) / 2:.0f} ms"
         else:
