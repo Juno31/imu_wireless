@@ -301,6 +301,9 @@ external start / stop is the hardware Trigger Module). Used with the lab's Trign
   With older firmware the PC falls back to `D`, which sends only the last closed file. Every board recording makes
   a new file (each task trial, each calibration hold, each jig recording), so there only the most recent one can be
   fetched; the GUI then says to flash 2.3 or to copy the file from the card.
+  In the *Data review* list, *Fetch SD copy* stands under every recording that has missing frames and no SD copy yet.
+  A recording without missing frames shows it only after its card was clicked (the button then stays for that card
+  until the page is reloaded); *Fetch all SD* still includes it.
 - **A recording keeps going if the link is lost.** The GUI reconnects by itself. If *Stop* is pressed while the
   link is down, the PC files are closed and the board is told to stop as soon as the link is back.
 - No SD card: recordings are saved on the PC only (the GUI warns).
