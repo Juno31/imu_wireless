@@ -36,10 +36,12 @@ from gopro import GoProRig                # noqa: E402
 from delsys import Trigno                  # noqa: E402
 import mvc                                # noqa: E402
 import participants                       # noqa: E402
+import posture_set                        # noqa: E402
 import recorder                           # noqa: E402
 import video_h264                         # noqa: E402
 import video_aligned                      # noqa: E402
 import video_pose                         # noqa: E402
+import session_sync                       # noqa: E402
 
 APP_VERSION = "1.0.0"
 STATIC = os.path.join(HERE, "static")
@@ -185,6 +187,8 @@ class App:
         self.aligner = video_aligned.Aligner(lambda level, text, src="video": self.log(level, text, src))
         # Review: "Video pose" = 2D body keypoints in every aligned video (video_pose.py, markerless pose phase 1)
         self.poser = video_pose.Poser(self.aligner, lambda level, text, src="video": self.log(level, text, src))
+        # Data review: "Sync session" after the experiment = SD copies, camera videos, aligned videos (session_sync.py)
+        self.sync = session_sync.SessionSync(self)
         # the WiFi setup adds cameras (certificate, credentials, address) by itself: keep them in settings.json
         self.gopro.on_cfg = lambda c: None if getattr(self, "sim_gopro", False) else save_settings({"gopro": c})
         # GoPros on this PC's Windows mobile hotspot (hotspot.py): its name and key become the cameras' network, and
@@ -279,6 +283,8 @@ class App:
             return
         if self.state in ("recording", "starting", "stopping") or (self.rec is not None and not self.rec.closed):
             raise RuntimeError("stop the recording first")
+        if self.sync.running:                     # its downloads and the video encoder would take WiFi and CPU
+            raise RuntimeError("the session data sync is running: wait for it to finish or cancel it in Data review")
         if self.dump or (self.sd_batch and self.sd_batch["running"]):
             raise RuntimeError("an SD download is running; wait for it to finish" +
                                (" or cancel it in Data review" if self.sd_batch and self.sd_batch["running"] else ""))
@@ -1207,6 +1213,8 @@ class App:
             raise RuntimeError("already recording")
         if self.mvc.active:
             raise RuntimeError("an MVC / RVC trial is running (step 5): wait for it to finish")
+        if self.sync.running:                     # its downloads and the video encoder would take WiFi and CPU
+            raise RuntimeError("the session data sync is running: wait for it to finish or cancel it in Data review")
         if self.dump or (self.sd_batch and self.sd_batch["running"]):
             raise RuntimeError("an SD download is running; wait for it to finish" +
                                (" or cancel it in Data review" if self.sd_batch and self.sd_batch["running"] else ""))
@@ -2026,7 +2034,7 @@ class App:
                 "linktest": self.linktest.snapshot(),
                 "rate_hz": round(rate, 2), "pods": pods,
                 "expected_hz": round(1e6 / int(self.info.get("frame_us") or 10000), 1), "rec": rec, "dump": dump,
-                "last_dump": getattr(self, "last_dump", None), "sd_batch": self._sd_batch_state(), "stop_pending": self.stop_pending,
+                "last_dump": getattr(self, "last_dump", None), "sd_batch": self._sd_batch_state(), "session_sync": self.sync.snapshot(), "stop_pending": self.stop_pending,
                 "last_summary": self.last_summary, "data_dir": self.data_dir, "settings": self.settings,
                 "spine_cal_rev": self.spine_cal_rev, "spine_cal_stale": self.cal_stale(), "spine_cal_who": self.cal_who,
                 "spine_cal_jig_lost": self.cal_jig_lost(),
@@ -2136,6 +2144,7 @@ class App:
         d = recorder.subject_dir(self.data_dir, self.cal_who.get("date"), self.cal_who.get("subject")) if self.cal_who else None
         return {"ok": True, "rev": self.spine_cal_rev, "cal": self.spine_cal, "who": self.cal_who,
                 "jig_alignment": recorder.read_json(os.path.join(d, "jig_alignment.json")) if d else None,
+                "posture_set": posture_set.summary(posture_set.read(d)) if d else None,
                 "stale": self.cal_stale(), "jig_lost": self.cal_jig_lost()}
 
     @staticmethod
@@ -2209,7 +2218,31 @@ class App:
             os.makedirs(os.path.dirname(p), exist_ok=True)
             recorder.write_json(p, body)
         recorder.write_json(os.path.join(self.data_dir, "spine_cal_last.json"), body)
+        self._posture_set_update(body)
         return dict(self.cal_info(), cal=body)
+
+    def _posture_set_update(self, cal):
+        """Keep the participant's valid jig + still hold + forward bend set and the standing posture from it
+        (posture_set.py, user 2026-12-11). Never raises: a failure is a line in the log."""
+        try:
+            d = recorder.subject_dir(self.data_dir, self.cal_who.get("date"), self.cal_who.get("subject")) if self.cal_who else None
+            if not d:
+                return
+
+            def folder_of(rel):
+                try:
+                    return self._folder(rel)
+                except FileNotFoundError:
+                    return None
+            before = ((posture_set.read(d) or {}).get("current") or {}).get("kept")
+            doc = posture_set.update(d, cal, self._jig_file(), folder_of)
+            cur = (doc or {}).get("current") or {}
+            if cur.get("kept") and cur.get("kept") != before:
+                po = cur.get("posture") or {}
+                self.log("ok", f"calibration set kept for the standing posture, copied to {cur.get('static_dir')}/: "
+                               f"kyphosis {po.get('kyphosis_deg')} deg, lordosis {po.get('lordosis_deg')} deg")
+        except Exception as e:  # noqa: BLE001
+            self.log("warn", f"posture set not updated: {e}")
 
     def cal_from_recording(self, kind, rel):
         """Still hold (kind "still", from a Static trial) or body axes ("bend", from a flexion trial) taken from a
@@ -2508,6 +2541,8 @@ class App:
         rec = self.rec if self.rec is not None and not self.rec.closed else None
         fixed = []
         for root, _dirs, files in os.walk(d):
+            if root == d:                               # the kept calibration set's copies stay as they were saved
+                _dirs[:] = [x for x in _dirs if not x.startswith(posture_set.STATIC_DIR)]
             if "spine_cal.json" not in files or root == d:
                 continue
             p = os.path.join(root, "spine_cal.json")
@@ -2871,6 +2906,8 @@ class Handler(BaseHTTPRequestHandler):
                             f"({'fixed, resampled' if c['rate_mode'] == 'fixed' else 'native'})", "emg")
                 return self._json({"ok": True, "cfg": c})
             if path == "/api/mvc/start":               # step 5: one cued EMG-only repetition
+                if APP.sync.running:
+                    raise RuntimeError("the session data sync is running: wait for it to finish or cancel it in Data review")
                 return self._json(APP.mvc.start(b))
             if path == "/api/mvc/stop":                # manual rep: stop and keep
                 return self._json(APP.mvc.stop())
@@ -2939,6 +2976,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/gopro/action":            # "connect" / "disconnect" / "settings"
                 if APP.state in ("recording", "starting", "stopping"):
                     raise RuntimeError("stop the recording first")
+                if APP.sync.running and b.get("action") != "connect":
+                    raise RuntimeError("the session data sync is copying videos: wait for it or cancel it in Data review")
                 APP.gopro.request(str(b.get("action", "")))
                 return self._json({"ok": True})
             if path == "/api/gopro/fetch":             # Review: copy a trial's video from the camera's SD card
@@ -3009,6 +3048,10 @@ class Handler(BaseHTTPRequestHandler):
                 if not getattr(APP, "sim_gopro", False):
                     save_settings({"gopro": c})
                 return self._json({"ok": True})
+            if path == "/api/session_sync":            # after the experiment: SD copies, videos, aligned videos
+                return self._json(APP.sync.start(b.get("date"), b.get("subject")))
+            if path == "/api/session_sync/cancel":
+                return self._json(APP.sync.cancel())
             if path == "/api/fetch_sd_all":            # every SD copy of one session (date + subject)
                 return self._json(APP.fetch_sd_all(b.get("date"), b.get("subject")))
             if path == "/api/fetch_sd_all/cancel":
@@ -3046,6 +3089,14 @@ class Handler(BaseHTTPRequestHandler):
                 os.makedirs(d, exist_ok=True)
                 data = dict(b.get("data") or {}, saved=time.strftime("%Y-%m-%d %H:%M:%S"))
                 if kind == "jig_alignment":
+                    # Every capture is kept with its raw samples in jig_captures/ (posture_set.py: the jig "recording");
+                    # jig_alignment.json (copied into every trial) gets the averages only.
+                    samples = data.pop("samples", None)
+                    if samples:
+                        cap = os.path.join(d, "jig_captures", "jig_" + time.strftime("%Y%m%d_%H%M%S") + ".json")
+                        os.makedirs(os.path.dirname(cap), exist_ok=True)
+                        data["capture_file"] = os.path.relpath(cap, d).replace(os.sep, "/")
+                        recorder.write_json(cap, dict(data, samples=samples))
                     recorder.write_json(os.path.join(d, kind + ".json"), data)
                     APP.log("ok", f"saved {kind}.json for {os.path.relpath(d, APP.data_dir)}")
                     return self._json({"ok": True})

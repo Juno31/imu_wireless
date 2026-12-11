@@ -89,7 +89,22 @@ class Aligner:
     def __init__(self, log=None):
         self.log = log or (lambda level, text, src="video": None)
         self.jobs = {}
+        self.procs = {}                           # folder -> the running ffmpeg (cancel)
         self.lock = threading.Lock()
+
+    def cancel(self, folder):
+        """Stop a running job (session sync: Cancel): ffmpeg is killed, its .part file removed, state "error"."""
+        with self.lock:
+            j = self.jobs.get(folder)
+            if not j or j["state"] != "running":
+                return
+            j["cancel"] = True
+            proc = self.procs.get(folder)
+        if proc is not None:
+            try:
+                proc.kill()
+            except OSError:
+                pass
 
     def state(self, folder):
         with self.lock:
@@ -171,8 +186,16 @@ class Aligner:
                 i = cmd.index("-i")
                 cmd[i + 1] = lst
             errf = open(dst + ".log", "w+", encoding="utf-8", errors="replace")   # a file, not a pipe: a full
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=errf, text=True, errors="replace",  # stderr
-                                    creationflags=getattr(video_h264, "_LOW", 0))   # pipe would stall ffmpeg
+            with self.lock:
+                if (self.jobs.get(folder) or {}).get("cancel"):
+                    errf.close()
+                    os.remove(dst + ".log")
+                    if lst:
+                        os.remove(lst)
+                    raise RuntimeError("cancelled")
+                proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=errf, text=True, errors="replace",  # stderr
+                                        creationflags=getattr(video_h264, "_LOW", 0))   # pipe would stall ffmpeg
+                self.procs[folder] = proc
             written = 0
             for line in proc.stdout:
                 if line.startswith("frame="):
@@ -182,17 +205,22 @@ class Aligner:
                         continue
                     progress(int(100 * (k + written / p["frames"]) / len(cams)), f"{name}: frame {written} of {p['frames']}")
             proc.wait()
+            with self.lock:
+                self.procs.pop(folder, None)
+                cancelled = bool((self.jobs.get(folder) or {}).get("cancel"))
             errf.seek(0)
             err = errf.read()
             errf.close()
             os.remove(dst + ".log")
             if lst:
                 os.remove(lst)
-            if proc.returncode != 0:
+            if proc.returncode != 0 or cancelled:
                 try:
                     os.remove(dst + ".part.mp4")
                 except OSError:
                     pass
+                if cancelled:
+                    raise RuntimeError("cancelled")
                 raise RuntimeError(f"{name}: ffmpeg failed: {err.strip().splitlines()[-1] if err.strip() else proc.returncode}")
             os.replace(dst + ".part.mp4", dst)
             pl.update(file=fname, source_files=[f["file"] for f in c["files"]], frames_written=written)
