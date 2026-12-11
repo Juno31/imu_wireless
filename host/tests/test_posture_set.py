@@ -173,7 +173,7 @@ class TestPostureServer(unittest.TestCase):
             e.write("pc_time_s,frame,t_us,kind,text\n")
             if restart_ev:
                 e.write(f"{t + 1:.4f},100,1000000,imu_restart,\"{restart_ev} restarted, new heading (boot; reset: none; 30 ms)\"\n")
-        return os.path.relpath(f, self.app.data_dir)
+        return os.path.relpath(f, self.app.data_dir).replace(os.sep, "/")   # as the GUI sends it
 
     def still_bend(self, b, t, restart=None, bend_ev=None):
         rs = self.rec("calstill", [b.raw(restart=restart)] * 500, t)
