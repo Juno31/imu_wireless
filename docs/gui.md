@@ -142,6 +142,9 @@ from the jig alignment, not from north.
 | `<emg>.csv` · `<emg>_aux.csv` · `<emg>_timing.csv` · `emg.json` | with Delsys EMG on (`<emg>` = the file name set in Settings, default `emg`): EMG of the active sensors, or all 16 slots (`sample, t_s`, `<name>_emg`, 2000 Hz), the 9 AUX channels of each sensor active at Start (`<name>_aux1..9`, 148.148 Hz; optional), the PC arrival time of every data block (optional), and `emg.json` (always this name): base, sensors, rates, sample counts, START / STOP times, the sync window and `files` (the names used). `emg_sync_tap.json` from `tools/emg_sync.py` |
 | `imu_corrected.csv` · `imu_corrected.json` | optional, from `python host/sensor_correction.py <recording>`: every source column unchanged plus per IMU `ax_c … gz_c` (accelerometer / gyroscope corrected with the newest valid six-face jig calibration); the JSON names the calibration file (path, SHA-256) and the parameters used. The accelerometer is corrected only where a leave-one-face-out check shows the correction helps; the quaternions are not corrected. |
 
+Next to the trial folders, `data/<date>/<subject>/sync_report.json` is the result of the last *Sync session* (per
+recording: SD copy, each camera's video, aligned copies, complete or not, and why).
+
 ### Settings (⚙ in the top bar, key `S`)
 
 A drawer on the right, as in the IMU DAQ GUI. It opens from every step and from Data review (the same button and key
@@ -428,19 +431,51 @@ external start / stop is the hardware Trigger Module). Used with the lab's Trign
   TCU 3.5.9 reply framing and START / STOP delays; four sensors are paired, `--sim-emg-sensors 6` pairs six). **With one, but no IMU board:** `python tools/emg_hwcheck.py`
   records a few trials and checks them (whole samples, rates, file rows, sync window, per-sensor levels).
 
+### After the experiment: Sync session
+
+In *Data review* each session (date · participant) in the recordings list has one button, **Sync session · n**
+(`host/session_sync.py`, added 2026-12-11; n = recordings of the session that are not complete on the PC). It runs
+three steps, one after the other:
+
+1. **SD copies:** the Teensy's SD file of every board recording that has no copy in its folder yet, checked and used
+   to fill the gaps (the whole-session SD fetch, see *When the WiFi drops*).
+2. **Camera videos:** every GoPro video of the session that is still only on a camera's card (Download after stop
+   off, a download that failed, a camera that was out of reach after Stop). Trials one after the other, the cameras
+   of a trial at the same time. A download that fails is tried once more.
+3. **Aligned videos:** the aligned copies of every trial whose videos are all on the PC (*Save aligned videos*, see
+   *GoPro cameras*); made again when an offset was changed in Review or a video was copied after the last alignment.
+
+What is already on the PC is skipped, so the button can be pressed again at any time, for example after a camera
+was out of reach: a second run on a complete session downloads and encodes nothing and ends within seconds. A step
+that cannot run (no board connected, a camera not connected) is reported and the next step still runs. While it
+runs the button shows the step and becomes *Cancel*; the box under the session head shows what is being copied or
+encoded. At the end the box keeps its two lines when everything is complete, and adds a line for every recording
+that is not, with the reason (SD copy missing, a camera's video missing, not aligned). The button turns into
+**Synced · n** when every recording is complete. The same result is saved as `data/<date>/<subject>/sync_report.json`.
+Nothing can be recorded while a sync runs (its downloads and the video encoder would take WiFi and CPU from the
+recording), and a sync does not start while recording. EMG needs no sync: it is saved on the PC during the recording.
+
+Download speed measured on the lab PC on 2026-12-11 (three HERO13 on the laptop's Windows mobile hotspot, 5 GHz,
+WiFi / COHN, files of 173 to 293 MB): one camera alone 8.7 to 9.0 MB/s, three at once 6.5 to 7.6 MB/s each, 15.5 MB/s
+together. One of seven large downloads broke off half way (153 of 293 MB), which is why a failed download is tried
+again. The aligned copies are encoded on the PC (x264, CRF 18); that time was not measured on the lab PC yet.
+`tests/test_session_sync.py` (S1 to S8: all steps, a second run does nothing, no board, one camera missing,
+recording guard, cancel and resume, broken download retried, stale aligned copies) runs on the simulators.
+**Not yet run with the real board and cameras.**
+
 ### When the WiFi drops
 
 - **The SD card always has every frame.** When frames go missing on the link, the GUI fetches the SD file after
   *Stop* and fills the gaps (option in ⚙ Settings → IMU recording, on by default; or *Fetch SD* per recording).
-- **All SD copies of a session at once.** In *Data review*, each session (date · participant) in the recordings list has
-  **Fetch all SD · n**: it downloads the SD file of every board recording of that session that has no copy in its folder
-  yet (task trials, calibration holds, jig recordings), oldest first, one after the other, and skips the ones already
-  there. The button shows the progress and becomes *Cancel*; a recording cannot start while it runs. Each copy is
+- **All SD copies of a session at once.** In *Data review*, the first step of **Sync session · n** (see *After the
+  experiment*; until 2026-12-11 its own button *Fetch all SD*) downloads the SD file of every board recording of that
+  session that has no copy in its folder yet (task trials, calibration holds, jig recordings), oldest first, one after
+  the other, and skips the ones already there. A recording cannot start while it runs. Each copy is
   checked against the frames that arrived over the link (`summary.json` → `sd_check`: common frames, time stamp and
   quaternion mismatches, frames missing in the SD file itself) before the gaps are filled. A file that holds another
   recording under the same number (card cleared or swapped since) is not used: it is kept as `wrong_sd_TRIALnnn.CSV`
-  and reported. The result under the session head lists fetched / already here / failed, frames filled and still
-  missing, and the reason for every failure. No firmware change (uses `#Fnnn`, firmware 2.3 or newer).
+  and reported. The result under the session head lists every recording whose SD copy is still
+  missing, with the reason. No firmware change (uses `#Fnnn`, firmware 2.3 or newer).
   `tests/test_sd_fetch_all.py`.
   *Fetch SD* works for any recording whose file is still on the card, not only the newest: the PC asks for the file
   by its number (`#F007` → `TRIAL007.CSV`, the name in `summary.json`). This needs firmware 2.3 (`@info … fetch=1`).
@@ -449,7 +484,7 @@ external start / stop is the hardware Trigger Module). Used with the lab's Trign
   fetched; the GUI then says to flash 2.3 or to copy the file from the card.
   In the *Data review* list, *Fetch SD copy* stands under every recording that has missing frames and no SD copy yet.
   A recording without missing frames shows it only after its card was clicked (the button then stays for that card
-  until the page is reloaded); *Fetch all SD* still includes it.
+  until the page is reloaded); *Sync session* still includes it.
 - **A recording keeps going if the link is lost.** The GUI reconnects by itself. If *Stop* is pressed while the
   link is down, the PC files are closed and the board is told to stop as soon as the link is back.
 - No SD card: recordings are saved on the PC only (the GUI warns).
