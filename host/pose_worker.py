@@ -12,7 +12,8 @@ default float16 moved keypoints by tens of pixels in that test, float32 gave the
 Output: one CSV row per frame of the video, frame k at IMU time t0 + k / fps (the aligned videos' time base):
     frame, t_imu_s, persons, <kp>_x, <kp>_y, <kp>_s for the 26 Halpe26 keypoints (pixels of the video, origin top
     left, x right, y down; s = the model's confidence 0..1). Cells empty when nobody was detected.
-When several people are detected the one with the highest mean confidence is written (one participant per trial).
+When several people are detected one is followed through the video (Picker, 2026-12-12): the one nearest to where the
+followed person was in the last frames, else the largest; see Picker for why and the numbers.
 stdout: JSON lines {"progress": frame, "frames": n} and a last line {"done": {...}}.
 """
 import argparse
@@ -34,22 +35,80 @@ def header():
     return ["frame", "t_imu_s", "persons"] + [f"{k}_{c}" for k in KEYPOINTS for c in ("x", "y", "s")]
 
 
-def pick(keypoints, scores):
-    """Index of the person to keep: highest mean confidence. None when nobody."""
-    if keypoints is None or len(keypoints) == 0:
+class Picker:
+    """Which detected person is written, frame by frame (one participant per trial).
+
+    Until 2026-12-12 the person with the highest mean confidence was taken in every frame. On S016_flexion_trial01
+    cam2 (frames 1500-1799) 3 to 4 people are detected in every frame, and between ONNX Runtime and OpenVINO that
+    choice switched person in up to 23 of 300 frames from score differences alone (NVIDIA thread, 2026-12-12), so it
+    can also flip between the participant and someone else in one backend. Now the written person is followed:
+      - the person whose trunk centre (mean of the confident shoulders / hips, else of all confident points) is
+        nearest to the followed one's last centre, if within MAX_JUMP x that person's height in pixels;
+      - nobody near it: the row is left empty for up to LOST_FRAMES frames (a wrong person is worse for the 3D
+        angles than a gap, which pose3d fills up to 10 frames or leaves empty);
+      - at the start, or after LOST_FRAMES without a match: the largest person (area of the box around the points
+        with confidence >= MIN_S), as the participant is the one the cameras are set up for.
+    MAX_JUMP, LOST_FRAMES, MIN_S and MIN_HEIGHT_PX are lab choices without a source: 0.5 body heights per frame is far more than a
+    person moves in 1/120 s (or 1/30 s); 60 frames = 0.5 s at 119.88 fps.
+    """
+    MAX_JUMP = 0.5
+    LOST_FRAMES = 60
+    MIN_S = 0.3
+    MIN_HEIGHT_PX = 50.0        # floor of the height used for MAX_JUMP (a person seen edge-on or partly; lab choice)
+
+    def __init__(self):
+        self.last = None            # (cx, cy, height) of the followed person
+        self.lost = 0
+        self.reacquired = 0         # times a person was taken by size after the start (reported in "done")
+
+    def _geom(self, kp, sc):
+        pts = [(float(kp[j][0]), float(kp[j][1])) for j in range(len(sc)) if float(sc[j]) >= self.MIN_S]
+        if not pts:
+            return None
+        core = [(float(kp[j][0]), float(kp[j][1])) for j in TRUNK if j < len(sc) and float(sc[j]) >= self.MIN_S]
+        c = core or pts
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        return (sum(p[0] for p in c) / len(c), sum(p[1] for p in c) / len(c),
+                max(ys) - min(ys), (max(xs) - min(xs)) * (max(ys) - min(ys)))
+
+    def pick(self, keypoints, scores):
+        """Index of the person to write, or None (nobody, or the followed person is not seen)."""
+        if keypoints is None or len(keypoints) == 0:
+            return self._miss()
+        g = [self._geom(keypoints[i], scores[i]) for i in range(len(keypoints))]
+        cand = [i for i in range(len(g)) if g[i] is not None]
+        if not cand:
+            return self._miss()
+        if self.last is not None:
+            lx, ly, lh = self.last
+            d, i = min((((g[i][0] - lx) ** 2 + (g[i][1] - ly) ** 2) ** 0.5, i) for i in cand)
+            if d <= self.MAX_JUMP * max(lh, self.MIN_HEIGHT_PX):
+                return self._take(g[i], i)
+            if self.lost < self.LOST_FRAMES:
+                return self._miss()
+            self.reacquired += 1
+        i = max(cand, key=lambda i: g[i][3])
+        return self._take(g[i], i)
+
+    def _take(self, gi, i):
+        h = gi[2] if gi[2] > 0 else (self.last[2] if self.last else 1.0)
+        self.last, self.lost = (gi[0], gi[1], h), 0
+        return i
+
+    def _miss(self):
+        self.lost += 1
         return None
-    best, bi = -1.0, None
-    for i, s in enumerate(scores):
-        m = float(sum(float(v) for v in s)) / max(1, len(s))
-        if m > best:
-            best, bi = m, i
-    return bi
 
 
-def row(k, t0, fps, keypoints, scores):
+def pick(keypoints, scores):
+    """One frame without history: the largest person (see Picker). None when nobody."""
+    return Picker().pick(keypoints, scores)
+
+
+def row(k, t0, fps, keypoints, scores, picker=None):
     """One CSV row for frame k."""
     out = [k, f"{t0 + k / fps:.6f}", 0 if keypoints is None else len(keypoints)]
-    i = pick(keypoints, scores)
+    i = (picker or Picker()).pick(keypoints, scores)
     if i is None:
         return out + [""] * (3 * len(KEYPOINTS)), False
     kp, sc = keypoints[i], scores[i]
@@ -61,22 +120,25 @@ def row(k, t0, fps, keypoints, scores):
 def process(frames, estimate, out_path, t0, fps, n_total=0, report=None, on_frame=None):
     """frames: iterable of images; estimate(img) -> (keypoints, scores). Writes the CSV, returns counts.
     on_frame(img, k, row) gets every frame with its CSV row (the overlay video)."""
-    n = persons = trunk = 0
+    n = persons = trunk = written = 0
+    picker = Picker()
     with open(out_path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(header())
         for img in frames:
             kp, sc = estimate(img)
-            r, ok = row(n, t0, fps, kp, sc)
+            r, ok = row(n, t0, fps, kp, sc, picker)
             w.writerow(r)
             if on_frame:
                 on_frame(img, n, r)
             persons += r[2] > 0
             trunk += ok
+            written += r[3] != ""
             n += 1
             if report and n % 30 == 0:
                 report(n, n_total)
-    return {"frames": n, "frames_with_person": persons, "frames_trunk_ok": trunk}
+    return {"frames": n, "frames_with_person": persons, "frames_trunk_ok": trunk, "frames_written": written,
+            "person_reacquired": picker.reacquired}
 
 
 # Overlay video (user, 2026-12-12: "overlay the points into video and save separately within pose folder"): the same

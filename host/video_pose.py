@@ -334,7 +334,8 @@ class Poser:
 
     @staticmethod
     def summary(pj):
-        return {"cams": {c: {k: v.get(k) for k in ("frames", "frames_with_person", "frames_trunk_ok", "trunk_ok_pct",
+        return {"cams": {c: {k: v.get(k) for k in ("frames", "frames_with_person", "frames_written", "person_reacquired",
+                                                    "frames_trunk_ok", "trunk_ok_pct",
                                                     "device", "frames_per_s", "seconds", "width", "height", "overlay_file")}
                          for c, v in pj["cams"].items()},
                 "t0_imu_s": pj["aligned"]["t0_imu_s"], "fps": pj["aligned"]["fps"], "created": pj.get("created"),
@@ -501,7 +502,8 @@ class Poser:
               "trunk_min_score": 0.5, "cams": out,
               "note": "keypoints in pixels of the aligned video (origin top left, y down), Halpe26 order; row k = IMU "
                       "time t0_imu_s + k / fps; frames_trunk_ok = both shoulders and both hips with confidence >= "
-                      "trunk_min_score (lab threshold). Made from the aligned videos as saved: save the aligned "
+                      "trunk_min_score (lab threshold); with several people one is followed (pose_worker.Picker): frames_written = rows "
+                      "with a person, person_reacquired = times the followed person was lost and the largest taken again. Made from the aligned videos as saved: save the aligned "
                       "videos and run the pose again after changing a camera offset."}
         set_state(step="3D: triangulating", pct=92)
         pj["pose3d"] = self.run_3d(folder, exe, al, out, {c["name"]: c.get("serial") for c in video.get("cams", [])})

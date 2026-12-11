@@ -3,6 +3,7 @@
 Pass criteria, set before the code (plan doc "Markerless pose estimation from the GoPro videos", validation table):
   P1 (V2)  pose_worker.process writes one row per frame; row k has t_imu_s = t0 + k / fps (6 decimals) and frame = k;
            empty keypoint cells when nobody is detected; of several people the one with the highest mean confidence
+           (P1 as first set; since P9 a person below confidence 0.3 everywhere is not a candidate at all)
            is written; frames_trunk_ok counts frames whose shoulders and hips all reach TRUNK_MIN_SCORE
   P2 (V1)  Poser.run on a trial with aligned videos (pose worker replaced by a stand-in that uses pose_worker.process):
            one CSV per camera with as many rows as the aligned videos have frames, pose.json with the aligned time
@@ -25,6 +26,11 @@ Phase 2 (2026-12-12, set before the code; P5 / P6 revised the same day after the
            overlay video has one frame per input frame, is H.264, and the skeleton is drawn where the keypoints are
            (pixel at a trunk keypoint is orange, a frame without a person is unchanged apart from the time label);
            Poser saves it as video/pose/<trial>_<cam>_pose.mp4 next to the CSV, and leaves none after a failure
+  P9       (2026-12-12, NVIDIA thread: on S016 flexion cam2 the highest-mean-score person switched in up to 23 of
+           300 frames) pose_worker.Picker follows one person: with a second person whose score is higher every other
+           frame, in shuffled order, every row is the followed person; a person moving 5 px / frame is kept; while
+           the followed person is not seen the rows stay empty (not the other person) for up to LOST_FRAMES, then the
+           largest person is taken and person_reacquired counts it; at the start the largest person is taken
   P8       (conda thread, 2026-12-12) the workers' Python: IMU_POSE_PYTHON, then the conda env imu_pose (user-folder
            miniconda3 / anaconda3, then `conda run`), then .pose_env; the pip pins are read from
            environment-pose.yml's pip section (PACKAGES when the file is missing)
@@ -369,6 +375,74 @@ class Overlay(unittest.TestCase):
             self.assertEqual(video_h264.codec(path), "h264")
         finally:
             shutil.rmtree(d)
+
+
+class Follow(unittest.TestCase):
+    """P9: one person followed through the video."""
+
+    @staticmethod
+    def body(cx, cy, h, score):
+        # 26 points spread over a box of height h around (cx, cy); trunk points (5, 6, 11, 12) around the centre
+        kp = [[cx + (j % 5 - 2) * h / 8, cy + (j / 25 - 0.5) * h] for j in range(26)]
+        for j, (dx, dy) in zip(pose_worker.TRUNK, ((-0.1, -0.15), (0.1, -0.15), (-0.08, 0.15), (0.08, 0.15))):
+            kp[j] = [cx + dx * h, cy + dy * h]
+        return kp, [score] * 26
+
+    def run_frames(self, frames):
+        d = tempfile.mkdtemp()
+        try:
+            out = os.path.join(d, "k.csv")
+            res = pose_worker.process(iter(frames), lambda f: f, out, 0.0, FPS)
+            with open(out, newline="", encoding="utf-8") as f:
+                rows = list(csv.reader(f))[1:]
+            return res, rows
+        finally:
+            shutil.rmtree(d)
+
+    @staticmethod
+    def cx(r):                       # trunk centre x written in a row, or None
+        if r[3] == "":
+            return None
+        xs = [float(r[3 + 3 * j]) for j in pose_worker.TRUNK]
+        return sum(xs) / 4
+
+    def test_p9_follow(self):
+        frames = []
+        for k in range(200):
+            a = self.body(600 + 5 * k, 500, 700, 0.6)                  # participant: large, moving 5 px / frame
+            b = self.body(1500, 450, 400, 0.9 if k % 2 else 0.3)       # someone else, often surer
+            people = [a, b] if k % 3 else [b, a]
+            frames.append(([p[0] for p in people], [p[1] for p in people]))
+        res, rows = self.run_frames(frames)
+        for k, r in enumerate(rows):
+            self.assertAlmostEqual(self.cx(r), 600 + 5 * k, places=1, msg=f"frame {k}")
+        self.assertEqual(res["frames_written"], 200)
+        self.assertEqual(res["person_reacquired"], 0)
+
+    def test_p9_lost_then_reacquired(self):
+        L = pose_worker.Picker.LOST_FRAMES
+        frames = []
+        for k in range(10 + L + 20):
+            b = self.body(1500, 450, 400, 0.9)
+            if k < 10:
+                a = self.body(600, 500, 700, 0.6)
+                frames.append(([a[0], b[0]], [a[1], b[1]]))
+            else:                                                       # participant out of view
+                frames.append(([b[0]], [b[1]]))
+        res, rows = self.run_frames(frames)
+        self.assertTrue(all(abs(self.cx(r) - 600) < 0.1 for r in rows[:10]))
+        lost = rows[10:10 + L]
+        self.assertTrue(all(r[3] == "" for r in lost))                  # never the other person
+        self.assertTrue(all(r[2] == "1" for r in lost))                 # the detection count is still written
+        self.assertTrue(all(abs(self.cx(r) - 1500) < 0.1 for r in rows[10 + L:]))
+        self.assertEqual(res["person_reacquired"], 1)
+        self.assertEqual(res["frames_written"], 10 + 20)
+
+    def test_p9_start_largest(self):
+        a = self.body(600, 500, 700, 0.5)
+        b = self.body(1500, 450, 300, 0.95)
+        self.assertEqual(pose_worker.pick([b[0], a[0]], [b[1], a[1]]), 1)
+        self.assertIsNone(pose_worker.pick([], []))
 
 
 class EnvLookup(unittest.TestCase):

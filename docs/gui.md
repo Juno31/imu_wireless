@@ -323,9 +323,13 @@ found from the PC's own address on that network, no setup. Press *Connect* in Se
   none) with RTMPose-m and the YOLOX-m person detector, Halpe26 keypoints (shoulders, hips, neck, knees, feet; no
   spinal points), through rtmlib 0.0.16 (Apache-2.0) and OpenVINO. Writes `video/pose/<trial>_<cam>_keypoints.csv`
   (row k = IMU time `t0_imu_s + k / fps`, as the aligned videos; `<kp>_x`, `<kp>_y` in pixels of the video, origin top
-  left, y down; `<kp>_s` = the model's confidence 0 to 1; empty when nobody was found; of several people the one with
-  the highest mean confidence) and `video/pose/pose.json` (model, device, speed, the aligned time base and offsets
-  used, and per camera how many frames have both shoulders and both hips at confidence 0.5 or more, a lab threshold).
+  left, y down; `<kp>_s` = the model's confidence 0 to 1; empty when nobody was found; of several people one is
+  followed through the video (2026-12-12; until then the one with the highest mean confidence, which switched person in
+  up to 23 of 300 frames on a trial with 3 to 4 people in view): the person nearest to where the followed one was,
+  within half its height; nobody there, the row stays empty for up to 60 frames (0.5 s), then the largest person
+  is taken again; at the start the largest person; lab choices, `pose_worker.Picker`) and `video/pose/pose.json` (model, device, speed, the aligned time base and offsets
+  used, and per camera how many rows hold a person (`frames_written`), how often the followed person was lost and
+  the largest taken again (`person_reacquired`), how many frames have both shoulders and both hips at confidence 0.5 or more, a lab threshold).
   Review draws the keypoints over the videos at the cursor (*Skeleton*; points below confidence 0.3 are not drawn).
   The model runs in its own Python environment, looked up in this order (2026-12-12): `IMU_POSE_PYTHON` if set, the
   conda env `imu_pose` (from `environment-pose.yml`; the user-folder miniconda3 / anaconda3, then `conda run`), then
