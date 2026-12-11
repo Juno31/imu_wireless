@@ -12,7 +12,14 @@ Behaviour is set with attributes (tests change them on the fly):
                  "cut_download" (closes a download half way) | "sd_full" |
                  "usb_stale" (every start answers HTTP 500 until wired USB control is switched off and on again)
 The video bytes are deterministic (seeded by the file name), so a test can check a copy byte for byte.
+
+WiFi (COHN): start_background(cohn=True) serves the same endpoints over HTTPS (certificates in sim_cohn/) and answers
+only requests with the camera's Basic credentials (401 otherwise), as a camera on the home network does. SimBle
+stands in for the Bluetooth setup of gopro_cohn.py: scan() lists the simulated cameras, provision() "joins" them to
+the network and returns the certificate, the credentials and the address. Its faults: ble.password (the WiFi
+password the "router" expects), ble.networks (the SSIDs the cameras see), ble.fail = {camera name: error text}.
 """
+import base64
 import hashlib
 import json
 import os
@@ -52,6 +59,7 @@ class FakeCamera:
         self.calls = []                                 # (time, path) of every request
         FakeCamera.n = getattr(FakeCamera, "n", 0) + 1
         self.serial = f"C35013245{FakeCamera.n:05d}"
+        self.cohn = None                                # {"username", "password"}: HTTPS camera that wants these
         self.clock = None
         self.lock = threading.Lock()
 
@@ -101,6 +109,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):  # noqa: C901
         cam = self.cam
+        if cam.cohn:
+            want = "Basic " + base64.b64encode(f"{cam.cohn['username']}:{cam.cohn['password']}".encode()).decode()
+            if self.headers.get("Authorization") != want:
+                cam.calls.append((time.time(), "401"))
+                return self._json({"error": "unauthorized"}, 401)
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         p = u.path
@@ -179,11 +192,72 @@ class _Quiet(ThreadingHTTPServer):
         pass
 
 
-def start_background(port=0):
-    """Returns (camera, "127.0.0.1:port", server)."""
+COHN_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sim_cohn")
+
+
+def sim_root_cert():
+    with open(os.path.join(COHN_DIR, "ca.crt"), encoding="ascii") as f:
+        return f.read()
+
+
+class _QuietTls(_Quiet):
+    """HTTPS: the TLS handshake runs in the request's own thread, so a client that fails it (a wrong certificate
+    in the tests) or stalls does not block the others."""
+    ctx = None
+
+    def get_request(self):
+        sock, addr = self.socket.accept()
+        return self.ctx.wrap_socket(sock, server_side=True, do_handshake_on_connect=False), addr
+
+
+def start_background(port=0, cohn=False):
+    """Returns (camera, "127.0.0.1:port", server). cohn: HTTPS with Basic credentials (a camera on the WiFi network)."""
     cam = FakeCamera()
     h = type("H", (Handler,), {"cam": cam})
-    srv = _Quiet(("127.0.0.1", port), h)
+    if cohn:
+        import ssl
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(os.path.join(COHN_DIR, "cam.crt"), os.path.join(COHN_DIR, "cam.key"))
+        srv = type("S", (_QuietTls,), {"ctx": ctx})(("127.0.0.1", port), h)
+        cam.cohn = {"username": "gopro", "password": "sim-" + hashlib.sha256(cam.serial.encode()).hexdigest()[:12]}
+    else:
+        srv = _Quiet(("127.0.0.1", port), h)
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True, name="sim-gopro").start()
     return cam, f"127.0.0.1:{srv.server_address[1]}", srv
+
+
+class SimBle:
+    """The Bluetooth side of the WiFi setup for simulated cameras: the interface of gopro_cohn (scan, provision)."""
+
+    def __init__(self, cams, password="simwifi", networks=None):
+        self.cams = {f"GoPro {c.serial[-4:]}": (c, addr) for c, addr in cams}    # advertised name -> camera, address
+        self.password = password
+        self.networks = networks                 # None: the cameras see every network
+        self.fail = {}
+        self.step_s = 0.3                        # so the GUI shows the steps
+        self.calls = []
+
+    def scan(self, timeout=6.0):
+        time.sleep(self.step_s)
+        return sorted((f"SIM:{n[-4:]}", n) for n in self.cams)
+
+    def provision(self, address, ssid, password, log=None, renew=False):
+        name = "GoPro " + address[-4:]
+        cam, addr = self.cams[name]
+        self.calls.append((name, ssid, renew))
+        log = log or (lambda t: None)
+        time.sleep(self.step_s)
+        if name in self.fail:
+            raise RuntimeError(self.fail[name])
+        if self.networks is not None and ssid not in self.networks:
+            raise RuntimeError(f"the camera does not see the network '{ssid}'. It sees: "
+                               + (", ".join(f"{n} (5180 MHz)" for n in self.networks) or "none"))
+        log(f"joining '{ssid}' (5180 MHz)")
+        time.sleep(self.step_s)
+        if password != self.password:
+            raise RuntimeError(f"the camera could not join '{ssid}': wrong WiFi password")
+        log("creating the certificate")
+        time.sleep(self.step_s)
+        return {"cert": sim_root_cert(), "username": cam.cohn["username"], "password": cam.cohn["password"],
+                "ip": addr, "mac": "065747" + cam.serial[-6:], "ssid": ssid, "mhz": 5180}

@@ -25,7 +25,8 @@ prefix here.
   `esp32_espnow_dongle`. `espnow_link.h` / `espnow_radio.h` exist in both ESP32 sketches and must stay identical.
 - **Host** (`host/`): `server.py` (HTTP API, state, start / stop sequence), `link.py` (packet link),
   `recorder.py` (trial folder and files), `spinecal.py` (jig alignment, still hold, forward bend, heading re-zero),
-  `spine_export.py` (`spine_kinematics.csv`), `delsys.py`, `mvc.py`, `gopro.py`, `video_h264.py`, `mag_compare.py`,
+  `spine_export.py` (`spine_kinematics.csv`), `delsys.py`, `mvc.py`, `gopro.py` (USB or WiFi / COHN), `gopro_cohn.py`
+  (WiFi setup of the cameras over Bluetooth), `video_h264.py`, `mag_compare.py`,
   `review_data.py`, simulators `sim_board.py` / `sim_delsys.py` / `sim_gopro.py`.
 - **GUI** (`host/static/`): plain HTML / CSS / JavaScript, no framework and no build step. `index.html`
   + `app.js` (steps 1 to 5), `review.html` + `review.js` (step 6), `spine*.js` (3D model and angle math),
@@ -43,7 +44,7 @@ start.bat --sim                               Windows, board simulator, GUI at h
 python host/server.py --sim --no-browser      any system (from the repository's top folder)
 ```
 
-More simulator switches: `--sim-delsys`, `--sim-gopro N`, `--sim-jig`, `--sim-dongle`, `--sim-drop 0.02`,
+More simulator switches: `--sim-delsys`, `--sim-gopro N` (`--sim-gopro-wifi`: as WiFi cameras), `--sim-jig`, `--sim-dongle`, `--sim-drop 0.02`,
 `--sim-fault imu:T7,busB` (see `sim_board.py`). The server needs only the Python standard library plus numpy;
 pyserial for USB, `imageio-ffmpeg` for the Review video copies. `start.bat` takes Python from `.venv` in the top
 folder, then the conda env `daq`, then the PATH.

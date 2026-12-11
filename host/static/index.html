@@ -457,7 +457,7 @@
           <div class="takepath mono" id="takePath" title="Where the next trial is saved"></div>
           <p class="cap mono" id="stSdLine"></p>
           <div class="rzrow imu-only" id="recRezero"><span class="cap rzmsg" id="recRezeroMsg"></span></div>
-          <div class="camstrip" id="camStrip" title="GoPro cameras over USB: started before and stopped after each trial (Settings → GoPro cameras)"></div>
+          <div class="camstrip" id="camStrip" title="GoPro cameras (USB or WiFi): started before and stopped after each trial (Settings → GoPro cameras)"></div>
         </div>
       </div>
     </section>
@@ -610,6 +610,9 @@
   <section class="card" id="goproCard">
     <h2>GoPro cameras <span class="hint" id="gpHint">USB-C · GoPro Connect</span></h2>
     <div class="row">
+      <span class="seg" id="gpLink" role="group" aria-label="How the GUI reaches the cameras" title="USB cable: each camera on a USB-C cable to this PC. WiFi (COHN): the cameras join one WiFi network (a router) and are reached through it; set up once below, over Bluetooth"><button data-t="usb">USB cable</button><button data-t="cohn">WiFi (COHN)</button></span>
+    </div>
+    <div class="row">
       <label class="switch"><input type="checkbox" id="gpEnabled"><span></span> Record video</label>
       <label class="switch" title="Copy each trial's video into &lt;trial&gt;/video/ after Stop (off: the videos stay on the SD cards)"><input type="checkbox" id="gpDownload"><span></span> Download after stop</label>
     </div>
@@ -617,10 +620,25 @@
       <label class="switch" title="Refuse to start the recording if any camera fails to start"><input type="checkbox" id="gpRequire"><span></span> Require all cameras</label>
     </div>
     <div class="row">
-      <button class="btn small" id="btnGpRescan" title="Look for cameras on USB and connect (cameras are not connected until you press this)">Connect</button>
+      <button class="btn small" id="btnGpRescan" title="Connect the cameras: on USB, every camera on a cable; on WiFi, the cameras set up below (nothing connects until you press this)">Connect</button>
       <button class="btn small ghost" id="btnGpDisconnect" title="Disconnect every camera">Disconnect</button>
     </div>
     <div class="camlist" id="gpList"></div>
+    <div id="gpWifi" hidden>
+      <h3 class="gpsub">WiFi setup <span class="hint">once per camera and network · over Bluetooth</span></h3>
+      <div class="grid2">
+        <label class="f-host" title="Name (SSID) of the WiFi network the cameras join. Use a 5 GHz network: the IMU radio uses 2.4 GHz">Network<input id="gpSsid" class="mono" autocomplete="off" spellcheck="false" placeholder="SSID"></label>
+        <label class="f-host" title="Sent to the cameras over Bluetooth only; not saved on this PC">Password<input id="gpPass" type="password" class="mono" autocomplete="new-password" spellcheck="false"></label>
+      </div>
+      <div class="row wrap">
+        <button class="btn small" id="btnGpSetup" title="Find every switched-on camera over Bluetooth, join it to this network and keep its certificate and credentials on this PC">Set up cameras</button>
+        <label class="switch" title="Make new certificates on the cameras (only when a camera's certificate is lost or broken; its old one stops working)"><input type="checkbox" id="gpRenew"><span></span> New certificates</label>
+      </div>
+      <div class="camlist" id="gpSetupList"></div>
+      <p class="note">Before the setup: cameras on and near this PC; a camera that was never connected to this PC in
+        pairing mode (Connections → Connect Device → Quik App). The cameras remember the network after a restart, so
+        the setup is needed again only for a new network or a new camera. Over WiFi the cameras run on their batteries.</p>
+    </div>
     <h3 class="gpsub">Video settings <span class="hint">same on all cameras · kept and re-applied when a camera connects</span></h3>
     <div class="grid2" id="gpVideo"></div>
     <div class="row">
@@ -628,7 +646,7 @@
       <button class="btn small ghost" id="btnGpRead" title="Read the current settings from the cameras">Read from cameras</button>
     </div>
     <p class="note" id="gpVideoNote"></p>
-    <p class="note">On each camera: Preferences → Connections → USB Connection → GoPro Connect, and Auto Power Down → Never
+    <p class="note" id="gpUsbNote">On each camera: Preferences → Connections → USB Connection → GoPro Connect, and Auto Power Down → Never
       (a camera cannot be woken over USB). The cameras start before the IMUs and stop after them; events.csv has each
       camera's start / stop times with the IMU frame. Not in six-face jig trials.</p>
   </section>

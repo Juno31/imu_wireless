@@ -520,9 +520,11 @@ heading is good enough to use: steel and electronics bend the field indoors, by 
 - Over the USB dongle the bridge sends the `M` packets on its reliable channel (they can arrive after their frame; the
   PC matches by frame number). The SD copy holds every sample; the comparison reads it when it was fetched.
 
-### GoPro cameras (USB)
+### GoPro cameras (USB or WiFi)
 
-`host/gopro.py` is the IMU DAQ GUI's module (`host/gopro.py` in Juno31/imu-daq), USB only here. HERO9 Black and
+`host/gopro.py` is the IMU DAQ GUI's module (`host/gopro.py` in Juno31/imu-daq); here it reaches the cameras over
+the USB cable or over WiFi (*Settings → GoPro cameras*, *USB cable* / *WiFi (COHN)*; WiFi: see
+[GoPro cameras over WiFi](#gopro-cameras-over-wifi-cohn) below). Everything else in this section holds for both. HERO9 Black and
 newer (Open GoPro; written for the HERO13 Black; used with three cameras on 2026-12-07, when a start refused with HTTP 500 led to the retry in `gopro.py`; tested against the simulator `host/sim_gopro.py`). On each camera: *Preferences → Connections → USB Connection → GoPro
 Connect*, and *Auto Power Down → Never*: over USB a camera cannot be switched on or woken up. Each camera on USB-C is
 its own network adapter; the camera is at `172.2X.1YZ.51:8080` (X Y Z = last three digits of its serial number) and is
@@ -566,7 +568,46 @@ found from the PC's own address on that network, no setup. Press *Connect* in Se
   `tools/gopro_sync.py`). ffmpeg: `IMU_FFMPEG`, an `ffmpeg` on the PATH, or the Python package `imageio-ffmpeg` (in
   `requirements.txt`; installed with pip on first use when missing, which needs internet once).
 - **Without a camera:** `start.bat --sim --sim-gopro 2` adds two simulated cameras (`host/sim_gopro.py`);
-  `--sim-gopro-mp4 FILE` makes them record a real MP4 (to try the player).
+  `--sim-gopro-mp4 FILE` makes them record a real MP4 (to try the player); `--sim-gopro-wifi` makes them WiFi cameras
+  that are not set up yet (any network name, password `simwifi`).
+
+#### GoPro cameras over WiFi (COHN)
+
+Added 2026-12-11 because the cameras kept dropping off the USB dock. Open GoPro *Camera on the Home Network* (COHN):
+the cameras join one WiFi network (a router) as stations and the GUI sends them the same HTTP commands as over USB,
+through the router, over HTTPS. COHN is offered for HERO12 Black and HERO13 Black (Open GoPro HTTP specification,
+`x-supported-cameras` of the COHN operations; GoPro's documentation read 2026-12-11, repository gopro/OpenGoPro).
+**Not tested on a real camera yet** (2026-12-11): checked against the simulator and against the byte examples of
+GoPro's tutorial only.
+
+- **Setup, once per camera and network**, in *Settings → GoPro cameras → WiFi (COHN)*: network name and password,
+  *Set up cameras*. The GUI finds every switched-on camera over Bluetooth (`host/gopro_cohn.py`, needs the Python
+  package `bleak`, in `requirements.txt`), sets its clock, joins it to the network, has it make its certificate and
+  reads the certificate, the user name / password and the camera's address. A camera that was never connected to
+  this PC must be in pairing mode first (*Connections → Connect Device → Quik App*). Bluetooth is needed because
+  joining a network exists only as a Bluetooth operation in Open GoPro (BLE specification, *Access Points*); the
+  certificate steps would also work over USB. The WiFi password goes to the cameras only and is not saved;
+  `host/settings.json` keeps, per camera, its address, certificate and credentials (`gopro.cohn.cams`; never shown on
+  the page). *Forget* removes a camera's entry on this PC. *New certificates* makes the cameras replace theirs.
+- **After the setup:** the camera keeps the setup over restarts ("the camera will remember and apply the COHN
+  configuration on future boots", HTTP specification, *COHN*); press *Connect* as with USB. Each request goes to
+  `https://<address>/...` with HTTP Basic credentials; the connection is accepted only with that camera's own root
+  certificate (the camera is its own certificate authority, BLE specification *COHN*). The host name is not
+  compared, because the certificate holds the address the camera had when it was made.
+- **The address can change:** the router assigns it. If a camera stays *offline* after a router restart, run *Set
+  up cameras* again (a camera already on the network keeps its certificate; only the address is read again), or
+  give the cameras fixed addresses in the router (DHCP reservation).
+- **5 GHz:** the IMU link (ESP32 WiFi / ESP-NOW) uses 2.4 GHz, so use a network on 5 GHz for the cameras. The
+  HERO13 Black has a *Wireless Band* setting (id 178, 2.4 / 5 GHz; HTTP specification); whether it governs station
+  mode is not stated by GoPro, so the setup shows the frequency of the network the camera joined (from its scan,
+  `signal_frequency_mhz`). Check it reads about 5,000 to 5,900 MHz. Not verified on a camera.
+- **What differs from USB:** the cameras run on their batteries (no USB power); a refused start (HTTP 500) is not
+  retried with the wired-USB reset; `video.json` start rows carry `"link": "WiFi"`. Downloads go through the router
+  and are slower than USB (not measured); *Download after stop* off and *Fetch video* later is the safer choice for
+  long trials. Start-time spread between cameras: GoPro's FAQ gives "20 - 500 ms" best case for several cameras on a
+  network; the `gopro_start_*` rows in `events.csv` and the sync tap stay the way to align the video.
+- **Still to check on the real cameras:** the setup as a whole, the band actually used, start latency
+  (`tools/gopro_sync.py --summary`) against USB, download speed, behaviour after a router restart.
 
 ### Delsys EMG (Trigno SDK)
 
