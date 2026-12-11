@@ -46,20 +46,33 @@ uint64_t lastGoodByte(FsFile& f, uint64_t size) {
   return good;
 }
 
+// Which files are read: only a file that was never closed. Such a file still has the size it was pre-allocated with
+// (armTrial() saves that size to the card before any frame is written; closeTrial() cuts a closed file to its data),
+// or it is empty (power lost between creating it and that first save). A file of any other size was closed, or was
+// repaired at an earlier start, and is left alone without reading it.
+// Why (2026-12-11, firmware 2.6, 368 files on the card): every start read every file from the first byte to the last,
+// and the Teensy sent nothing for 44.6 s after "# Teensy 4.1 IMU logger" (46 s at a power-on the same day). A connect
+// in that time showed 0 Hz, and the wait grew with every recording.
+bool neverClosed(uint64_t size) { return size == 0 || size >= SD_FILE_BYTES; }
 void repairFiles() {
   FsFile dir, f; int fixed = 0, removed = 0; char nm[32], first[32] = "";
   if (!dir.open("/")) return;
   while (f.openNext(&dir, O_RDWR)) {
     f.getName(nm, sizeof nm);
     if (strncmp(nm, "TRIAL", 5) != 0 || f.isDir()) { f.close(); continue; }
-    uint64_t size = f.fileSize(), keep = lastGoodByte(f, size);
+    repairSeen++;
+    uint64_t size = f.fileSize();
+    if (!neverClosed(size)) { f.close(); continue; }
+    repairRead++;
+    uint64_t keep = lastGoodByte(f, size);
     if (keep == 0) { f.remove(); removed++; continue; }
     if (keep != size) { f.truncate(keep); fixed++; if (!first[0]) strcpy(first, nm); strcpy(repairedName, nm); }
-    else f.truncate(size);
     f.close();
+    wdtFeed();
   }
   dir.close();
-  snprintf(bootReport, sizeof bootReport, "repaired %d file(s)%s%s, removed %d empty", fixed, fixed ? " e.g. " : "", first, removed);
+  snprintf(bootReport, sizeof bootReport, "repaired %d file(s)%s%s, removed %d empty, read %d of %d", fixed, fixed ? " e.g. " : "", first,
+           removed, repairRead, repairSeen);
 }
 
 void armTrial() {
