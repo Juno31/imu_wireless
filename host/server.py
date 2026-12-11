@@ -42,6 +42,7 @@ import video_h264                         # noqa: E402
 import video_aligned                      # noqa: E402
 import video_pose                         # noqa: E402
 import session_sync                       # noqa: E402
+import pose_batch                         # noqa: E402
 
 APP_VERSION = "1.0.0"
 STATIC = os.path.join(HERE, "static")
@@ -192,6 +193,8 @@ class App:
         self.poser = video_pose.Poser(self.aligner, lambda level, text, src="video": self.log(level, text, src))
         # Data review: "Sync session" after the experiment = SD copies, camera videos, aligned videos (session_sync.py)
         self.sync = session_sync.SessionSync(self)
+        # Data review: "Pose all" = Video pose for every trial of a session (pose_batch.py, 2026-12-12)
+        self.pose_batch = pose_batch.PoseBatch(self)
         # the WiFi setup adds cameras (certificate, credentials, address) by itself: keep them in settings.json
         self.gopro.on_cfg = lambda c: None if getattr(self, "sim_gopro", False) else save_settings({"gopro": c})
         # GoPros on this PC's Windows mobile hotspot (hotspot.py): its name and key become the cameras' network, and
@@ -1223,6 +1226,8 @@ class App:
             raise RuntimeError("an MVC / RVC trial is running (step 5): wait for it to finish")
         if self.sync.running:                     # its downloads and the video encoder would take WiFi and CPU
             raise RuntimeError("the session data sync is running: wait for it to finish or cancel it in Data review")
+        if self.pose_batch.running:               # the pose model takes the CPU / GPU the recording needs
+            raise RuntimeError("Pose all is running: wait for it to finish or cancel it in Data review")
         if self.dump or (self.sd_batch and self.sd_batch["running"]):
             raise RuntimeError("an SD download is running; wait for it to finish" +
                                (" or cancel it in Data review" if self.sd_batch and self.sd_batch["running"] else ""))
@@ -2088,7 +2093,7 @@ class App:
                 "linktest": self.linktest.snapshot(),
                 "rate_hz": round(rate, 2), "pods": pods,
                 "expected_hz": round(1e6 / int(self.info.get("frame_us") or 10000), 1), "rec": rec, "dump": dump,
-                "last_dump": getattr(self, "last_dump", None), "sd_batch": self._sd_batch_state(), "session_sync": self.sync.snapshot(), "stop_pending": self.stop_pending,
+                "last_dump": getattr(self, "last_dump", None), "sd_batch": self._sd_batch_state(), "session_sync": self.sync.snapshot(), "pose_batch": self.pose_batch.snapshot(), "stop_pending": self.stop_pending,
                 "last_summary": self.last_summary, "data_dir": self.data_dir, "settings": self.settings,
                 "spine_cal_rev": self.spine_cal_rev, "spine_cal_stale": self.cal_stale(), "spine_cal_who": self.cal_who,
                 "spine_cal_jig_lost": self.cal_jig_lost(),
@@ -2964,6 +2969,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/mvc/start":               # step 5: one cued EMG-only repetition
                 if APP.sync.running:
                     raise RuntimeError("the session data sync is running: wait for it to finish or cancel it in Data review")
+                if APP.pose_batch.running:
+                    raise RuntimeError("Pose all is running: wait for it to finish or cancel it in Data review")
                 return self._json(APP.mvc.start(b))
             if path == "/api/mvc/stop":                # manual rep: stop and keep
                 return self._json(APP.mvc.stop())
@@ -3110,6 +3117,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(APP.sync.start(b.get("date"), b.get("subject")))
             if path == "/api/session_sync/cancel":
                 return self._json(APP.sync.cancel())
+            if path == "/api/pose_batch":              # after the experiment: Video pose for every trial of a session
+                return self._json(APP.pose_batch.start(b.get("date"), b.get("subject")))
+            if path == "/api/pose_batch/cancel":
+                return self._json(APP.pose_batch.cancel())
             if path == "/api/fetch_sd_all":            # every SD copy of one session (date + subject)
                 return self._json(APP.fetch_sd_all(b.get("date"), b.get("subject")))
             if path == "/api/fetch_sd_all/cancel":

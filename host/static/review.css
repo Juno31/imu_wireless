@@ -186,3 +186,7 @@
 .rv-vidmsg { flex-direction: column; }
 .rv-sdsum .rv-prog { margin: 4px 0 0; }
 .rv-sdsum .rv-prog span { min-width: 3em; }
+/* Pose all next to Sync session (2026-12-12): the head wraps onto a second line when both do not fit beside the date */
+.rv-sessions .sessgroup { flex-wrap: wrap; row-gap: 4px; }
+.rv-sessions .sessgroup .rv-poseall { margin-left: 0; }
+.rv-sessions .sessgroup .rv-sync + .rv-poseall { margin-left: 0; }

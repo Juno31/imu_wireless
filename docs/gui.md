@@ -372,6 +372,20 @@ found from the PC's own address on that network, no setup. Press *Connect* in Se
   run on the simulator (record, stop, copy, align, calibrate, result shown; the simulated cameras all send the same
   video, so that calibration correctly failed the scale check). **Not verified yet:** a real board recording.
 - **Pose overlay videos** (added 2026-12-12 at the user's request): *Video pose* also saves, for each camera, `video/pose/<trial>_<cam>_pose.mp4`: the aligned video with the keypoints and skeleton drawn on it (points with confidence ≥ 0.3, trunk lines in orange, the rest white) and a label with the frame number and IMU time. H.264 (libx264 veryfast, CRF 23, lab choice), same frame count and rate as the aligned video, no audio. The keypoint CSV stays the data; the overlay is for looking. Checked in `tests/test_video_pose.py` (P7: drawn pixels, frame count, codec); **not yet run on a real trial**, and its encoding time on juno is not measured.
+- **Pose all** (button in the session head of Data review, next to *Sync session*; `host/pose_batch.py`, added
+  2026-12-12 at the user's request for processing many trials after the experiment). Runs *Video pose* for every
+  recording of the session that needs it, one after the other, exactly as the trial's own button: 2D keypoints and
+  overlay videos where there is no `pose.json` yet or it is older than the aligned videos, and only the 3D step where
+  the 2D keypoints are there but a camera calibration that applies was not used yet (for example a calibration
+  recorded later). Recordings already done are skipped, so it can be pressed again; the button shows how many need
+  it. Not run, with the reason: videos not all on the PC or aligned videos out of date (*Sync session* first), and
+  camera calibration recordings. One bar shows the running recording's percentage and its position; *Cancel* stops
+  the running recording's model (that recording stays as it was) and starts no other. A recording that fails is
+  noted and the next one runs. Nothing can be recorded, no MVC trial and no sync started while it runs. Report:
+  `data/<date>/<subject>/pose_report.json`. One recording at a time because the model already uses the whole GPU,
+  and one backend for all (see the NVIDIA comparison). Checked with `tests/test_pose_batch.py` (B1 to B5, stand-in
+  workers) and in a browser on the simulator (3 recordings run through, recording start and sync refused while it
+  ran, Cancel left no file); **not yet run on real trials**.
 - **3D trunk angles** (part of *Video pose* when a calibration applies, or *3D angles* to add them to a trial whose
   2D keypoints exist; `host/pose3d_worker.py`, added 2026-12-12). Every keypoint seen with confidence ≥ 0.3 by at
   least 2 cameras is triangulated (lens distortion removed, confidence-weighted linear DLT); gaps up to 10 frames are

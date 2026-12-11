@@ -149,7 +149,12 @@ def _video_brief(d):
     if st is None:
         return None
     mp4 = [f for f in os.listdir(os.path.join(d, "video")) if f.lower().endswith(".mp4")]
-    return {"cams": len(st["cams"]), "mp4": len(mp4), "missing": st["missing"], "aligned": st["aligned"]}
+    try:                                     # what Pose all would do with it (pose / pose3d / done / skip)
+        import pose_batch                    # here, not at the top: pose_batch imports this module
+        pose = pose_batch.PoseBatch.todo(d)[0]
+    except Exception:  # noqa: BLE001 - the list must not fail on one trial
+        pose = None
+    return {"cams": len(st["cams"]), "mp4": len(mp4), "missing": st["missing"], "aligned": st["aligned"], "pose": pose}
 
 
 def _cam_files(name, names):

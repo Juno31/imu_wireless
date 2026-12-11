@@ -91,6 +91,8 @@ class SessionSync:
             return "an MVC / RVC trial is running"
         if a.linktest.running:
             return "a link test is running"
+        if getattr(a, "pose_batch", None) and a.pose_batch.running:
+            return "Pose all is running: wait for it to finish"
         return None
 
     def start(self, date, subject):

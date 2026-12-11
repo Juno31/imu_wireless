@@ -132,6 +132,7 @@ const sdHas = (s) => (s.files || []).some((f) => f.name.startsWith("sd_"));
 const batchKey = (b) => `${b.date}|${b.subject}|${b.t0}`;
 function sdGroupUi(box, head, date, subject) {
   syncGroupUi(box, head, date, subject);             // the head's button: Sync session (SD + video + aligned)
+  poseGroupUi(box, head, date, subject);             // and Pose all (Video pose of every trial)
   const recs = SESS.filter((s) => s.date === date && s.subject_id === subject && s.sd_file && s.rel);
   const mine = BATCH && BATCH.date === date && BATCH.subject === subject && !BATCH.sync ? BATCH : null;
   if (!recs.length || !mine || batchHide === batchKey(mine)) return;
@@ -213,7 +214,7 @@ function syncGroupUi(box, head, date, subject) {
         "1 the Teensy's SD copies (gaps filled), 2 the GoPro videos still on the cameras' cards, 3 the aligned videos (video/aligned/). " +
         "What is already on the PC is skipped. Board and cameras must be connected; nothing can be recorded while it runs.";
       b.innerHTML = `<i class="ic ic-download" aria-hidden="true"></i>`; b.append(`Sync session · ${todo}`);
-      b.disabled = !!(SYNC && SYNC.running) || !!(BATCH && BATCH.running);
+      b.disabled = !!(SYNC && SYNC.running) || !!(BATCH && BATCH.running) || !!(POSEB && POSEB.running);
       b.onclick = () => startSync(date, subject, b);
     } else {
       b.disabled = true;
@@ -305,6 +306,106 @@ async function watchSync() {                   // also on page load: a sync star
       await new Promise((r) => setTimeout(r, 700));
     }
   } finally { syncPoll = false; }
+}
+
+// ---------------- Pose all: Video pose for every trial of a session (server: pose_batch.py) ----------------
+// User, 2026-12-12: processing many trials at once after the experiment. Each trial runs as its Video pose button
+// (2D keypoints, overlay videos, 3D when a camera calibration applies), one after the other; trials already done are
+// skipped, so it is safe to press again. POSEB = the server's running / last run (state.pose_batch).
+let POSEB = null, poseBPoll = false, poseBHide = "";
+const poseBKey = (j) => `${j.date}|${j.subject}|${j.t0}`;
+function poseGroupUi(box, head, date, subject) {
+  const recs = SESS.filter((s) => s.date === date && s.subject_id === subject && s.rel && s.video && s.video.cams);
+  const mine = POSEB && POSEB.date === date && POSEB.subject === subject ? POSEB : null;
+  if (!recs.length && !mine) return;
+  const todo = recs.filter((s) => s.video.pose === "pose" || s.video.pose === "pose3d").length;
+  const skip = recs.filter((s) => s.video.pose === "skip").length;
+  const b = document.createElement("button");
+  b.className = "btn small ghost rv-sdall rv-poseall";
+  if (mine && mine.running) {
+    b.textContent = mine.cancel ? "Cancelling…" : `Cancel · pose ${mine.index || 1} / ${mine.n_todo}`;
+    b.title = "Stop after killing the running trial's pose model; that trial is left as it was, finished ones stay";
+    b.disabled = !!mine.cancel;
+    b.onclick = async () => { b.disabled = true; b.textContent = "Cancelling…"; try { await fetch("/api/pose_batch/cancel", { method: "POST" }); } catch { /* the poll shows it */ } };
+  } else if (todo) {
+    b.title = `Video pose for the ${todo} recording${todo > 1 ? "s" : ""} of this session that need it, one after the other: 2D keypoints and ` +
+      "overlay videos (video/pose/), 3D trunk angles when a camera calibration applies (3D only where the 2D keypoints are there). " +
+      "Done recordings are skipped" + (skip ? `; ${skip} cannot run yet (videos not on the PC or aligned videos out of date: Sync session first)` : "") +
+      ". Nothing can be recorded while it runs.";
+    b.textContent = `Pose all · ${todo}`;
+    b.disabled = !!(POSEB && POSEB.running) || !!(SYNC && SYNC.running);
+    b.onclick = () => startPoseAll(date, subject, b);
+  } else {
+    b.disabled = true;
+    b.title = skip ? `No recording can be posed now: ${skip} need their videos or aligned videos first (Sync session)` :
+      `Video pose is done for all ${recs.length} recordings with video of this session`;
+    b.innerHTML = `<i class="ic ic-check" aria-hidden="true"></i>`; b.append(skip ? `Pose · ${skip} waiting` : `Posed · ${recs.length}`);
+  }
+  head.appendChild(b);
+  if (!mine || poseBHide === poseBKey(mine)) return;
+  const tr = (mine.trials || []).filter((t) => t.todo === "pose" || t.todo === "pose3d");
+  const okN = tr.filter((t) => t.result === "done").length;
+  const el = document.createElement("div");
+  el.className = "rv-sdsum" + (mine.running ? "" : okN === tr.length && !mine.cancel && !mine.stopped ? " ok" : " bad");
+  const line = (t, cls) => { const d = document.createElement("div"); if (cls) d.className = cls; d.textContent = t; el.appendChild(d); return d; };
+  if (mine.running) {
+    const cur = tr.find((t) => t.rel === mine.current);
+    line(`Pose all ${mine.index ? tr.findIndex((t) => t.rel === mine.current) + 1 : 1} / ${tr.length}` + (cur ? ` · ${cur.name}` : ""), "t one").id = "rvPoseAllNow";
+    line(mine.step || "starting", "one").id = "rvPoseAllStep";
+    const pb = newProg(); pb.id = "rvPoseAllBar"; el.appendChild(pb);
+    progBar(pb, mine.pct == null ? null : mine.pct);
+  } else {
+    const x = document.createElement("button"); x.className = "tx"; x.textContent = "×"; x.title = "Close";
+    x.onclick = () => { poseBHide = poseBKey(mine); renderList(); };
+    el.appendChild(x);
+    const part = mine.cancel ? " (cancelled)" : mine.stopped ? ` (stopped: ${mine.stopped})` : "";
+    const mins = mine.seconds >= 90 ? `${Math.round(mine.seconds / 60)} min` : `${Math.round(mine.seconds || 0)} s`;
+    line(`Pose all${part}: ${okN} of ${tr.length} recordings · ${mins}`, "t one");
+    const no3d = tr.filter((t) => t.result === "done" && t.pose3d && t.pose3d.startsWith("no 3D"));
+    if (no3d.length) line(`${no3d.length} without 3D: ${no3d[0].pose3d.slice(7)}`, "w");
+    for (const t of tr.filter((t) => t.result === "failed")) line(`${t.name}: ${t.error}`, "e");
+    for (const t of (mine.trials || []).filter((t) => t.todo === "skip" && !/calibration recording/.test(t.reason))) line(`${t.name}: ${t.reason}`, "w");
+  }
+  box.appendChild(el);
+}
+async function startPoseAll(date, subject, b) {
+  b.disabled = true;
+  let j;
+  try { j = await (await fetch("/api/pose_batch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ date, subject }) })).json(); }
+  catch { j = { ok: false, error: "server not reachable" }; }
+  if (!j.ok) { toast(j.error || "Pose all could not start", true); b.disabled = false; return; }
+  poseBHide = "";
+  watchPoseAll();
+}
+async function watchPoseAll() {                // also on page load: a run started before the page was opened
+  if (poseBPoll) return;
+  poseBPoll = true;
+  let sig = "";
+  try {
+    for (;;) {
+      let st;
+      try { st = await (await fetch("/api/state", { cache: "no-store" })).json(); } catch { await new Promise((r) => setTimeout(r, 1500)); continue; }
+      const was = POSEB && POSEB.running;
+      POSEB = st.pose_batch || null;
+      if (!POSEB) return;
+      if (!POSEB.running) {
+        if (was) {
+          const tr = POSEB.trials.filter((t) => t.todo === "pose" || t.todo === "pose3d");
+          const bad = tr.filter((t) => t.result !== "done").length;
+          toast(POSEB.cancel ? "Pose all cancelled" : bad ? `Pose all ended: ${bad} recording${bad > 1 ? "s" : ""} not processed` : "Pose all: every recording processed", !!bad || POSEB.cancel);
+          await loadList();
+          if (D && POSEB.trials.some((t) => t.rel === D.meta.rel)) openRec(D.meta.rel);
+        } else renderList();
+        return;
+      }
+      const now = POSEB.current + "|" + POSEB.cancel + "|" + POSEB.trials.map((t) => t.result).join();
+      if (now !== sig) { sig = now; await loadList(); }
+      const s = $("rvPoseAllStep");
+      if (s) s.textContent = POSEB.step || "starting";
+      progBar($("rvPoseAllBar"), POSEB.pct == null ? null : POSEB.pct);
+      await new Promise((r) => setTimeout(r, 700));
+    }
+  } finally { poseBPoll = false; }
 }
 
 async function watchBatch() {                  // also on page load: a run started before the page was opened
@@ -1388,6 +1489,7 @@ try { TASKS = await (await fetch("/static/tasks.json", { cache: "no-store" })).j
 await loadList();
 watchBatch();
 watchSync();
+watchPoseAll();
 // a link to one recording (?rel=) opens it even when it belongs to another participant (the list then shows all);
 // the last recording opened is reopened only when it belongs to the selected session
 const asked = new URLSearchParams(location.search).get("rel"), want = asked || LS.get("last", "");
