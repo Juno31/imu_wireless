@@ -41,14 +41,37 @@ function sessTitle(s) {
   if (s.task) return `${tk ? tk.name : s.task_name || s.task} · trial ${String(s.trial_n).padStart(2, "0")}`;
   return [s.subject, s.trial].filter(Boolean).join(" · ") || s.name;
 }
+// The session (date + participant) chosen in step 2: app.js keeps it in localStorage "wl.date" (YYYY-MM-DD) and
+// "wl.subject" (same origin, so this page reads it). The list shows only that session's recordings unless "Only this
+// participant" is unticked (user, 2026-12-11: "data review should show the files of selected session & participant").
+function selected() {
+  let date = "", subject = "";
+  try { date = JSON.parse(localStorage.getItem("wl.date") || "null") || ""; subject = JSON.parse(localStorage.getItem("wl.subject") || "null") || ""; } catch { }
+  date = String(date).replace(/-/g, ""); subject = String(subject).trim().replace(/[^A-Za-z0-9_-]+/g, "");   // app.js dateId / cleanId
+  return date && subject ? { day: date.length === 8 ? date.slice(2) : date, subject, label: `${date.length === 8 ? date.slice(2) : date} · ${subject}` } : null;
+}
+const sameDay = (s, day) => { const d = String(s.date || "").replace(/-/g, ""); return (d.length === 8 ? d.slice(2) : d) === day; };
+const ofSel = (s, sel) => !!sel && sameDay(s, sel.day) && (s.subject_id || s.subject) === sel.subject;
 const SD_SHOWN = new Set();   // recordings whose card was clicked: their Fetch SD copy button shows even without missing frames
 function renderList() {
   const box = $("rvSessions"), q = $("rvSearch").value.trim().toLowerCase(), showCal = $("rvShowCal").checked;
-  const list = SESS.filter((s) => (showCal || (s.task !== "static_cal" && s.task !== "jigcal")) &&
+  const sel = selected(), only = !!sel && $("rvOnlySel").checked;
+  $("rvOnlySelWrap").classList.toggle("hidden", !sel);
+  $("rvOnlySelWho").textContent = sel ? sel.label : "";
+  const pool = only ? SESS.filter((s) => ofSel(s, sel)) : SESS;
+  const list = pool.filter((s) => (showCal || (s.task !== "static_cal" && s.task !== "jigcal")) &&
     (!q || `${s.rel || s.name} ${s.subject} ${s.trial} ${s.task} ${s.notes}`.toLowerCase().includes(q)));
-  $("rvCount").textContent = SESS.length ? String(list.length) : "";
+  $("rvCount").textContent = SESS.length ? (only ? `${list.length} of ${SESS.length}` : String(list.length)) : "";
   box.innerHTML = "";
-  if (!list.length) { box.innerHTML = `<div class="empty">${SESS.length ? "No match." : "No recordings yet."}</div>`; return; }
+  if (!list.length) {
+    const msg = !SESS.length ? "No recordings yet." : only && !pool.length ? `No recordings of ${sel.label} yet.` : "No match.";
+    box.innerHTML = `<div class="empty"></div>`; box.firstChild.textContent = msg;
+    if (only) {
+      const b = document.createElement("button"); b.className = "btn small ghost"; b.textContent = "Show all participants";
+      b.onclick = () => { $("rvOnlySel").checked = false; renderList(); }; box.firstChild.append(" ", b);
+    }
+    return;
+  }
   let grp = "";
   for (const s of list) {
     const g = s.date && s.subject_id ? `${s.date} · ${s.subject_id}` : "older recordings";
@@ -982,6 +1005,9 @@ $("rvAxes").onchange = () => { LS.set("axes", $("rvAxes").checked); if (spine) s
 $("rvGateAnyway").onclick = () => { anyway = true; derive(); buildTracks(); };
 $("rvSearch").oninput = renderList;
 $("rvShowCal").onchange = renderList;
+$("rvOnlySel").onchange = renderList;
+// step 2 open in another tab: a new date / participant there changes this list at once
+window.addEventListener("storage", (e) => { if (e.key === "wl.date" || e.key === "wl.subject") { $("rvOnlySel").checked = true; renderList(); } });
 $("rvRefresh").onclick = loadList;
 
 document.addEventListener("keydown", (e) => {
@@ -1001,8 +1027,13 @@ spineReady = createSpine($("rvThree")).then((s) => { spine = s; s.setAxes($("rvA
 try { TASKS = await (await fetch("/static/tasks.json", { cache: "no-store" })).json(); } catch { TASKS = []; }
 await loadList();
 watchBatch();
-const want = new URLSearchParams(location.search).get("rel") || LS.get("last", "");
-if (want && SESS.some((s) => s.rel === want)) openRec(want);
+// a link to one recording (?rel=) opens it even when it belongs to another participant (the list then shows all);
+// the last recording opened is reopened only when it belongs to the selected session
+const asked = new URLSearchParams(location.search).get("rel"), want = asked || LS.get("last", "");
+const wantRec = want && SESS.find((s) => s.rel === want);
+if (wantRec && asked && !ofSel(wantRec, selected())) { $("rvOnlySel").checked = false; renderList(); }
+if (wantRec && $("rvOnlySel").checked && selected() && !ofSel(wantRec, selected())) { /* another participant's: leave closed */ }
+else if (wantRec) openRec(want);
 
 // ---------------- magnetometer comparison (mag_compare.json of a trial recorded with it on) ----------------
 const MAG_COL = ["--c1", "--c2", "--c3", "--c4", "--c5", "--c6"];
