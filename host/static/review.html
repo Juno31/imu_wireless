@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="/static/workflow.css">
 <link rel="stylesheet" href="/static/review.css">
 <link rel="stylesheet" href="/static/ui.css">
+<link rel="stylesheet" href="/static/settingsframe.css">
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
@@ -25,6 +26,7 @@
   <div class="spacer"></div>
   <span class="hint rvtitle" id="rvTitle">Pick a recording on the left</span>
   <a class="btn small ghost linkchip" href="/spine" title="Live spine view">Spine view</a>
+  <button class="btn small ghost tbicon" id="btnSettings" type="button" aria-label="Settings" aria-expanded="false" title="GoPro cameras, Delsys EMG, IMU recording on / off and options, colour theme (S)"><i class="ic ic-settings" aria-hidden="true"></i>Settings</button>
 </header>
 
 <div class="rv-shell">
@@ -141,6 +143,7 @@
 <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 <script type="module" src="/static/review.js"></script>
 <script src="/static/flownav.js"></script>
+<script src="/static/settingsframe.js"></script>
 <script>FlowNav.mount(document.getElementById("flowNav"), "review");</script>
 </body>
 </html>
