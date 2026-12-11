@@ -175,8 +175,11 @@ class EmgWithRecordings(unittest.TestCase):
         self.app.emg.set_cfg({"file_name": "{trial}_EMG", "save_aux": False, "save_timing": False, "columns": "all"})
         d, r = self.record(secs=0.3)
         name = os.path.basename(d)
+        end = time.time() + 10                           # the Excel copy (emg_xlsx.py) is written after Stop
+        while not os.path.isfile(os.path.join(d, f"{name}_EMG.xlsx")) and time.time() < end:
+            time.sleep(0.05)
         self.assertEqual(sorted(f for f in os.listdir(d) if "EMG" in f or f.startswith("emg")),
-                         sorted([f"{name}_EMG.csv", "emg.json"]))
+                         sorted([f"{name}_EMG.csv", f"{name}_EMG.xlsx", "emg.json"]))
         meta = json.load(open(os.path.join(d, "emg.json")))
         self.assertEqual(meta["files"], {"emg": f"{name}_EMG.csv", "aux": None, "timing": None})
         self.assertEqual(meta["samples"]["aux"], self.sim.k_aux, "AUX still counted when not saved")
