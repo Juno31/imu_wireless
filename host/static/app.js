@@ -862,8 +862,10 @@
     const qa = S.quality_alarm || {};
     if (qaSeen === null) qaSeen = qa.n || 0;              // not the ones from before this page was opened
     else if ((qa.n || 0) !== qaSeen) {
+      for (const [n, text] of (qa.recent || [[qa.n, qa.text]])) {
+        if (n > qaSeen && text) { const el = toast(text, true, 3000); el.classList.add("quality"); }
+      }
       qaSeen = qa.n || 0;
-      if (qa.text) { const el = toast(qa.text, true, 3000); el.classList.add("quality"); }
     }
     renderHeading();
     renderRecRezero();

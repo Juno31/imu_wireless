@@ -9,6 +9,8 @@ an alarm at the GUI (goes down after 3 s)". Criteria set before the code:
   Q3 an IMU restarts during the trial: alarm during the trial ("re-record"), restarted [imu], research_grade False
   Q4 an IMU drops out for 300 ms with its heading kept: missing frames counted for that IMU, research_grade False
   Q5 a calibration recording (calstill) has no quality check and no alarm
+  Q7 a reset of an IMU from the GUI (reset command, the path found on juno 2026-12-12) during the trial: flagged as a
+     restart, alarm during the trial
   Q6 heading from the standing posture, the forward bend or the magnetometer bridge: named at the start
 """
 import os
@@ -79,9 +81,9 @@ class Quality(unittest.TestCase):
         t_end = time.time() + secs
         seen = n0
         while time.time() < t_end:
-            if app.quality_alarm["n"] != seen:
+            if app.quality_alarm["n"] != seen:             # as the GUI does: every alarm newer than the last seen
+                texts += [t for k, t in app.quality_alarm.get("recent", []) if k > seen]
                 seen = app.quality_alarm["n"]
-                texts.append(app.quality_alarm["text"])
             time.sleep(0.05)
         rec = app.rec
         app.stop()
@@ -122,6 +124,12 @@ class Quality(unittest.TestCase):
         summ, texts, n = self.trial(task="calstill")
         self.assertNotIn("quality", summ)
         self.assertEqual(n, 0)
+
+    def test_q7_reset_command_during(self):
+        summ, texts, n = self.trial(lambda: (time.sleep(0.4), self.app.reset({"what": "imu", "target": "T7", "force": True})), secs=3.0)
+        q = summ["quality"]
+        self.assertEqual(q["restarted"], ["T7"], q)
+        self.assertTrue(any("T7 restarted during this trial" in t for t in texts), texts)
 
     def test_q6_heading_sources(self):
         app = self.app

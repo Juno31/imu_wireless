@@ -969,10 +969,8 @@ class App:
               "up_s": self.stat.get("up_s", ""), "rssi": self.dongle.get("rssi", "") if self.link.kind == "dongle" else "",
               "phase": phase}
         self.restart_log.append(ev)
-        q = getattr(rec, "quality", None) if rec else None
-        if q is not None and kind == "imu_restart" and target in self.used and target not in q["restarted"]:
-            q["restarted"].append(target)
-            self._quality_alarm(rec, f"{target} restarted during this trial: heading lost, re-record")
+        if kind == "imu_restart":
+            self._quality_restart(target)
         try:
             path = os.path.join(self.data_dir, "imu_restart_log.csv")
             if os.path.exists(path):                     # an older column set: keep that file, start a new one
@@ -997,7 +995,8 @@ class App:
                     "imu_restart": f"{target} restarted, new heading ({cause}; reset: {ev['reset_by']}; {ev['down_ms']} ms)",
                     "teensy_boot": f"Teensy started: {ev['note']}", "bus": f"bus {target}: {ev['note']}",
                     "imu_cause": f"{target} reset cause: {ev['note']}", "vdip": ev["note"],
-                    "radio": f"radio link {ev['note']}"}.get(kind, kind)
+                    "radio": f"radio link {ev['note']}",
+                    "mag_bridge": f"{target} magnetometer bridge {cause}: {ev['note']}"}.get(kind, kind)
             try:
                 rec.event("imu_restart" if kind != "imu_back" else "imu_glitch", text)
             except Exception:
@@ -2124,6 +2123,7 @@ class App:
         for n in names:
             if t > self.imu_started.get(n, 0) + 1:
                 self._mag_bridge_register(n, t)
+                self._quality_restart(n)
                 self.imu_started[n] = t
                 changed = True
         if changed:
@@ -2436,9 +2436,21 @@ class App:
             out.append(f"{', '.join(mb)} heading from the magnetometer bridge (not validated)")
         return out
 
+    def _quality_restart(self, n):
+        """IMU n got a new heading (any path: the IMU's own report, a reset command, a Teensy start) during a trial.
+        2026-12-12 on juno: a reset from the GUI went through _on_reset only, and the trial was not flagged as a restart."""
+        rec = self.rec if self.rec is not None and not self.rec.closed else None
+        q = getattr(rec, "quality", None) if rec else None
+        if q is None or not rec.started or n not in self.used or n in q["restarted"]:
+            return
+        q["restarted"].append(n)
+        self._quality_alarm(rec, f"{n} restarted during this trial: heading lost, re-record")
+
     def _quality_alarm(self, rec, text, during=True):
-        with self.lock:
-            self.quality_alarm = {"n": self.quality_alarm["n"] + 1, "text": text, "t": time.time()}
+        with self.lock:                                   # "recent": two alarms within one GUI poll both show
+            n = self.quality_alarm["n"] + 1
+            recent = (list(self.quality_alarm.get("recent") or []) + [[n, text]])[-5:]
+            self.quality_alarm = {"n": n, "text": text, "t": time.time(), "recent": recent}
         try:
             rec.event("quality", text, after_close=not during)
         except TypeError:
