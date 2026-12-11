@@ -46,7 +46,7 @@ start.bat --sim                               Windows, board simulator, GUI at h
 python host/server.py --sim --no-browser      any system (from the repository's top folder)
 ```
 
-More simulator switches: `--sim-delsys`, `--sim-gopro N` (`--sim-gopro-wifi`: as WiFi cameras), `--sim-jig`, `--sim-dongle`, `--sim-drop 0.02`,
+More simulator switches: `--sim-delsys` (`--sim-emg-sensors N`: N paired sensors, default 4), `--sim-gopro N` (`--sim-gopro-wifi`: as WiFi cameras), `--sim-jig`, `--sim-dongle`, `--sim-drop 0.02`,
 `--sim-fault imu:T7,busB` (see `sim_board.py`). The server needs only the Python standard library plus numpy;
 pyserial for USB, `imageio-ffmpeg` for the Review video copies. `start.bat` takes Python from `.venv` in the top
 folder, then the conda env `daq` (user-folder miniconda3 / anaconda3, then wherever `conda run` finds it), then
@@ -123,7 +123,7 @@ arduino-cli compile --fqbn teensy:avr:teensy41:usb=serial firmware/teensy_imu_wi
 | EMG / video time alignment | `tools/emg_sync.py`, `tools/gopro_sync.py`; the timing paragraphs in `docs/gui.md` |
 | Packet formats | `docs/develop.md` *Link protocol*; `host/link.py`; `firmware/esp32_wifi_bridge/espnow_link.h` |
 | Bench check of the hardware (USB) | `docs/gui.md` *Hardware diagnose*; `host/hwdiag.py`, `static/hwdiag.js`, `tests/test_hwdiag.py` |
-| Wiring | `hardware/wiring.html`, `hardware/schematic/`, `docs/system_diagram/` |
+| Wiring | `hardware/wiring.html`, `hardware/schematic/`, `docs/system_diagram/`, `docs/connection_schematic/` (README picture: `node docs/connection_schematic/render.js` after a change to `connections.js`) |
 | Board dimensions for housings | `hardware/dimension/` (`sources.json`, `dimensions.csv`) |
 
 ## Open hardware questions (as of 2026-12-08)
