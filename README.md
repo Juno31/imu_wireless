@@ -621,8 +621,14 @@ Added 2026-12-11 because the cameras kept dropping off the USB dock. Open GoPro 
 the cameras join one WiFi network (a router) as stations and the GUI sends them the same HTTP commands as over USB,
 through the router, over HTTPS. COHN is offered for HERO12 Black and HERO13 Black (Open GoPro HTTP specification,
 `x-supported-cameras` of the COHN operations; GoPro's documentation read 2026-12-11, repository gopro/OpenGoPro).
-**Not tested on a real camera yet** (2026-12-11): checked against the simulator and against the byte examples of
-GoPro's tutorial only.
+First run on the real cameras 2026-12-11 (lab PC, three HERO13 Black, firmware H24.01.02.10.00, router on WPA2-Personal
+with one name on 2.4 and 5 GHz): all three set up over Bluetooth in 15 to 17 s each (one camera already on the
+network: 3 s), each joined at 5745 MHz (the only frequency it saw under that name; setting 178 Wireless Band read 1
+= 5 GHz), and a 3 s test recording with download worked. Measured then: one request over HTTPS 140 to 210 ms
+(keep-alive, 10 tries), start answered 483 to 495 ms, encoding seen 711 to 1194 ms (one trial, three cameras).
+Over USB the same cameras gave, over 46 earlier trials (`tools/gopro_sync.py --summary`), start answered median
+430 ms and encoding seen median 609 to 719 ms. Not yet measured: long recordings, download speed of large files,
+range, a router restart.
 
 - **Setup, once per camera and network**, in *Settings → GoPro cameras → WiFi (COHN)*: network name and password,
   *Set up cameras*. The GUI finds every switched-on camera over Bluetooth (`host/gopro_cohn.py`, needs the Python
@@ -650,8 +656,11 @@ GoPro's tutorial only.
   and are slower than USB (not measured); *Download after stop* off and *Fetch video* later is the safer choice for
   long trials. Start-time spread between cameras: GoPro's FAQ gives "20 - 500 ms" best case for several cameras on a
   network; the `gopro_start_*` rows in `events.csv` and the sync tap stay the way to align the video.
-- **Still to check on the real cameras:** the setup as a whole, the band actually used, start latency
-  (`tools/gopro_sync.py --summary`) against USB, download speed, behaviour after a router restart.
+- **Still to check on the real cameras:** start latency over many trials (`tools/gopro_sync.py --summary`), download
+  speed of full-length videos, range, behaviour after a router restart (address change).
+- **Bluetooth scan:** without a service filter. On the lab PC a scan filtered for the GoPro service found no camera
+  while an unfiltered scan of the same length found it (2026-12-11), and a camera advertises only now and then when
+  it is idle: if the setup finds fewer cameras than are on, press it again.
 
 ### Delsys EMG (Trigno SDK)
 
