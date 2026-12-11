@@ -502,7 +502,7 @@ from the jig alignment, not from north.
 | `imu_filled.csv` | `imu.csv` with every missing frame taken from the SD copy (`src` = `link` or `sd`) |
 | `spine_cal.json`, `session_record.json` | calibration and the session + participant information at the time of recording. `session_record.json` = `{"session": {...}, "participant": {...}}`, one record saved by step 2 in the subject folder and copied into every trial. Folders from before 2026-12-04 have `session_info.json` and `participant.json` instead; the GUI reads both forms (`recorder.read_record`). |
 | `spine_kinematics.csv` · `spine_kinematics.json` | written by itself when a task recording stops (`host/spine_export.py`; not for the calibration recordings), one row per frame of `imu_filled.csv` (or `imu.csv`): **sensor-to-sensor orientations** of adjacent IMUs (`rel_<up>_<lo>_qw..qz` = conj(q<sub>lo</sub>)·q<sub>up</sub> of the jig-aligned quaternions: the upper sensor in the lower sensor's frame, identity when parallel as in the jig), the **joint rotations** since the still hold in the body frame (`<joint>_<up>_<lo>_qw..qz`) and their **joint angles** (`…_flex_deg`, `…_lat_deg`, `…_axial_deg`: intrinsic X-Y-Z, + = forward / left / left, 0 in the still hold), `kyphosis_deg`, `lordosis_deg` (`…_delta_deg` without a jig alignment). Same maths and calibration as the Review page (jig offsets, and the new offset from the restart on for an IMU that restarted mid-trial); cells are empty where an IMU of the pair was not running. The `.json` lists every column with its unit, sign and frame, and the calibration used. Rewritten when the gaps are filled from the SD copy or a heading re-zero changes the trial's `spine_cal.json`; made on first opening in Data review for older recordings, or `python host/spine_export.py <trial folder>`. `tests/test_spine_export.py` checks it against the page's JavaScript. |
-| `video/` | with GoPros on: `<trial>_cam1.mp4` (`_cam1_ch01.mp4`, … for long videos split into chapters on the card), and `video.json`: each camera's model, serial, video settings, PC times of the start request / answer / first "encoding" state and of the stop, and the files (copied, or still on the card with their SD path). `sync_tap.json` from `tools/gopro_sync.py`, `sync.json` = offsets set by hand in Review |
+| `video/` | with GoPros on: `<trial>_cam1.mp4` (`_cam1_ch01.mp4`, … for long videos split into chapters on the card), and `video.json`: each camera's model, serial, video settings, PC times of the start request / answer / first "encoding" state and of the stop, the camera clock measured before the start (`clock`) and after the stop (`clock_after`), the video start from the timecode (`timecode`), and the files (copied, or still on the card with their SD path). `sync_tap.json` from `tools/gopro_sync.py`, `sync.json` = offsets set by hand in Review |
 | `<emg>.csv` · `<emg>_aux.csv` · `<emg>_timing.csv` · `emg.json` | with Delsys EMG on (`<emg>` = the file name set in Settings, default `emg`): EMG of the active sensors, or all 16 slots (`sample, t_s`, `<name>_emg`, 2000 Hz), the 9 AUX channels of each sensor active at Start (`<name>_aux1..9`, 148.148 Hz; optional), the PC arrival time of every data block (optional), and `emg.json` (always this name): base, sensors, rates, sample counts, START / STOP times, the sync window and `files` (the names used). `emg_sync_tap.json` from `tools/emg_sync.py` |
 | `imu_corrected.csv` · `imu_corrected.json` | optional, from `python host/sensor_correction.py <recording>`: every source column unchanged plus per IMU `ax_c … gz_c` (accelerometer / gyroscope corrected with the newest valid six-face jig calibration); the JSON names the calibration file (path, SHA-256) and the parameters used. The accelerometer is corrected only where a leave-one-face-out check shows the correction helps; the quaternions are not corrected. |
 
@@ -585,7 +585,8 @@ found from the PC's own address on that network, no setup. Press *Connect* in Se
 - **What the timestamps can and cannot do:** the first video frame lies between the start request and the first
   *encoding* state (~0.3 s apart on the simulator; measure your camera with `tools/gopro_sync.py --summary data`).
   GoPro does not publish where in that window recording begins, and the camera clock (file times) has 1 s steps.
-  For frame-accurate alignment tap one IMU sharply where the camera sees it, right after Start, and run
+  The GUI places the first frame more closely from the video's **timecode** and the measured camera clock (see
+  [Video start from the camera timecode](#video-start-from-the-camera-timecode) below). For frame-accurate alignment tap one IMU sharply where the camera sees it, right after Start, and run
   `python tools/gopro_sync.py <trial folder> --imu L5 --video-tap <s>`: it finds the tap in that IMU's accelerometer
   (±10 ms at 50 Hz) and writes `video/sync_tap.json` with the offset (video time + offset = IMU time) and how far the
   timestamps alone were from it.
@@ -602,7 +603,8 @@ found from the PC's own address on that network, no setup. Press *Connect* in Se
 - **Review video player** (`/review`, card *Video*): every camera of the trial side by side in one row, each in step with the IMU cursor (play, pause,
   step, speed, drag). Each camera has its own offset; the controls act on the camera picked in *Offset of* or clicked. The offset (IMU time at video time 0, in s) comes from, in
   this order: `video/sync.json` (set by hand here: *−1 frame* / *+1 frame* / type it, *Save offset*; *Reset* removes
-  it), `video/sync_tap.json` (`tools/gopro_sync.py`), else the middle of the timestamp window. A HERO12 / HERO13
+  it), `video/sync_tap.json` (`tools/gopro_sync.py`), the camera timecode (`video.json` `timecode`, when its
+  check passed), else the middle of the timestamp window. The card names the source used. A HERO12 / HERO13
   records HEVC (H.265) only. The player never gives the browser a HEVC file (a browser plays it only through a
   hardware decoder in its graphics process, the part that fails first); it plays an **H.264 copy**
   (`host/video_h264.py`): `video/h264/<same name>.mp4`, picture only, the same frames and frame times as the camera's
@@ -661,6 +663,41 @@ range, a router restart.
 - **Bluetooth scan:** without a service filter. On the lab PC a scan filtered for the GoPro service found no camera
   while an unfiltered scan of the same length found it (2026-12-11), and a camera advertises only now and then when
   it is idle: if the setup finds fewer cameras than are on, press it again.
+
+#### Video start from the camera timecode
+
+Added 2026-12-11 (asked for as "GoPro timecode sync"). What GoPro offers: the Quik app's timecode sync and the GoPro
+Labs *precise time* QR code set the camera clock from a code the camera reads through its lens; the millisecond QR
+code is a GoPro Labs firmware feature (GoPro Labs documentation, gopro.github.io/labs), and the stock firmware's
+`set_date_time` (Open GoPro HTTP specification) takes whole seconds. The lab cameras run stock firmware, so the GUI
+does not set the clock more finely; it **measures** it instead and uses the timecode track every HERO13 MP4 carries.
+
+- **Camera clock:** `GET /gopro/camera/get_date_time` (whole seconds) read back to back on one kept-open
+  connection for 6 s; each change of the camera's second narrows camera clock − PC clock
+  (`gopro.clock_from_reads`). Measured after every connect, again every 5 min while idle (lab choice), and right
+  after every stop (next to the download). Over WiFi on 2026-12-11: fastest read 45 to 55 ms, result ±26 to 41 ms in
+  4 to 8 s. On 2026-12-11 the three clocks were 0.18 to 0.70 s behind the PC (whole seconds set at a random moment); that is what
+  is measured, not corrected.
+- **Timecode:** the HERO13 writes a timecode track (ffmpeg: `timecode : HH:MM:SS:FF`). Measured on the three lab
+  cameras (2026-12-11, firmware H24.01.02.10.00, 119.88 fps): it is the camera clock's time of day at the first frame,
+  counted at 120 frames per timecode second while the video runs at 119.88 fps, so seconds = frames / 119.88. The
+  same rule is assumed for other frame rates (not measured).
+- **Result:** `video.json` `timecode` per camera: the timecode, frame rate, first frame on the PC clock (`t0_unix`),
+  how long after the start request (`after_send_ms`), the clock measurement used (before the start or after the stop,
+  the tighter one; `bound_ms`) and, with both, how far the clock moved during the trial (`clock_change_ms`). A first
+  frame more than 0.5 s outside [start request, encoding seen] is not used (lab threshold). Review then puts the
+  video at `t0_unix` − (PC time − IMU time of the fastest-arriving IMU frame).
+- **Measured on the real cameras (2026-12-11, three HERO13 Black over WiFi, two trials, three PC beeps each, beep
+  onsets found in each camera's audio):** "beep heard − beep sent" on the camera clock was constant per camera within
+  about ±3 ms across beeps and trials, and the differences between cameras matched the measured clock offsets within
+  about 6 ms. So **camera to camera** the timecode with the measured clock agrees within about 6 ms. **Camera to
+  PC / IMU** it is as good as the clock measurement (±26 to 41 ms); the audio could not test that part, because the
+  PC's sound output delay (about 290 ms in that test, the same on all cameras) is not known separately.
+- **For a tighter tie to the IMU:** the sync tap (`tools/gopro_sync.py`) stays the reference. Not built yet: finding
+  the GUI's start / stop beep in each camera's audio automatically, which would need the sound output delay of the
+  PC measured once.
+- Not verified: other frame rates and resolutions, chapters (only the first file's timecode is used), camera clock
+  drift over long sessions (`clock_change_ms` will show it), the USB link (same requests, not run on a camera).
 
 ### Delsys EMG (Trigno SDK)
 
