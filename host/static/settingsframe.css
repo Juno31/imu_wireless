@@ -1,0 +1,14 @@
+/* Settings drawer on pages other than the main one (2026-12-11, user: "make sidebar setting available in data review
+   tab too"). The drawer is not copied: the host page (review.html) loads the main page as /?embed=settings in a
+   full-window, transparent frame (settingsframe.js), and that page shows nothing but its own drawer, scrim and toasts.
+   Same pattern as the spine panel (/spine?embed=1 in the main page). */
+
+/* host page: the frame lies over the whole window, invisible until the embedded page says it is ready */
+.settingsframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; margin: 0; padding: 0;
+  z-index: 1000; background: transparent; }
+.settingsframe:not(.on) { visibility: hidden; pointer-events: none; }
+
+/* embedded page (app.js adds the class when the address has ?embed=settings) */
+html.embed-settings, html.embed-settings body { background: transparent !important; overflow: hidden; }
+html.embed-settings body > :not(#drawer):not(#scrim):not(#toasts) { display: none !important; }
+html.embed-settings .toasts { bottom: 14px; }
