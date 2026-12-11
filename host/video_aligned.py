@@ -78,7 +78,7 @@ def command(exe, inputs, i0, n, fps, dst, audio=True):
     if audio:
         flt += f";[0:a:0]atrim=start={i0 / fps:.6f}:duration={n / fps:.6f},asetpts=PTS-STARTPTS[a]"
         maps += ["-map", "[a]", "-c:a", "aac", "-b:a", "160k"]
-    return [exe, "-hide_banner", "-nostdin", "-y", *src, "-filter_complex", flt, *maps,
+    return [exe, "-hide_banner", "-nostdin", "-v", "error", "-y", *src, "-filter_complex", flt, *maps,
             "-c:v", "libx264", "-preset", "veryfast", "-crf", str(CRF), "-pix_fmt", "yuv420p",
             "-movflags", "+faststart", "-progress", "pipe:1", "-nostats", dst]
 
@@ -170,8 +170,9 @@ class Aligner:
             if lst:
                 i = cmd.index("-i")
                 cmd[i + 1] = lst
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace",
-                                    creationflags=getattr(video_h264, "_LOW", 0))
+            errf = open(dst + ".log", "w+", encoding="utf-8", errors="replace")   # a file, not a pipe: a full
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=errf, text=True, errors="replace",  # stderr
+                                    creationflags=getattr(video_h264, "_LOW", 0))   # pipe would stall ffmpeg
             written = 0
             for line in proc.stdout:
                 if line.startswith("frame="):
@@ -180,8 +181,11 @@ class Aligner:
                     except ValueError:
                         continue
                     progress(int(100 * (k + written / p["frames"]) / len(cams)), f"{name}: frame {written} of {p['frames']}")
-            err = proc.stderr.read()
             proc.wait()
+            errf.seek(0)
+            err = errf.read()
+            errf.close()
+            os.remove(dst + ".log")
             if lst:
                 os.remove(lst)
             if proc.returncode != 0:
