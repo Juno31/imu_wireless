@@ -162,3 +162,15 @@ body:not([data-route="record"]) .shell > .layout { grid-column: 1; }
 .hbar .hb-x { flex: none; width: 28px; height: 28px; border: 0; border-radius: 8px; background: transparent; color: var(--text-2); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .hbar .hb-x:hover { background: var(--surface-2); color: var(--text); }
 .rzrow .rzmsg.link { cursor: pointer; text-decoration: underline; }
+
+/* Camera calibration tab (2026-12-12): progress bar as in Data review (review.css .rv-prog), step list */
+.rv-prog { display: flex; align-items: center; gap: 8px; margin: 4px 0 2px; max-width: 520px; }
+.rv-prog.hidden { display: none; }
+.rv-prog-track { position: relative; flex: 1; height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; }
+.rv-prog-track i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--accent); border-radius: 4px; transition: width .4s; }
+.rv-prog.ind .rv-prog-track i { width: 30%; animation: rvProgInd 1.2s ease-in-out infinite; }
+@keyframes rvProgInd { 0% { left: -30%; } 100% { left: 100%; } }
+.rv-prog span { font-size: 12px; color: var(--text-2); white-space: nowrap; min-width: 3.5em; text-align: right; }
+.cc-steps { margin: 6px 0 10px 18px; padding: 0; line-height: 1.6; }
+.stepn.camn { font-size: 15px; }
+.viewhead .calsub { margin: 0 6px 0 12px; align-self: center; }

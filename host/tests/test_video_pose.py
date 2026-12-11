@@ -9,17 +9,25 @@ Pass criteria, set before the code (plan doc "Markerless pose estimation from th
            base and per-camera counts; imu.csv, the camera files and the aligned files keep their SHA-256
   P3       read_keypoints gives the overlay what the CSV holds (None for empty rows, 26 x 3 values otherwise)
   P4       a failing worker leaves no CSV / pose.json behind and reports its last stderr line
-Phase 2 (2026-12-12, set before the code):
+Phase 2 (2026-12-12, set before the code; P5 / P6 revised the same day after the user's rule below):
   P5       Camera calibration on a board trial (calibration worker replaced by a stand-in): the trial's
            video/camcal/camera_calibration.json holds the checks (V6 lens RMS <= 1 px, V7 scale error <= 1 %, a
-           placement for every camera) and the cameras' serials; when every check passes it is copied to
-           data/<date>/camera_calibration.json; a second calibration keeps the first under its creation time in both
-           places (README rule 4); a calibration that fails a check is saved for the trial but does not replace the day's
-  P6       Video pose with a day calibration: 3D runs on the cameras that qualify and pose.json "pose3d" names them;
-           a camera on timestamp-only sync (V8) or with another serial than the calibrated one is left out with the
-           reason; with fewer than 2 qualifying cameras 3D is skipped with the reason and 2D is still saved;
-           "3D only" (rerun_3d) uses the saved 2D keypoints and the calibration recorded later; read_angles gives
-           the angle columns
+           placement for every camera), the cameras' serials and the recording's start time (events.csv); a second
+           calibration of the same trial keeps the first under its creation time (README rule 4)
+  P6       (user, 2026-12-12: "We don't have to do this for each participant. Make 3D reconstruction use the
+           calibration result recorded latest before the recording.") A recording uses the last calibration that
+           passed its checks and was recorded before it, from any date or participant; a newer one is not used for an
+           older recording, a failed one never; with none before it 3D is skipped with the reason and 2D is still
+           saved. Cameras on timestamp-only sync (V8) or with another serial than the calibrated one are left out
+           with the reason; fewer than 2 cameras -> skipped. "3D only" (rerun_3d) uses the saved 2D keypoints;
+           read_angles gives the angle columns
+  P7       (user, 2026-12-12: "overlay the points into video and save separately within pose folder") the worker's
+           overlay video has one frame per input frame, is H.264, and the skeleton is drawn where the keypoints are
+           (pixel at a trunk keypoint is orange, a frame without a person is unchanged apart from the time label);
+           Poser saves it as video/pose/<trial>_<cam>_pose.mp4 next to the CSV, and leaves none after a failure
+  P8       (conda thread, 2026-12-12) the workers' Python: IMU_POSE_PYTHON, then the conda env imu_pose (user-folder
+           miniconda3 / anaconda3, then `conda run`), then .pose_env; the pip pins are read from
+           environment-pose.yml's pip section (PACKAGES when the file is missing)
 The model itself (RTMPose via rtmlib + OpenVINO) is not run here: it needs its weights from the internet; it was run
 on juno (see docs/gui.md, Video pose).
 """
@@ -106,6 +114,8 @@ STANDIN = textwrap.dedent("""
         return ([[[10.0 + k, 20.0]] * 26], [[0.8] * 26]) if k % 4 else ([], [])
     def rep(i, t): print(json.dumps({{"progress": i, "frames": t}}), flush=True)
     r = pose_worker.process(iter(range(n)), est, a["--out"], float(a["--t0"]), float(a["--fps"]), n, rep)
+    if a.get("--overlay"):
+        open(a["--overlay"], "wb").write(b"overlay")
     r.update(device="CPU", width=1920, height=1080, seconds=0.1, frames_per_s=n / 0.1)
     print(json.dumps({{"done": r}}), flush=True)
 """)
@@ -228,10 +238,27 @@ class Poser(unittest.TestCase):
 
     VIDEO = {"cams": [{"name": "cam1", "serial": "C3501324499132"}, {"name": "cam2", "serial": "C3501324488587"}]}
 
-    def day_cal(self):
-        return os.path.join(self.d, "2026-12-11", "camera_calibration.json")
+    def started(self, folder, t):
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "events.csv"), "w", encoding="utf-8") as f:
+            f.write(f"pc_time_s,frame,t_us,kind,text\n{t:.4f},,,start,\n")
 
-    def test_p5_calibration_checks_day_copy_keeps_old(self):
+    def cal_at(self, date, name, t, ok=True, serials=None):
+        """A board recording at unix time t with a calibration (checks ok or not)."""
+        folder = os.path.join(self.d, date, "S900", name)
+        self.started(folder, t)
+        cdir = os.path.join(folder, "video", "camcal")
+        os.makedirs(cdir, exist_ok=True)
+        eye = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+        cal = {"created": f"cal {name}", "trial": name, "checks": {"ok": ok},
+               "intrinsics": {c: {"K": eye, "dist": [0] * 5, "rms_px": 0.4} for c in ("cam1", "cam2")},
+               "extrinsics": {c: {"R": eye, "t": [0, 0, 3]} for c in ("cam1", "cam2")}, "serials": serials or {}}
+        with open(os.path.join(cdir, "camera_calibration.json"), "w", encoding="utf-8") as f:
+            json.dump(cal, f)
+        return folder
+
+    def test_p5_calibration_checks_keeps_old(self):
+        self.started(self.trial, 1765400000.0)
         before = {p: sha(p) for p in self.files}
         res = self.poser().run_calibration(self.trial, self.VIDEO)
         self.assertEqual({p: sha(p) for p in self.files}, before)
@@ -241,49 +268,37 @@ class Poser(unittest.TestCase):
             cal = json.load(f)
         self.assertEqual(cal["serials"]["cam2"], "C3501324488587")
         self.assertEqual(cal["trial"], "S900_flexion_trial01")
+        self.assertEqual(cal["recorded_unix"], 1765400000.0)
         self.assertTrue(cal["checks"]["lens_rms_ok"] and cal["checks"]["scale_ok"] and cal["checks"]["placement_ok"])
-        self.assertEqual(sha(self.day_cal()), sha(own))
         os.environ["CAL_CREATED"] = "2026-12-11 11:00:00"
         try:
             self.poser().run_calibration(self.trial, self.VIDEO)
         finally:
             os.environ.pop("CAL_CREATED")
-        for d in (os.path.dirname(own), os.path.dirname(self.day_cal())):
-            self.assertTrue(os.path.isfile(os.path.join(d, "camera_calibration_20261211100000.json")), d)
-        with open(self.day_cal(), encoding="utf-8") as f:
-            self.assertEqual(json.load(f)["created"], "2026-12-11 11:00:00")
+        self.assertTrue(os.path.isfile(os.path.join(os.path.dirname(own), "camera_calibration_20261211100000.json")))
         os.environ["CAL_SCALE"] = "2.0"
-        os.environ["CAL_CREATED"] = "2026-12-11 12:00:00"
         try:
             res = self.poser().run_calibration(self.trial, self.VIDEO)
         finally:
             os.environ.pop("CAL_SCALE")
-            os.environ.pop("CAL_CREATED")
-        self.assertFalse(res["checks"]["ok"])
-        self.assertFalse(res["checks"]["scale_ok"])
-        with open(self.day_cal(), encoding="utf-8") as f:
-            self.assertEqual(json.load(f)["created"], "2026-12-11 11:00:00")     # the day's stays the passing one
-        with open(own, encoding="utf-8") as f:
-            self.assertEqual(json.load(f)["created"], "2026-12-11 12:00:00")
-        self.assertEqual(self.poser().state(self.trial)["calibration"]["created"], "2026-12-11 12:00:00")
+        self.assertFalse(res["checks"]["ok"] or res["checks"]["scale_ok"])
+        self.assertEqual(video_pose.calibrations(self.d), [])            # a failed one is never used
 
-    def write_day_cal(self, serials=None):
-        eye = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
-        cal = {"created": "2026-12-11 09:00:00", "intrinsics": {c: {"K": eye, "dist": [0] * 5, "rms_px": 0.4}
-                                                                for c in ("cam1", "cam2")},
-               "extrinsics": {c: {"R": eye, "t": [0, 0, 3]} for c in ("cam1", "cam2")}, "serials": serials or {}}
-        with open(self.day_cal(), "w", encoding="utf-8") as f:
-            json.dump(cal, f)
-
-    def test_p6_3d_cameras_and_reasons(self):
+    def test_p6_latest_before_any_date(self):
+        self.started(self.trial, 2000.0)                                  # the participant's trial, 2026-12-11
         pj = self.poser().run(self.trial, self.VIDEO)                    # no calibration yet
-        self.assertIn("no camera calibration", pj["pose3d"]["skipped"])
-        self.write_day_cal()
+        self.assertIn("no camera calibration recorded before", pj["pose3d"]["skipped"])
+        self.assertEqual(set(pj["cams"]), {"cam1", "cam2"})
+        self.cal_at("2026-12-01", "S900_camcal_trial01", 500.0)            # an older one, another day
+        self.cal_at("2026-12-10", "S900_camcal_trial02", 1500.0)           # the last before the trial
+        self.cal_at("2026-12-10", "S900_camcal_trial03", 1600.0, ok=False)  # later but failed
+        self.cal_at("2026-12-12", "S900_camcal_trial04", 3000.0)           # after the trial
         pj = self.poser().rerun_3d(self.trial, self.VIDEO)               # calibration recorded later: 3D only
         self.assertEqual(pj["pose3d"]["cams"], ["cam1", "cam2"])
-        self.assertEqual(pj["pose3d"]["calibration"], "../../camera_calibration.json")
+        self.assertIn("S900_camcal_trial02", pj["pose3d"]["calibration"])
+        self.assertEqual(self.poser().state(self.trial)["calibration"]["from_trial"], "S900_camcal_trial02")
+        self.assertEqual(video_pose.latest_calibration(self.d)[1]["trial"], "S900_camcal_trial04")
         odir = os.path.join(self.trial, "video", "pose")
-        self.assertTrue(os.path.isfile(os.path.join(odir, "S900_flexion_trial01_trunk_angles.csv")))
         a = video_pose.read_angles(os.path.join(odir, "S900_flexion_trial01_trunk_angles.csv"))
         self.assertEqual(a["cols"]["thorax_flex_deg"], [1.5, None])
         self.assertEqual(a["t"], [0.0123, 0.020642])
@@ -296,13 +311,114 @@ class Poser(unittest.TestCase):
         self.assertIn("fewer than 2 cameras", pj["pose3d"]["skipped"])
         self.assertIn("timestamps", pj["pose3d"]["excluded"]["cam2"])
         self.assertEqual(set(pj["cams"]), {"cam1", "cam2"})
-        # another physical camera under the name cam1
+        # another physical camera under the name cam1 in the calibration that applies
         self.al["cams"]["cam2"]["offset_src"] = "camera timecode + camera clock, ±30 ms"
         with open(os.path.join(self.trial, "video", "aligned", "aligned.json"), "w") as f:
             json.dump(self.al, f)
-        self.write_day_cal({"cam1": "C3501324409926", "cam2": "C3501324488587"})
+        self.cal_at("2026-12-11", "S900_camcal_trial05", 1900.0, serials={"cam1": "C3501324409926", "cam2": "C3501324488587"})
         pj = self.poser().run(self.trial, self.VIDEO)
         self.assertIn("another camera", pj["pose3d"]["excluded"]["cam1"])
+
+    def test_p7_overlay_saved_next_to_csv(self):
+        import video_h264
+        if not video_h264.find_ffmpeg():
+            self.skipTest("no ffmpeg")
+        self.poser().run(self.trial, {"cams": []})
+        odir = os.path.join(self.trial, "video", "pose")
+        names = sorted(os.listdir(odir))
+        self.assertIn("S900_flexion_trial01_cam1_pose.mp4", names)
+        self.assertFalse([n for n in names if ".part" in n])
+
+
+class Overlay(unittest.TestCase):
+    def test_p7_draw_and_encode(self):
+        try:
+            import cv2
+            import numpy as np
+        except ImportError:
+            self.skipTest("no OpenCV")
+        import video_h264
+        ff = video_h264.find_ffmpeg()
+        if not ff:
+            self.skipTest("no ffmpeg")
+        d = tempfile.mkdtemp()
+        try:
+            w, h, n = 320, 240, 12
+            path = os.path.join(d, "o.mp4")
+            enc = pose_worker.overlay_writer(ff, path, w, h, 30.0)
+            kp = [[160.0 + (j % 3) * 10, 60.0 + j * 6] for j in range(26)]
+            kp[5], kp[6], kp[11], kp[12] = [120.0, 80.0], [200.0, 80.0], [130.0, 170.0], [190.0, 170.0]
+            drawn = []
+            for k in range(n):
+                img = np.full((h, w, 3), 60, np.uint8)
+                kps, scs = ([kp], [[0.9] * 26]) if k % 2 else ([], [])
+                r, _ = pose_worker.row(k, 0.0, 30.0, kps, scs)
+                pose_worker.draw(cv2, img, k, r, k / 30.0)
+                drawn.append(img.copy())
+                enc.stdin.write(img.tobytes())
+            enc.stdin.close()
+            self.assertEqual(enc.wait(), 0)
+            b, g, rr = drawn[1][80, 120]
+            self.assertTrue(rr > 200 and b < 80, f"left shoulder pixel {drawn[1][80, 120]}")   # orange (BGR 0,102,255)
+            self.assertTrue((drawn[0][150:, :] == 60).all())                                # no person: nothing drawn
+            cap = cv2.VideoCapture(path)
+            cnt = 0
+            while cap.read()[0]:
+                cnt += 1
+            self.assertEqual(cnt, n)
+            self.assertEqual(video_h264.codec(path), "h264")
+        finally:
+            shutil.rmtree(d)
+
+
+class EnvLookup(unittest.TestCase):
+    """P8 (2026-12-12, conda thread): IMU_POSE_PYTHON, then conda env imu_pose, then .pose_env; pins from
+    environment-pose.yml's pip section."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.env = {k: os.environ.get(k) for k in ("HOME", "IMU_POSE_PYTHON", "USERPROFILE")}
+        os.environ["HOME"] = os.environ["USERPROFILE"] = self.tmp
+        os.environ.pop("IMU_POSE_PYTHON", None)
+        video_pose._conda_py.clear()
+        self.which = video_pose.shutil.which
+        video_pose.shutil.which = lambda name: None       # no conda on the PATH in this test
+
+    def tearDown(self):
+        video_pose.shutil.which = self.which
+        video_pose._conda_py.clear()
+        for k, v in self.env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_order(self):
+        self.assertEqual(video_pose.env_python(), video_pose.venv_python())
+        video_pose._conda_py.clear()
+        sub = ("python.exe",) if os.name == "nt" else ("bin", "python")
+        exe = os.path.join(self.tmp, "miniconda3", "envs", "imu_pose", *sub)
+        os.makedirs(os.path.dirname(exe))
+        open(exe, "w").close()
+        self.assertEqual(video_pose.env_python(), exe)
+        os.environ["IMU_POSE_PYTHON"] = "/x/python"
+        self.assertEqual(video_pose.env_python(), "/x/python")
+
+    def test_pins(self):
+        yml = os.path.join(self.tmp, "environment-pose.yml")
+        with open(yml, "w") as f:
+            f.write("name: imu_pose\ndependencies:\n  - python=3.11.18\n  - pip\n  - pip:\n"
+                    "      - rtmlib==0.0.16   # pose model\n      - 'scipy==1.17.1'\n\n      - numpy==2.4.6\n"
+                    "prefix: none\n")
+        old = video_pose.ENV_YML
+        try:
+            video_pose.ENV_YML = yml
+            self.assertEqual(video_pose.pinned_packages(), ["rtmlib==0.0.16", "scipy==1.17.1", "numpy==2.4.6"])
+            video_pose.ENV_YML = yml + ".missing"
+            self.assertEqual(video_pose.pinned_packages(), video_pose.PACKAGES)
+        finally:
+            video_pose.ENV_YML = old
 
 
 if __name__ == "__main__":
