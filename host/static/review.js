@@ -668,8 +668,35 @@ function setupVideo() {
   sel.closest("label").classList.toggle("hidden", v.cams.length < 2);
   $("rvVidFetch").classList.toggle("hidden", v.cams.every((c) => c.files.length));
   selectCam(v.cams.some((c) => c.name === want) ? want : v.cams[0].name, false);
+  $("rvVidAlign").disabled = !v.cams.some((c) => c.files.length);
+  alignPoll(false);
   syncVideo(true);
 }
+// "Save aligned videos": the server cuts every camera's file to the span covered by the IMU recording and all cameras
+// (video_aligned.py); the line under the card shows the progress or what was saved.
+function alignText(j) {
+  if (j.state === "running") return `Saving aligned videos… ${j.pct || 0} %${j.step ? " (" + j.step + ")" : ""}`;
+  if (j.state === "done") return `Aligned videos saved in video/aligned/: ${j.frames} frames each, frame 0 at IMU ${Number(j.t0_imu_s).toFixed(3)} s`
+    + " (aligned.json lists each camera's first frame and offset). Saved with the offsets at that moment: save again after changing an offset.";
+  if (j.state === "error") return `Aligned videos not saved: ${j.error}`;
+  return "";
+}
+async function alignPoll(start) {
+  const rel = D && D.meta.rel;
+  if (!rel) return;
+  for (;;) {
+    const r = await (await fetch("/api/video/aligned", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rel, action: start ? "start" : "state" }) })).json().catch((e) => ({ ok: false, error: e.message }));
+    start = false;
+    if (!D || D.meta.rel !== rel) return;
+    if (!r.ok) { $("rvVidAligned").textContent = `Aligned videos not saved: ${r.error || "the server refused"}`; $("rvVidAlign").disabled = false; return; }
+    $("rvVidAligned").textContent = alignText(r.job);
+    $("rvVidAlign").disabled = r.job.state === "running";
+    if (r.job.state !== "running") return;
+    await new Promise((ok) => setTimeout(ok, 800));
+  }
+}
+$("rvVidAlign").onclick = () => alignPoll(true);
 $("rvVidCam").onchange = () => selectCam($("rvVidCam").value, true);
 function selectCam(name, remember) {
   VC = VCS.find((x) => x.cam.name === name) || VCS[0];
