@@ -152,16 +152,14 @@ class H264Copies(GoProWithRecordings):
 
     def test_no_ffmpeg(self):                                           # H5
         d, rel, name = self.take(video_h264=False)
-        find, inst = video_h264.find_ffmpeg, video_h264.install_ffmpeg
-
-        def no_install():
-            raise RuntimeError("no ffmpeg on this PC and it could not be installed")
-        video_h264.find_ffmpeg, video_h264.install_ffmpeg = (lambda: None), no_install
-        self.addCleanup(lambda: (setattr(video_h264, "find_ffmpeg", find), setattr(video_h264, "install_ffmpeg", inst)))
+        find = video_h264.find_ffmpeg
+        video_h264.find_ffmpeg = lambda: None                            # no ffmpeg: an error that names setup.bat
+        self.addCleanup(lambda: setattr(video_h264, "find_ffmpeg", find))
         self.app.video_h264(rel, [name])
         vd = os.path.join(d, "video")
         self.assertTrue(wait_for(lambda: self.app.h264.state(vd, name)["state"] == "error", 20))
         self.assertIn("no ffmpeg", self.app.h264.state(vd, name)["error"])
+        self.assertIn("setup.bat", self.app.h264.state(vd, name)["error"])
         self.assertEqual([f for f in os.listdir(vd) if f.endswith(".mp4")], [name])
         self.assertFalse(os.listdir(os.path.join(vd, "h264")) if os.path.isdir(os.path.join(vd, "h264")) else [])
         video_h264.find_ffmpeg = find                                    # ffmpeg is there again: asking again retries
