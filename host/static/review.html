@@ -37,6 +37,7 @@
     <input class="filesearch" id="rvSearch" placeholder="Filter by subject, task, trial or date" autocomplete="off">
     <label class="rv-check hidden" id="rvOnlySelWrap" title="Only the recordings of the date and participant chosen in step 2 (Session &amp; participant). Untick to see every participant."><input type="checkbox" id="rvOnlySel" checked> Only <b id="rvOnlySelWho"></b></label>
     <label class="rv-check"><input type="checkbox" id="rvShowCal"> Show jig calibrations</label>
+    <label class="rv-check" title="Only the trials of step 4 (Task recording). Hides calibrations (jig, still hold, forward bend, re-zero) and EMG-only recordings (EMG offset, MVC, RVC)."><input type="checkbox" id="rvOnlyTask"> Only task recordings</label>
     <div class="rv-sessions" id="rvSessions"></div>
   </aside>
 
@@ -137,9 +138,15 @@
           </section>
           <section class="card rv-plotcard hidden" id="rvEmgCard"><!-- shown when the trial has Delsys EMG (emg.json) -->
             <div class="fileshead"><h2>EMG</h2><span class="hint" id="rvEmgHint"></span><div class="spacer"></div>
-              <div class="seg" id="rvEmgMode" title="Raw envelope (min/max) or 100 ms RMS"><button data-v="raw" class="on">Raw</button><button data-v="rms">RMS</button><button data-v="norm" id="rvEmgNorm" title="RMS as % of the MVC / RVC reference (step 5 · MVC / RVC)">%MVC</button></div>
+              <div class="seg" id="rvEmgMode" title="Raw envelope (min/max) or 100 ms RMS"><button data-v="raw" class="on">Raw</button><button data-v="rms">RMS</button><button data-v="norm" id="rvEmgNorm" title="RMS as % of the MVC / RVC reference (step 5 · MVC / RVC)">%MVC</button><button data-v="proc" id="rvEmgProc" title="Processed: 30 Hz high-pass, artefacts left out, 100 ms RMS as % of the recomputed MVC (EMG analysis card · Process EMG)">Processed</button></div>
               <div class="seg" id="rvEmgScale" title="Vertical scale"><button data-v="each" class="on">Per channel</button><button data-v="same">Shared</button></div></div>
             <div class="rv-tracks" id="rvEmgTracks"></div>
+          </section>
+          <section class="card rv-plotcard hidden" id="rvEmgaCard"><!-- EMG analysis (emg_process.py): task trials with EMG -->
+            <div class="fileshead"><h2>EMG analysis</h2><span class="hint" id="rvEmgaHint"></span><div class="spacer"></div>
+              <button class="btn small" id="rvEmgaRun" title="Process every EMG trial of this participant (run after the experiment; about 20 s)">Process EMG</button></div>
+            <div class="rv-magtables"><table class="rv-magt" id="rvEmgaTable"></table></div>
+            <p class="cap" id="rvEmgaNote"></p>
           </section>
           <section class="card rv-plotcard hidden" id="rvMagCard"><!-- shown when the trial has mag.csv (magnetometer comparison) -->
             <div class="fileshead"><h2>Magnetometer comparison</h2><span class="hint" id="rvMagHint"></span></div>

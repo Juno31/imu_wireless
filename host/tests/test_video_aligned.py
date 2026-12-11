@@ -7,6 +7,9 @@ Pass criteria, set before the code:
   A3  end to end (needs ffmpeg): two synthetic 119.88 fps videos whose frames carry a global frame number in their
       brightness, started 30 frames apart: the aligned files have the same number of frames and frame k shows the same
       global frame in both; the camera files are unchanged; aligned.json written
+  A4  (2026-12-12, [WinError 5] on the lab PC) the old aligned file is held open by another reader: the new copy
+      takes its place as soon as the reader lets go; when it never does, the error names the file and says it is in
+      use, the old file stays as it was and no .part file is left
 """
 import json
 import os
@@ -55,6 +58,46 @@ class Plan(unittest.TestCase):
             video_aligned.plan([{"name": "a", "offset_s": 0}, {"name": "b", "offset_s": 0}], 5, {"a": (FPS, 5), "b": (59.94, 5)})
         with self.assertRaises(ValueError):
             video_aligned.plan([{"name": "a", "offset_s": 10}], 5, {"a": (FPS, 5)})
+
+
+class Replace(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="aligned_replace_")
+        self.src, self.dst = os.path.join(self.tmp, "a.mp4.part.mp4"), os.path.join(self.tmp, "a.mp4")
+        for p, b in ((self.src, b"new"), (self.dst, b"old")):
+            with open(p, "wb") as f:
+                f.write(b)
+        self.real = os.replace
+
+    def tearDown(self):
+        video_aligned.os.replace = self.real
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def held(self, until):
+        """os.replace as Windows does it while another program has dst open (until = time it lets go)."""
+        import time
+
+        def rep(a, b):
+            if b == self.dst and time.time() < until:
+                raise PermissionError(13, "Access is denied", b)
+            return self.real(a, b)
+        video_aligned.os.replace = rep
+
+    def test_a4_reader_lets_go(self):
+        import time
+        self.held(time.time() + 1.2)
+        video_aligned._replace(self.src, self.dst, wait_s=5)
+        self.assertEqual(read(self.dst), b"new")
+        self.assertFalse(os.path.exists(self.src))
+
+    def test_a4_reader_keeps_it(self):
+        import time
+        self.held(time.time() + 60)
+        with self.assertRaises(RuntimeError) as e:
+            video_aligned._replace(self.src, self.dst, wait_s=1)
+        self.assertIn("a.mp4 is open in another program", str(e.exception))
+        self.assertEqual(read(self.dst), b"old")
+        self.assertFalse(os.path.exists(self.src))
 
 
 class EndToEnd(unittest.TestCase):

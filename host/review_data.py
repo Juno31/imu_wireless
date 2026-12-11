@@ -25,6 +25,7 @@ from urllib.parse import urlencode
 
 import numpy as np
 
+import emg_process
 import video_h264
 
 MAX_ROWS = 60000              # longer recordings are thinned for the page (every n-th frame)
@@ -429,9 +430,16 @@ def _emg(folder, subject_dir=None):
         chans.append({"name": nm, "muscle": "", "side": "", "min": _round(xb[:, :, j].min(axis=1), 4),
                       "max": _round(xb[:, :, j].max(axis=1), 4), "rms": _round(rms[:, j], 5),
                       "ref_mv": ref_mv or None, "ref_kind": ref_kind if ref_mv else None})
+    # post-processed envelope + outcomes (emg_process.py, Review · EMG analysis), when the participant was processed
+    proc = None
+    if os.path.isfile(os.path.join(folder, emg_process.JSON_NAME)):
+        try:
+            proc = emg_process.review_payload(folder, per / fs, nb)
+        except Exception as e:                       # noqa: BLE001  (the raw view must still open)
+            proc = {"error": f"{type(e).__name__}: {e}"}
     return {"t0": round(t0, 4), "t0_src": src, "n_samples": int(len(x)), "rate_hz": fs, "bin_s": per / fs,
             "channels": chans, "norm_source": ref_src if any(c["ref_mv"] for c in chans) else None,
-            "norm_saved": (ref or {}).get("created"), "file": os.path.basename(path)}
+            "norm_saved": (ref or {}).get("created"), "file": os.path.basename(path), "proc": proc}
 
 
 def load(folder, root):

@@ -27,8 +27,8 @@ prefix here.
   `esp32_espnow_dongle`. `espnow_link.h` / `espnow_radio.h` exist in both ESP32 sketches and must stay identical.
 - **Host** (`host/`): `server.py` (HTTP API, state, start / stop sequence), `link.py` (packet link),
   `recorder.py` (trial folder and files), `spinecal.py` (jig alignment, still hold, forward bend, heading re-zero),
-  `spine_export.py` (`spine_kinematics.csv`), `posture_set.py` (kept jig + still hold + bend set, individual standing posture), `delsys.py`, `emg_xlsx.py` (Excel copy of the EMG with the Raw EMG Signals chart), `mvc.py`, `gopro.py` (USB or WiFi / COHN), `hotspot.py` + `hotspot.ps1` (this PC's Windows mobile hotspot for the cameras), `gopro_cohn.py`
-  (WiFi setup of the cameras over Bluetooth), `video_h264.py`, `video_aligned.py` (Review: videos cut to the IMU recording), `video_pose.py` + `pose_worker.py` + `camcal_worker.py` + `pose3d_worker.py` (Review: 2D body keypoints of the aligned videos, camera calibration from a ChArUco board, 3D trunk angles; workers run in their own environment: conda env `imu_pose`, else `.pose_env`), `session_sync.py` (Review: Sync session = SD copies, videos, aligned videos), `pose_batch.py` (Review: Pose all = Video pose of every trial of a session), `mag_compare.py`, `review_data.py`, `hwdiag.py`
+  `spine_export.py` (`spine_kinematics.csv`), `posture_set.py` (kept jig + still hold + bend set, individual standing posture), `delsys.py`, `emg_process.py` (EMG post-processing after the experiment: filter, artefact marks, references, flexion phases, outcomes), `emg_xlsx.py` (Excel copy of the EMG with the Raw EMG Signals chart), `mvc.py`, `gopro.py` (USB or WiFi / COHN), `hotspot.py` + `hotspot.ps1` (this PC's Windows mobile hotspot for the cameras), `gopro_cohn.py`
+  (WiFi setup of the cameras over Bluetooth), `video_h264.py`, `video_aligned.py` (Review: videos cut to the IMU recording), `video_pose.py` + `pose_worker.py` + `camcal_worker.py` + `pose3d_worker.py` (Review: 2D body keypoints of the aligned videos, camera calibration from a ChArUco board, 3D trunk angles; workers run in their own environment: conda env `imu_pose`, else `.pose_env`), `session_sync.py` (Review: Sync session = SD copies, videos, aligned videos), `pose_batch.py` (Review: Pose all = Video pose of every trial of a session), `mag_compare.py`, `magbridge.py` (heading jump of a restarted IMU from the magnetometer), `review_data.py`, `hwdiag.py`
   (hardware diagnose over the Teensy's USB cable), simulators `sim_board.py` / `sim_delsys.py` / `sim_gopro.py`.
 - **GUI** (`host/static/`): plain HTML / CSS / JavaScript, no framework and no build step. `index.html`
   + `app.js` (steps 1 to 5), `review.html` + `review.js` (step 6), `spine*.js` (3D model and angle math),
@@ -48,11 +48,16 @@ python host/server.py --sim --no-browser      any system (from the repository's 
 ```
 
 More simulator switches: `--sim-delsys` (`--sim-emg-sensors N`: N paired sensors, default 4), `--sim-gopro N` (`--sim-gopro-wifi`: as WiFi cameras), `--sim-jig`, `--sim-dongle`, `--sim-drop 0.02`,
-`--sim-fault imu:T7,busB` (see `sim_board.py`). The server needs only the Python standard library plus numpy;
-pyserial for USB, `imageio-ffmpeg` for the Review video copies. `start.bat` takes Python from `.venv` in the top
-folder, then the conda env `daq` (user-folder miniconda3 / anaconda3, then wherever `conda run` finds it), then
-the PATH. `setup.bat --no-pause` is the unattended form used by the ChatGPT setup prompt in the README; change the
-prompt when setup.bat, start.bat, make_shortcut.ps1 or requirements.txt change.
+`--sim-fault imu:T7,busB` (see `sim_board.py`). The server needs only the Python standard library plus numpy and
+pandas; pyserial for USB, `imageio-ffmpeg` for the Review video copies, `bleak` for the GoPro WiFi setup.
+**Dependencies live in `environment.yml`** (conda env `imu-record`, exact versions from the lab PC) and, for a setup without
+conda, in `requirements.txt` (same pins); `environment-pose.yml` is the separate conda env `imu_pose` for Video pose
+(`setup.bat --pose`). A new package goes into these files with its version, never into a pip call at run time.
+`setup.bat` creates `imu-record` or runs `conda env update` on it (never `--prune`). Until 2026-12-12 the GUI ran
+in the env `daq` of the wired IMU DAQ GUI; `start.bat` still falls back to it. `start.bat` takes Python from `.venv` in the top
+folder, then the conda env `imu-record`, then the older `daq` (each: user-folder miniconda3 / anaconda3, then
+wherever `conda run` finds it), then the PATH. `setup.bat --no-pause` is the unattended form used by the ChatGPT setup prompt in the README; change the
+prompt when setup.bat, start.bat, make_shortcut.ps1, environment*.yml or requirements.txt change.
 
 The running server keeps the Python code it started with: after a Python change, the server window must be closed
 and started again. A change in `static/` needs only a browser reload.
@@ -119,9 +124,10 @@ arduino-cli compile --fqbn teensy:avr:teensy41:usb=serial firmware/teensy_imu_wi
 | What happens at Start / Stop, and in which order (GoPro, EMG, IMU) | `host/server.py`, the `docs/gui.md` sections on GoPro and Delsys |
 | Joint angles, kyphosis / lordosis, body frame | `host/spinecal.py`, `host/spine_export.py`, `static/spinemath.js`, `tests/test_spine_export.py` |
 | Participant's standing posture, which calibration set is kept | `host/posture_set.py`, `docs/gui.md` *Individual posture*, `tests/test_posture_set.py` |
-| Heading after an IMU restart | `docs/hardware.md` *After an IMU restart*; `spinecal.rezero_headings`, `tests/test_rezero.py` |
+| Heading after an IMU restart | `docs/hardware.md` *After an IMU restart*; `spinecal.rezero_headings`, `tests/test_rezero.py`; magnetometer bridge `magbridge.py`, `tests/test_mag_bridge.py`, `tools/mag_bridge_report.py` |
 | Why IMUs restart, reset logic, fault log | `docs/hardware.md` *Firmware* and *Hardware reset*; `firmware/teensy_imu_wifi/bno085.cpp`; `tools/restart_report.py` |
 | EMG normalisation (MVC / RVC) | `host/mvc.py` (method and sources in the file and on the GUI page) |
+| EMG post-processing and outcomes (FRR, % MVC per phase) | `host/emg_process.py`, `docs/gui.md` *EMG post-processing*, `tests/test_emg_process.py` |
 | EMG / video time alignment | `tools/emg_sync.py`, `tools/gopro_sync.py`; the timing paragraphs in `docs/gui.md` |
 | Packet formats | `docs/develop.md` *Link protocol*; `host/link.py`; `firmware/esp32_wifi_bridge/espnow_link.h` |
 | Bench check of the hardware (USB) | `docs/gui.md` *Hardware diagnose*; `host/hwdiag.py`, `static/hwdiag.js`, `tests/test_hwdiag.py` |

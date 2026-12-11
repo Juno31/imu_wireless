@@ -45,6 +45,10 @@
 .rv-spine { position: sticky; top: 124px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 .rv-spine .fileshead { flex-wrap: wrap; row-gap: 6px; }
 .rv-spine .fileshead .hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 100%; order: 3; }
+/* EMG card: the hint on its own line, one line high, so switching Raw / RMS / %MVC / Processed never moves the tracks
+   (2026-12-12: the longer hints wrapped differently and shifted the card by one line at 1920 px) */
+#rvEmgCard .fileshead, #rvEmgaCard .fileshead { flex-wrap: wrap; row-gap: 6px; }
+#rvEmgCard .fileshead .hint, #rvEmgaCard .fileshead .hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 100%; order: 3; }
 .rv-spine .seg button { padding: 2px 8px; font-size: 12px; }
 .rv-stage { position: relative; height: min(48vh, 460px); border-radius: 10px; background: var(--surface-2); overflow: hidden; }
 .rv-three { position: absolute; inset: 0; }
@@ -190,3 +194,5 @@
 .rv-sessions .sessgroup { flex-wrap: wrap; row-gap: 4px; }
 .rv-sessions .sessgroup .rv-poseall { margin-left: 0; }
 .rv-sessions .sessgroup .rv-sync + .rv-poseall { margin-left: 0; }
+#rvEmgaTable td { white-space: nowrap; }
+#rvEmgaTable td:last-child { white-space: normal; text-align: left; font-family: inherit; }

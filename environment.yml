@@ -1,0 +1,21 @@
+# Python environment of the IMU Wireless GUI (host/server.py and the tools).
+# setup.bat creates it (conda env create) or brings an existing "imu-record" up to it (conda env update, never
+# removes packages). Named after the program (IMU Record) on 2026-12-12; before that the GUI ran in "daq", the env of
+# the wired IMU DAQ GUI (Juno31/imu-daq), which start.bat still finds when "imu-record" does not exist.
+# Versions are the ones the GUI ran with on the lab PC "juno" (conda list -n daq, 2026-12-12). Change a pin only
+# together with a test run (python -m unittest discover -s host/tests) and a start of the GUI.
+# Without conda, setup.bat installs requirements.txt (the same pins) into .venv instead.
+name: imu-record
+channels:
+  - conda-forge
+  - nodefaults             # conda-forge only, also where the PC's .condarc adds the Anaconda "defaults" channel
+dependencies:
+  - python=3.11.18
+  - numpy=2.4.6
+  - pandas=3.1.1            # spinecal / spine_export / jig_calibration read csv files with it
+  - pyserial=3.5            # USB: Teensy (hardware diagnose, SD fetch), ESP-NOW dongle
+  - pip=26.2.2
+  - pip:
+      - imageio-ffmpeg==0.8.1   # carries ffmpeg.exe: H.264 copies, aligned videos, GoPro timecode (video_h264.py)
+      - bleak==3.1.0            # Bluetooth: WiFi (COHN) setup of the GoPros (gopro_cohn.py); USB cameras do not need it
+      - winrt-runtime==4.1.0    # bleak's Windows Bluetooth layer, as on juno (left free, pip took 4.2.1 on 2026-12-12)
