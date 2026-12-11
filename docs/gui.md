@@ -337,6 +337,12 @@ found from the PC's own address on that network, no setup. Press *Connect* in Se
   the person choice and the files without the model. **Not verified yet:** detection on a participant (the
   recordings on juno so far show the cameras' desk, not a person; validation V3 needs a trial with a person in view
   of all cameras) and the NVIDIA GPU (not used: OpenVINO runs on the Intel GPU).
+- **Progress bars** (added 2026-12-12 at the user's request): *Save aligned videos*, *Video pose*, *Camera
+  calibration*, *3D angles*, the H.264 copies in the video tiles and *Sync session* show a bar with the job's
+  percentage while they run (frames read by the pose model over the frames of all cameras, frames encoded, bytes
+  copied); a moving bar without a number while no percentage is known yet (installing the pose packages or ffmpeg).
+  It is the job's own count, not a time estimate. Checked in a browser against the simulator with the job states
+  replayed; the H.264 tile bar was not shown in that check (the test trial already had its copies).
 - **Camera calibration** (Review, *Camera calibration*; `host/camcal_worker.py`, added 2026-12-12; phase 2). Needed
   once for each camera placement (the user chose a printed board on 2026-12-12). Board: project file
   `charuco_7x5_115mm_A1.pdf` (7 × 5 squares of 115 mm, markers 86 mm, OpenCV `DICT_5X5_100`), printed at 100 % on
@@ -553,7 +559,9 @@ What is already on the PC is skipped, so the button can be pressed again at any 
 was out of reach: a second run on a complete session downloads and encodes nothing and ends within seconds. A step
 that cannot run (no board connected, a camera not connected) is reported and the next step still runs. While it
 runs the button shows the step and becomes *Cancel*; the box under the session head shows what is being copied or
-encoded. At the end the box keeps its two lines when everything is complete, and adds a line for every recording
+encoded, with a progress bar of that file (its percentage of bytes copied or frames encoded; the tooltip names the
+step and the recording, "recording 3 of 8"; there is no percentage over the whole sync, because the steps take very
+different times). At the end the box keeps its two lines when everything is complete, and adds a line for every recording
 that is not, with the reason (SD copy missing, a camera's video missing, not aligned). The button turns into
 **Synced · n** when every recording is complete. The same result is saved as `data/<date>/<subject>/sync_report.json`.
 Nothing can be recorded while a sync runs (its downloads and the video encoder would take WiFi and CPU from the
