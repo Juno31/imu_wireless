@@ -201,7 +201,8 @@ jig (`host/spinecal.py`, `server.py` *heading check*, `tests/test_rezero.py`):
   as one. The bar says *Measuring the heading jump with the magnetometer* for about 5 s, then *Heading restored*.
   The jump is refused, and the 3 s still stand applies as before, when the magnetometer accuracy is below 2 of 3, δ
   moves more than 3° (SD) in a window, the BNO085's own heading-error estimate is above 20°, there are fewer than
-  5 samples in a window, or the last sample before the restart is more than 30 s old. All of these are lab
+  5 samples in a window, the IMU was away more than 2 s (from the loss to its last return), or the last sample
+  before the restart is more than 30 s old. All of these are lab
   thresholds from the analysis below, not literature values. An IMU restarted after the still hold gets its offset
   through the same path as a stand (`spine_cal.json` `rezero[]` with `rel` "magnetometer" and the old offset in
   `align_before`); an IMU restarted between the jig alignment and the still hold gets its `q_world_offset` and
@@ -210,9 +211,10 @@ jig (`host/spinecal.py`, `server.py` *heading check*, `tests/test_rezero.py`):
   IMU's heading was already lost before the restart. Why only across the restart: on juno's recordings δ of IMUs
   that did not restart moved 2 to 6° from trial to trial and 28 to 43° over a 28 min session (261210 S019), so the
   magnetometer is not a heading source by itself. Replay on juno's recordings (`tools/mag_bridge_report.py`, 261207
-  S018 + 261210 S019, 135 restarts in 74 bursts): 42 bridged, 14 refused by the gates, 18 not checkable because
-  the recording ended first; against the change of the relative heading to the adjacent IMU (28 bridges whose
-  neighbour did not restart) |difference| median 3.2°, 75th percentile 4.8°, worst 15.8°. That comparison is an
+  S018 + 261210 S019, 135 restarts in 74 bursts): 31 bridged, 25 refused by the gates (14 of them away more than
+  2 s), 18 not checkable because the recording ended first; against the change of the relative heading to the
+  adjacent IMU (24 bridges whose neighbour did not restart) |difference| median 3.2°, 75th percentile 4.6°, worst
+  15.8° (a 0.6 s gap, no gate flagged it). That comparison is an
   upper bound, since it also contains the segments' own movement during the gap. Before the heading-error gate the
   worst cases were 34 to 55° (S018 T1, BNO085 estimate 52 to 59°). Not yet checked against a reference system or a
   valid jig alignment, and not yet run live on the real board.
