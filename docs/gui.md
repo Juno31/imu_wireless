@@ -396,7 +396,7 @@ external start / stop is the hardware Trigger Module). Used with the lab's Trign
   warning and an `emg_start_error` event (no half EMG files), unless *Require EMG* is on (then it does not start).
   A stop trigger from a Trigger Module is noted (`emg_stop_trigger`).
 - **Without a base station:** `start.bat --sim --sim-delsys` adds a simulated Trigno SDK server (it copies the real
-  TCU 3.5.9 reply framing and START / STOP delays). **With one, but no IMU board:** `python tools/emg_hwcheck.py`
+  TCU 3.5.9 reply framing and START / STOP delays; four sensors are paired, `--sim-emg-sensors 6` pairs six). **With one, but no IMU board:** `python tools/emg_hwcheck.py`
   records a few trials and checks them (whole samples, rates, file rows, sync window, per-sensor levels).
 
 ### When the WiFi drops

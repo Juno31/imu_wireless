@@ -3045,6 +3045,8 @@ def main():
                          "Set up cameras, any network name, password 'simwifi'")
     ap.add_argument("--sim-gopro-mp4", default="", metavar="FILE", help="simulated GoPros record this MP4 (player tests)")
     ap.add_argument("--sim-delsys", action="store_true", help="also a simulated Trigno SDK server (sim_delsys.py)")
+    ap.add_argument("--sim-emg-sensors", type=int, default=4, metavar="N",
+                    help="simulated Trigno base: sensors paired in slots 1..N (default 4)")
     ap.add_argument("--sim-dongle", action="store_true", help="simulator: look like the USB dongle (ESP-NOW link)")
     ap.add_argument("--sim-fault", default="", help="simulator faults, e.g. imu:T7,busB,rx (see sim_board.py)")
     a = ap.parse_args()
@@ -3074,7 +3076,7 @@ def main():
     if a.sim_delsys:                                 # not saved: the real SDK host setting stays as it was
         import sim_delsys
         APP.sim_delsys = True
-        sim = sim_delsys.start_background()
+        sim = sim_delsys.start_background(paired=tuple(range(1, max(1, min(16, a.sim_emg_sensors)) + 1)))
         APP.emg.ports = sim.ports
         APP.emg.cfg.update(enabled=True, host="127.0.0.1")
         import random
