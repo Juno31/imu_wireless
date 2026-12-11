@@ -82,6 +82,9 @@ RESTART_COLS = ["time", "pc_time_s", "kind", "target", "cause", "heading_kept", 
                 "recording", "i2c_err_a", "i2c_err_b", "link", "fw", "i2c_khz",
                 "incident", "nomux", "noimu", "i2c_errs_down", "imu_reset_cause", "vmin_a_mv", "vmin_b_mv",
                 "dip_min_mv", "dip_ms", "teensy_up_s", "radio_rssi", "cal_phase"]
+# The bridge's count of packets from the Teensy unchanged for this long = "the Teensy sends nothing" (lab choice, no
+# source: the bridge reports once a second, and a running Teensy sends 100 frames and one status line a second)
+TEENSY_SILENT_S = 3.0
 RESTART_INCIDENT_S = 3.0     # rows closer than this to the one before belong to the same incident (lab choice)
 
 
@@ -112,6 +115,11 @@ class App:
         self.logbuf = collections.deque(maxlen=400)
         self.lseq = 0
         self.info, self.stat, self.bridge = {}, {}, {}
+        # The bridge counts the packets it gets from the Teensy ("@bridge .. rx=N", every second). While that count
+        # stands still the Teensy sends nothing, though the PC's link to the bridge is fine: the Teensy is starting, has
+        # no power, or its TX2 wire is open. Seen 2026-12-11 (firmware 2.6, 368 files on the SD card): 44.6 s without a
+        # packet after every Teensy start, shown only as 0 Hz; a connect in that time looked like a failed connect.
+        self.teensy_rx = [None, 0.0, False]      # the count, when it last changed, whether the silence was logged
         # USB dongle (ESP-NOW): its own status ("@dongle ..."), the bridges it hears ("@seen ...", by address), and
         # whether its radio link to the bridge is up (None = not a dongle link)
         self.dongle, self.dongle_seen, self.radio_up = {}, {}, None
@@ -318,9 +326,16 @@ class App:
             raise RuntimeError("IMU recording is off: turn on Record IMU first (Settings, IMU recording)")
         if self.rec and not self.rec.closed:
             raise RuntimeError("stop the recording first")
+        if kind == "usb" and any(p["port"] == addr and p.get("esp") and not p["teensy"] for p in linkmod.list_ports()):
+            # 2026-12-11: the GUI was connected as "USB" to the dongle's port. Frames arrived (the dongle passes them
+            # on), but no command reached the board, because USB commands are plain characters and the dongle takes
+            # packets only: no board information, Start / Stop without effect.
+            raise ValueError(f"{addr} is an Espressif board (the USB dongle or a bridge), not the Teensy: "
+                             "use Connect dongle for it, or pick the Teensy's port")
         with self.lock:
             self.state = "connecting"
             self.info, self.stat, self.bridge = {}, {}, {}
+            self.teensy_rx = [None, 0.0, False]
             self.dongle, self.dongle_seen, self.radio_up = {}, {}, None
             self.pod_diag, self.scan_t, self.ping_t, self.pong_t, self.ping_unanswered = {}, None, None, None, 0
             self.counters.clear()
@@ -533,9 +548,22 @@ class App:
                     self.rec.event("link", "radio link lost")
             self.linktest.on_status()
             return
+        back = None
         with self.lock:
             self.bridge = dict(kv, t=time.time())
             self._push_counters()
+            tr, now = self.teensy_rx, time.time()
+            if kv.get("rx") != tr[0]:
+                if tr[2]:
+                    back = now - tr[1]
+                self.teensy_rx = [kv.get("rx"), now, False]
+            elif now - tr[1] >= TEENSY_SILENT_S and not tr[2]:
+                tr[2] = True
+                self.log("warn", "the bridge is linked, but the Teensy sends it nothing: the Teensy is starting (firmware "
+                         "before 2.8 first reads every recording on its SD card, up to a minute), or it has no power, "
+                         "or the wire Teensy pin 8 (TX2) to XIAO D7 is open. Wait; no reconnect is needed", "bridge")
+        if back is not None:
+            self.log("ok", f"the Teensy sends again, after {back:.0f} s without a packet", "bridge")
         self.linktest.on_status()
 
     def board_reachable(self):
@@ -1931,6 +1959,10 @@ class App:
                 "board_age_s": round(time.time() - self.stat["t"], 1) if self.stat.get("t") else None,
                 "bridge": {k: v for k, v in br.items() if k != "t"} if br else None,
                 "bridge_age_s": round(time.time() - br["t"], 1) if br.get("t") else None,
+                # s without a packet from the Teensy at the bridge (None: packets come, or no fresh bridge status)
+                "teensy_silent_s": round(time.time() - self.teensy_rx[1], 1) if (
+                    br.get("t") and time.time() - br["t"] < 3 and self.teensy_rx[0] is not None
+                    and time.time() - self.teensy_rx[1] >= TEENSY_SILENT_S) else None,
                 "dongle": ({k: v for k, v in self.dongle.items() if k != "t"} if self.dongle else None)
                 if self.link.kind == "dongle" else None,
                 "dongle_age_s": round(time.time() - self.dongle["t"], 1) if self.dongle.get("t") else None,
