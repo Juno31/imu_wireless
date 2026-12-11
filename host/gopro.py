@@ -1,9 +1,17 @@
-"""GoPro control over USB (Open GoPro HTTP API), for HERO9 and newer, tested target: HERO13 Black.
+"""GoPro control with the Open GoPro HTTP API, over the USB cable or over WiFi ("Camera on the Home Network", COHN).
+USB: HERO9 and newer, tested target HERO13 Black. COHN: HERO12 Black and newer (HTTP specification,
+x-supported-cameras of the COHN operations); not tested on a real camera as of 2026-12-11.
 
-Copied from the IMU DAQ GUI (host/gopro.py) so both GUIs drive the cameras the same way; IMU Wireless keeps to the
-USB cable (no Bluetooth). Endpoints and status ids: Open GoPro HTTP API (https://gopro.github.io/OpenGoPro/http) /
-GoPro's open_gopro SDK. A camera address may carry a port ("127.0.0.1:8081"), which the simulated camera
-(sim_gopro.py) uses.
+Copied from the IMU DAQ GUI (host/gopro.py) so both GUIs drive the cameras the same way. Endpoints and status ids:
+Open GoPro HTTP API (https://gopro.github.io/OpenGoPro/http) / GoPro's open_gopro SDK. A camera address may carry a
+port ("127.0.0.1:8081"), which the simulated camera (sim_gopro.py) uses.
+
+WiFi (COHN, added 2026-12-11 because the cameras kept dropping off the USB dock): every camera joins the same WiFi
+network as a station and is reached at https://<its address on that network>/ with the same paths as over USB. Every
+request carries HTTP Basic credentials and the connection is checked against the camera's own root certificate; both
+come from the camera during the one-time setup over Bluetooth (gopro_cohn.py) and are kept in settings.json. The
+camera remembers the setup over power cycles ("the camera will remember and apply the COHN configuration on future
+boots", HTTP specification, COHN). Settings.json "gopro": {"transport": "cohn", "cohn": {"ssid", "cams": {...}}}.
 
 Each camera plugged in by USB-C shows up as its own network adapter. The camera is at
 172.2X.1YZ.51:8080 (X, Y, Z = last three digits of its serial number) and the PC gets an
@@ -18,8 +26,10 @@ The rig is used by server.py:
 """
 import json
 import os
+import base64
 import re
 import socket
+import ssl
 import threading
 import time
 import urllib.error
@@ -83,6 +93,8 @@ def camera_ip_from_serial(serial):
 
 
 class GoPro:
+    wired = True                    # on the USB cable: wired control has to be enabled (and can be reset)
+
     def __init__(self, ip):
         self.ip = ip
         self.base = f"http://{ip}" if ":" in ip else f"http://{ip}:{PORT}"
@@ -94,8 +106,11 @@ class GoPro:
         self.usb_ok = False     # wired USB control enabled
         self.seen = False       # answered at least once (IMU Wireless: Hyper-V / WSL adapters also use 172.2X.1YZ.n)
 
+    def _open(self, path, timeout):
+        return urllib.request.urlopen(self.base + path, timeout=timeout)
+
     def _get(self, path, timeout=3.0, raw=False):
-        with urllib.request.urlopen(self.base + path, timeout=timeout) as r:
+        with self._open(path, timeout) as r:
             data = r.read()
         if raw:
             return data
@@ -193,7 +208,7 @@ class GoPro:
         """Download one file; progress(bytes_done, bytes_total). Writes to dest.part, then renames."""
         tmp = dest + ".part"
         try:
-            with urllib.request.urlopen(f"{self.base}/videos/DCIM/{rel}", timeout=30) as r:
+            with self._open(f"/videos/DCIM/{rel}", 30) as r:
                 total = int(r.headers.get("Content-Length") or 0)
                 done = 0
                 with open(tmp, "wb") as fh:
@@ -217,15 +232,60 @@ class GoPro:
         return done
 
 
+class CohnGoPro(GoPro):
+    """A camera on the WiFi network (COHN): the same HTTP paths, over HTTPS with Basic credentials.
+
+    TLS: the camera is its own certificate authority ("The camera acts as the Root Certificate Authority in creating
+    the COHN certificate", BLE specification, COHN); the root certificate from the setup is the only one trusted
+    here, so only that camera passes. The host name is not compared: the camera's certificate carries the address
+    it had when it was made, and a router can hand out another one later; the root certificate already identifies
+    the camera. Timeouts are longer than on the cable (a TLS handshake over WiFi per request)."""
+    wired = False
+
+    def __init__(self, ip, creds):
+        super().__init__(ip)
+        self.base = f"https://{ip}"
+        self.creds = creds or {}
+        self.usb_ok = False
+        tok = base64.b64encode(f"{self.creds.get('username', '')}:{self.creds.get('password', '')}".encode()).decode()
+        self.headers = {"Authorization": "Basic " + tok}
+        self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        self.ctx.check_hostname = False
+        self.ctx.verify_mode = ssl.CERT_REQUIRED
+        self.ctx_error = ""
+        try:
+            self.ctx.load_verify_locations(cadata=self.creds.get("cert") or "")
+        except Exception as e:                  # no / broken certificate: every request fails with this text
+            self.ctx_error = f"no usable certificate from the WiFi setup ({_err(e)}): run the setup again"
+
+    def _open(self, path, timeout):
+        if self.ctx_error:
+            raise RuntimeError(self.ctx_error)
+        req = urllib.request.Request(self.base + path, headers=self.headers)
+        return urllib.request.urlopen(req, timeout=max(timeout, 5.0), context=self.ctx)
+
+    def enable_usb(self):                       # nothing to enable: the credentials are the permission
+        self.usb_ok = True
+
+    def reset_usb(self):
+        pass
+
+
 class GoProRig:
-    """All GoPros (USB or Bluetooth): discovery, keep-alive/status polling, start/stop, download (USB only)."""
+    """All GoPros (USB cable or WiFi / COHN): discovery, keep-alive/status polling, start/stop, download."""
 
     def __init__(self, log, cfg=None):
         self.log = log                      # log(level, text, source)
         self.cfg = {"enabled": False, "transport": "usb", "download": True, "require": False,
                     "names": {}, "manual_ips": []}
         self.cfg.update(cfg or {})
-        self.cfg["transport"] = "usb"           # IMU Wireless: USB cable only
+        if self.cfg.get("transport") not in ("usb", "cohn"):
+            self.cfg["transport"] = "usb"
+        co = self.cfg.get("cohn") if isinstance(self.cfg.get("cohn"), dict) else {}
+        self.cfg["cohn"] = {"ssid": str(co.get("ssid") or ""), "cams": dict(co.get("cams") or {})}
+        self.cohn_ble = None                # module with scan() / provision() (gopro_cohn; the simulator sets its own)
+        self.cohn_job = None                # WiFi setup in progress or last result, for the GUI
+        self.on_cfg = None                  # called with the cfg after the WiFi setup changed it (server: save)
         self.ble_names = {}                 # BLE address -> advertised name
         self.cams = {}                      # ip -> GoPro
         self.lock = threading.RLock()
@@ -258,6 +318,14 @@ class GoProRig:
     def ble(self):
         return self.cfg.get("transport") == "ble"
 
+    @property
+    def cohn(self):
+        return self.cfg.get("transport") == "cohn"
+
+    @property
+    def link_name(self):
+        return "WiFi" if self.cohn else "USB"
+
     def _candidate_ips(self):
         if self.ble:
             import gopro_ble
@@ -269,6 +337,8 @@ class GoProRig:
                     self.log("warn", f"Bluetooth scan failed: {_err(e)}", "gopro")
                     self._scan_warned = True
             return set(self.ble_names)       # once seen, keep trying (connected cameras stop advertising)
+        if self.cohn:                        # the cameras of the WiFi setup, at the addresses they reported
+            return {str(c.get("ip")) for c in self.cfg["cohn"]["cams"].values() if c.get("ip")}
         ips = {ip.rsplit(".", 1)[0] + ".51" for ip in local_usb_ips()}
         for x in self.cfg.get("manual_ips") or []:
             ips.add(str(x).strip())
@@ -278,6 +348,11 @@ class GoProRig:
         if self.ble:
             import gopro_ble
             return gopro_ble.BleGoPro(key, self.ble_names.get(key, ""))
+        if self.cohn:
+            creds = next((c for c in self.cfg["cohn"]["cams"].values() if c.get("ip") == key), {})
+            cam = CohnGoPro(key, creds)
+            cam.seen = True                  # a set-up camera is listed (as offline) even before it answers
+            return cam
         return GoPro(key)
 
     def discover(self):
@@ -314,6 +389,12 @@ class GoProRig:
                     cam.set_clock()
                 except Exception as e:
                     self.log("warn", f"{self.name_of(cam)}: could not set the camera clock: {_err(e)}", "gopro")
+                if self.cohn and cam.serial:  # remember which camera this is (shown while it is off)
+                    for c in self.cfg["cohn"]["cams"].values():
+                        if c.get("ip") == cam.ip and c.get("serial") != cam.serial:
+                            c["serial"] = cam.serial
+                            if self.on_cfg:
+                                self.on_cfg(self.cfg)
                 if self.cfg.get("video"):     # same video settings on every camera
                     err = self._apply_one(cam, self.cfg["video"])
                     if err:
@@ -484,6 +565,8 @@ class GoProRig:
             if not cams:
                 msg = ("no GoPro connected (Settings > GoPro cameras > Connect)" if not self.want
                        else "no GoPro connected")
+                if self.cohn and not self.cfg["cohn"]["cams"]:
+                    msg = "no GoPro set up for WiFi (Settings > GoPro cameras > Set up cameras)"
                 if self.cfg.get("require"):
                     raise RuntimeError(msg)
                 self.log("warn", msg + "; recording without video", "gopro")
@@ -500,7 +583,7 @@ class GoProRig:
 
             def go(c):
                 cur = self.cam_cfg.get(self.name_of(c), {}).get("current", {})
-                r = {"ip": c.ip, "serial": c.serial, "model": c.info.get("model_name", ""),
+                r = {"ip": c.ip, "serial": c.serial, "model": c.info.get("model_name", ""), "link": self.link_name,
                      "settings": {name: video_label(sid, cur.get(str(sid))) for sid, name, _l in VIDEO_SETTINGS
                                   if cur.get(str(sid)) is not None}}
                 r["t_send_unix"] = unix()
@@ -508,7 +591,7 @@ class GoProRig:
                     try:
                         c.shutter(True)
                     except urllib.error.HTTPError as e:
-                        if e.code != 500 or not hasattr(c, "reset_usb"):
+                        if e.code != 500 or not getattr(c, "wired", False):
                             raise
                         c.reset_usb()               # the camera refused: wired control off / on, then once more
                         r["retried"] = "HTTP 500, wired USB control reset"
@@ -730,18 +813,113 @@ class GoProRig:
         for k in ("enabled", "download", "require"):
             if k in cfg:
                 self.cfg[k] = bool(cfg[k])
-        if cfg.get("transport") not in (None, "usb"):
-            raise RuntimeError("IMU Wireless drives the GoPros over the USB cable only")
+        t = cfg.get("transport")
+        if t not in (None, "usb", "cohn"):
+            raise RuntimeError("the GoPros are driven over the USB cable (usb) or over WiFi (cohn)")
+        if t and t != self.cfg["transport"]:    # other link: drop the cameras; nothing connects until Connect
+            if self.rec:
+                raise RuntimeError("stop the recording first")
+            self.cfg["transport"] = t
+            self.want, self.action, self._reset = False, "", True
+        if isinstance(cfg.get("cohn"), dict) and "ssid" in cfg["cohn"]:
+            self.cfg["cohn"]["ssid"] = str(cfg["cohn"]["ssid"]).strip()[:32]
         if "names" in cfg and isinstance(cfg["names"], dict):
             self.cfg["names"] = {str(k): str(v).strip()[:20] for k, v in cfg["names"].items() if str(v).strip()}
         if "manual_ips" in cfg:
             self.cfg["manual_ips"] = [str(x).strip() for x in cfg["manual_ips"] if str(x).strip()]
         return self.cfg
 
+    def public_cfg(self):
+        """The settings without the cameras' certificates and passwords (those stay in settings.json; the page
+        only needs to know which cameras are set up)."""
+        c = dict(self.cfg)
+        co = self.cfg["cohn"]
+        c["cohn"] = {"ssid": co["ssid"],
+                     "cams": [{"name": k, "ip": v.get("ip", ""), "ssid": v.get("ssid", ""), "mhz": v.get("mhz"),
+                               "serial": v.get("serial", ""), "when": v.get("when", "")}
+                              for k, v in sorted(co["cams"].items())]}
+        return c
+
     def snapshot(self):
-        return {"cfg": self.cfg, "cams": self.snapshot_cams(), "recording": bool(self.rec), "action": self.action,
-                "connected": self.want,
-                "video": self.video_view()}
+        return {"cfg": self.public_cfg(), "cams": self.snapshot_cams(), "recording": bool(self.rec),
+                "action": self.action, "connected": self.want, "link": self.link_name,
+                "setup": self.cohn_job, "video": self.video_view()}
+
+    # ---------------- WiFi (COHN) setup, from the GUI ----------------
+    def cohn_setup(self, ssid, password, renew=False):
+        """Bring every camera that advertises over Bluetooth onto the WiFi network `ssid` and keep what is needed to
+        reach it there (gopro_cohn.py). Runs in the background; snapshot()["setup"] shows the progress. The WiFi
+        password goes to the cameras only and is not saved here."""
+        ssid = str(ssid or "").strip()
+        if not ssid:
+            raise RuntimeError("give the name of the WiFi network (SSID)")
+        if self.rec:
+            raise RuntimeError("stop the recording first")
+        if self.cohn_job and self.cohn_job.get("running"):
+            raise RuntimeError("the WiFi setup is already running")
+        self.cfg["cohn"]["ssid"] = ssid
+        self.cohn_job = {"running": True, "ssid": ssid, "phase": "looking for cameras over Bluetooth", "cams": {},
+                         "error": "", "t0": time.time()}
+        threading.Thread(target=self._cohn_setup, args=(ssid, str(password or ""), bool(renew)),
+                         name="gopro-cohn-setup", daemon=True).start()
+        return self.cohn_job
+
+    def _cohn_setup(self, ssid, password, renew):
+        job = self.cohn_job
+        try:
+            ble = self.cohn_ble
+            if ble is None:
+                import gopro_cohn as ble
+            found = ble.scan(6.0)
+            if not found:
+                raise RuntimeError("no camera found over Bluetooth: switch the cameras on; a camera that was never "
+                                   "connected to this PC must be in pairing mode (Connections > Connect Device > "
+                                   "Quik App)")
+            job["cams"] = {name: {"state": "waiting", "text": ""} for _a, name in found}
+            job["phase"] = f"setting up {len(found)} camera(s)"
+            self.log("info", f"WiFi setup for '{ssid}': found {', '.join(n for _a, n in found)}", "gopro")
+            done = 0
+            for addr, name in found:            # one after the other: one Bluetooth adapter
+                row = job["cams"][name]
+                row.update(state="working", text="connecting over Bluetooth")
+
+                def note(text, row=row):
+                    row["text"] = text
+                try:
+                    c = ble.provision(addr, ssid, password, note, renew)
+                    c.update(ble=addr, when=time.strftime("%Y-%m-%d %H:%M:%S"))
+                    old = self.cfg["cohn"]["cams"].get(name) or {}
+                    if old.get("serial"):
+                        c["serial"] = old["serial"]
+                    self.cfg["cohn"]["cams"][name] = c
+                    band = f", {c['mhz']} MHz" if c.get("mhz") else ""
+                    row.update(state="done", text=f"on '{c.get('ssid') or ssid}' at {c['ip']}{band}")
+                    self.log("info", f"{name}: on WiFi '{c.get('ssid') or ssid}' at {c['ip']}{band}", "gopro")
+                    done += 1
+                    if self.on_cfg:
+                        self.on_cfg(self.cfg)
+                except Exception as e:
+                    row.update(state="error", text=_err(e))
+                    self.log("warn", f"{name}: WiFi setup failed: {_err(e)}", "gopro")
+            job["phase"] = f"{done} of {len(found)} camera(s) set up"
+            if done and self.cohn:              # fresh addresses / credentials: connect with them
+                self.want, self.action, self._reset = True, "connect", True
+        except Exception as e:
+            job["error"] = _err(e)
+            job["phase"] = "failed"
+            self.log("warn", f"WiFi setup: {job['error']}", "gopro")
+        finally:
+            job["running"] = False
+
+    def cohn_forget(self, name):
+        """Remove one camera's WiFi setup from this PC (the camera itself is not changed)."""
+        if self.rec:
+            raise RuntimeError("stop the recording first")
+        if self.cfg["cohn"]["cams"].pop(str(name), None) is None:
+            raise RuntimeError(f"no camera '{name}' in the WiFi setup")
+        if self.cohn:
+            self._reset = True
+        return self.cfg
 
     def snapshot_cams(self):
         with self.lock:                     # addresses that never answered are not cameras (virtual adapters)
