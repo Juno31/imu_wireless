@@ -3082,6 +3082,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self._file("favicon.ico")
             if path.startswith("/static/"):
                 return self._file(path[len("/static/"):])
+            if path == "/api/pose3d/file":            # Review: download a 3D export (CSV, JSON, TRC) of video/pose/
+                folder = APP._folder(q.get("rel"))
+                d = os.path.join(folder, "video", video_pose.SUBDIR)
+                name = os.path.basename(q.get("name") or "")
+                full = os.path.join(d, name)
+                if os.path.splitext(name)[1].lower() not in (".csv", ".json", ".trc") or not os.path.isfile(full):
+                    return self._json({"error": "not found"}, 404)
+                with open(full, "rb") as f:
+                    body = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if path == "/api/state":
                 return self._json(APP.status())
             if path == "/api/boards":
@@ -3401,6 +3417,22 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("no 3D video angles for this trial")
                     return self._json({"ok": True, "pose3d": p3, **video_pose.read_angles(
                         os.path.join(folder, "video", video_pose.SUBDIR, p3["angles"]))})
+                if b.get("action") == "points3d":      # 3D keypoints + the cameras, for the 3D skeleton view
+                    st = APP.poser.state(folder)
+                    p3 = st.get("pose3d") or {}
+                    if st.get("state") != "done" or not p3.get("points"):
+                        raise ValueError("no 3D keypoints for this trial")
+                    out = video_pose.read_points3d(os.path.join(folder, "video", video_pose.SUBDIR, p3["points"]),
+                                                   int(b.get("step") or 4))
+                    c = video_pose.calibration_for(folder)
+                    cams = {}
+                    if c:
+                        for n_, e in (c[1].get("extrinsics") or {}).items():
+                            if n_ in (p3.get("cams") or []):
+                                R = e["R"]
+                                cams[n_] = {"R": R, "center": e.get("center") or [
+                                    -sum(R[r][i] * e["t"][r] for r in range(3)) for i in range(3)]}
+                    return self._json({"ok": True, "pose3d": p3, "cams": cams, **out})
                 if b.get("action") == "data":          # keypoints of one camera for the overlay
                     st = APP.poser.state(folder)
                     cam = str(b.get("cam") or "")
@@ -3436,6 +3468,25 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(APP.sync.start(b.get("date"), b.get("subject")))
             if path == "/api/session_sync/cancel":
                 return self._json(APP.sync.cancel())
+            if path == "/api/video/selfcal":           # Review: camera self-calibration of a session (2026-12-12)
+                session = APP.pose_batch._base(b.get("date"), b.get("subject"))
+                act = b.get("action") or "state"
+                if act == "start":
+                    if APP.state in ("recording", "starting", "stopping"):
+                        raise ValueError("not while recording")
+                    videos = {}
+                    for vj in glob.glob(os.path.join(session, "*", "video", "video.json")):
+                        try:
+                            with open(vj, encoding="utf-8") as f:
+                                st = (json.load(f).get("start") or {})
+                        except (OSError, ValueError):
+                            continue
+                        videos[os.path.dirname(os.path.dirname(vj))] = {
+                            "cams": [{"name": c, "serial": v.get("serial")} for c, v in st.items()]}
+                    APP.poser.start(session, {"videos": videos, "opts": b.get("opts") or {}}, "selfcal")
+                elif act == "use":
+                    APP.poser.set_selfcal_use(session, bool(b.get("on")))
+                return self._json({"ok": True, **APP.poser.selfcal_state(session)})
             if path == "/api/pose_batch":              # after the experiment: Video pose for every trial of a session
                 return self._json(APP.pose_batch.start(b.get("date"), b.get("subject")))
             if path == "/api/pose_batch/cancel":

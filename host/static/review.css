@@ -196,3 +196,17 @@
 .rv-sessions .sessgroup .rv-sync + .rv-poseall { margin-left: 0; }
 #rvEmgaTable td { white-space: nowrap; }
 #rvEmgaTable td:last-child { white-space: normal; text-align: left; font-family: inherit; }
+
+/* camera self-calibration panel and 3D skeleton view (review.js, 2026-12-12) */
+.rv-selfc-opts { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin: 6px 0; }
+.rv-selfc-opts select, .rv-selfc-opts input[type=number] { width: auto; max-width: 260px; font-size: 12px; }
+.rv-selfc-opts input[type=number] { width: 80px; }
+.rv-selfc .btn { margin: 2px 0 6px; }
+.rv-selfc-t { margin: 6px 0; font-size: 12px; }
+.rv-selfc-t td.ok { color: var(--ok); } .rv-selfc-t td.bad { color: var(--bad); }
+.rv-selfc-t td { vertical-align: top; } .rv-selfc-t td:last-child { white-space: nowrap; text-align: right; }
+.rv-selfc .lim { color: var(--muted, #888); font-size: 11px; }
+.rv-selfc-cams { font-size: 12px; margin: 4px 0 6px; display: grid; gap: 3px; }
+.rv-selfc-opts label { display: inline-flex; align-items: center; gap: 4px; }
+.rv-sk3card { padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+.rv-sk3 { width: 100%; height: 360px; border-radius: 8px; background: var(--surface-2); cursor: grab; touch-action: none; }

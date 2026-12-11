@@ -432,6 +432,43 @@ found from the PC's own address on that network, no setup. Press *Connect* in Se
   marked (plan V9, a lab threshold). Synthetic checks (`tests/test_pose3d.py`): exact projections give the points to
   1e-6 m and the angles to 1°, 2 px keypoint noise gives 0.23° RMS error in flexion. **Not verified yet:** any real
   trial; accuracy against the IMU on participants.
+- **Camera self-calibration, no board** (Data review, *Self-calibrate* in the session head; `host/mvgeom.py`,
+  `host/selfcal_worker.py`, added 2026-12-12 at the user's request for calibration-free 3D markerless capture). The
+  participant is the calibration target (method of Lee et al. 2022, IEEE RA-L, doi 10.1109/LRA.2022.3192629; time
+  offsets as Takahashi et al. 2018, CVPR Workshops). Needs *Video pose* on at least one trial of the session in
+  which the participant walks through the capture area and is seen by two or more cameras (trials whose trunk is seen
+  in fewer than 20 % of the frames by two cameras are left out, with the reason shown). Steps: detector jumps out
+  (a 2D keypoint more than 25 px from its 7-frame running median), up to 400 frames with movement, start from the
+  essential matrix of the best camera pair and PnP for the others, sparse bundle adjustment (SciPy, soft-L1 loss,
+  confidence-weighted, one free length per bone with a 3 % prior and a 5 % left/right symmetry prior; the reference
+  camera and the distance of the start pair fix the gauge), then the time offset of every camera from the epipolar
+  error of all camera pairs (solved jointly, sub-frame), repeated up to 5 rounds. Lens: the board lens values when a
+  board calibration of the same cameras (same serials) exists (*Lens: board lens values when they exist*), else the
+  focal length is estimated (range search 500 to 3000 px, then refined with its standard error); k1 only when ticked.
+  **Scale:** without a measured length positions are in arbitrary units (angles are unaffected) and no OpenSim file
+  is written; *camera distance* (a measured camera-to-camera distance, measured scale) or *participant height*
+  (approximate: the heel-to-head keypoint height is ASSUMED equal to stature, no source). **World:** floor from the
+  foot keypoints in stance (one height per keypoint type), Z up, origin between the heels in the quietest upright
+  0.5 s, X from the right hip to the left hip; standing only gives an ASSUMED floor. Checks (lab thresholds, no
+  source): median reprojection ≤ 5 px per camera, ≥ 100 frames, widest camera-pair angle ≥ 5°, segment-length
+  variability ≤ 5 %, focal standard error ≤ 3 %. Saved in `data/<date>/<subject>/selfcal/camera_calibration.json`
+  (a replaced one is kept, renamed with its time); then the 3D of every trial of the session is made again with it.
+  A passing self-calibration is used for its own session's trials while *Use for the 3D of this session's trials* is
+  ticked; otherwise the board calibration rule above applies. The 3D step now drops detector jumps, rejects a camera
+  whose reprojection error is above 15 px when others agree, applies the stored time offsets (self-calibration) or
+  reports estimated ones (board), and writes `<trial>_pose3d.json` (units, metric or not, offsets, reprojection per
+  camera, segment-length variability, share of frames in 3D per keypoint) and, only with a metric scale,
+  `<trial>_pose3d.trc` (OpenSim, mm, X forward, Y up, Z right). Review shows the card *3D skeleton and cameras*
+  (drag to turn, wheel to zoom, joints coloured by confidence) with the export links.
+  Synthetic checks (`tests/test_selfcal.py`, S1 to S10, criteria set before the code; 3 cameras, 2 px noise):
+  camera rotation ≤ 0.03°, position ≤ 0.1 % of the camera distance, MPJPE 9 to 12 mm; focal length unknown: within
+  0.1 % (SE 1.3 to 2.1 px); time offsets of 14.2 and -29.1 ms found within 0.3 ms; trunk angle RMSE ≤ 1.04°; with 20 %
+  keypoints missing and 5 % jumps of 50 to 200 px: all jumps caught, trunk in 3D in 100 % of the frames after gap
+  filling; 2 cameras only: MPJPE 9.9 mm; standing still refused; cameras on one line fail the checks; segment lengths
+  within 0.4 % with either scale; vertical within 0.2°. The synthetic cameras stand at different heights, which makes
+  the focal length identifiable; cameras at one height with level optical axes are a known weak case. Run on the
+  simulator through the Review page. **Not verified yet:** any real recording (no S999 trial with a person in view
+  of the cameras yet), accuracy against a board calibration or OptiTrack, run time on juno.
 - **Without a camera:** `start.bat --sim --sim-gopro 2` adds two simulated cameras (`host/sim_gopro.py`);
   `--sim-gopro-mp4 FILE` makes them record a real MP4 (to try the player); `--sim-gopro-wifi` makes them WiFi cameras
   that are not set up yet (any network name, password `simwifi`) with a simulated hotspot `SIM-HOTSPOT` (off at
