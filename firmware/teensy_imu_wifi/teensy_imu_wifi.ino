@@ -87,7 +87,8 @@
 //    mux, not a sag of the Teensy's supply itself. "@stat .. vmin=A:3291,B:-" = lowest mV in the last second (- = no
 //    wire: a pin that never read above 2.5 V); "@vdip bus=A min_mv=N ms=N" after every dip below VDIP_PCT % (dips
 //    shorter than one loop, ~0.1-2 ms, can be missed). Not wired = nothing changes.
-//  START-UP TIME (firmware 2.8): the SD repair after a power cut reads only files that were never closed (sd_log.h).
+//  START-UP TIME (firmware 2.8): the SD repair after a power cut reads only files that do not end with a line feed
+//  (one byte per file shows it; sd_log.h).
 //  Up to 2.7 it read every file on the card at every start, and nothing was sent until it was done: 44.6 s with 368
 //  files (measured 2026-12-11 with 2.6). "@info .. sd_ms=a,b,c,d sd_read=n/m": ms for card start, repair, free-space
 //  count and preparing the next file; n of the m TRIAL files were read.
