@@ -15,7 +15,8 @@ Files in data/<date>/<subject>/ (none of them changes imu.csv or spine_cal.json)
   jig_captures/jig_<time>.json   every jig capture with its raw quaternion samples (server.py, /api/info jig_alignment)
 
 A set is kept ("valid") when all of these hold, else the earlier kept set stays and the candidate says what failed:
-  jig_ok          the jig capture passed its own check (every IMU moved < 1.5 deg, tilt to the reference < 3 deg)
+  jig_ok          the jig did not move during the capture (every IMU < 1.5 deg from its mean). Tilt to the reference is
+                  not checked: the pods are taken as placed well (user, 2026-12-12) and the offset removes it
   heading_jig     every IMU's heading in the still hold comes straight from that jig capture: no IMU restarted between
                   the jig and the still hold (no standing-posture, forward-bend or magnetometer heading, no re-zero)
   still_no_restart / bend_no_restart   no IMU restarted (new heading) during the still-hold / forward-bend recording
@@ -46,6 +47,7 @@ import spine_export as se
 
 FILE, CSV_FILE, STATIC_DIR = "posture_set.json", "static_posture.csv", "static"
 FORMAT = 1
+JIG_MOVED_MAX_DEG = 1.5          # app.js jig capture: largest deviation from the mean (lab threshold, no source)
 BEND_TWIST_MAX_DEG = 25.0         # app.js shows "use a straighter trial" above this (lab threshold, no source)
 ALIGN_TOL = 1e-4                  # align equal to the jig's q_world_offset (6-decimal file values)
 
@@ -151,12 +153,25 @@ def _still_part(cal, jig, folder_of):
                              for n, v in jimus.items() if isinstance(v, dict)}}}
 
 
+def jig_ok(jig):
+    """The jig capture passed: every IMU moved < JIG_MOVED_MAX_DEG during it. Tilt vs ref is not checked: the pods are
+    taken as placed well (user, 2026-12-12) and the jig offset removes their tilt. Captures saved before that carry
+    ok=false for tilt alone, so the stored per-IMU still_max_deg is judged again here."""
+    imus = [v for v in (jig.get("imus") or {}).values() if isinstance(v, dict)]
+    if not jig.get("when") or not imus:
+        return False
+    if all(v.get("still_max_deg") is None for v in imus):
+        return bool(jig.get("ok"))
+    return all(v.get("still_max_deg") is None or v["still_max_deg"] < JIG_MOVED_MAX_DEG for v in imus)
+
+
 def checks(s):
     st, bd = s.get("still") or {}, s.get("bend")
     bad_head = {n: h for n, h in (st.get("heading_from") or {}).items() if h != "jig"}
+    jok = jig_ok(st.get("jig") or {})
     out = [
-        {"key": "jig_ok", "ok": bool(st.get("jig", {}).get("ok")), "text": "jig capture passed its check" if st.get("jig", {}).get("ok")
-         else "jig capture did not pass its check (moved >= 1.5 deg or tilt >= 3 deg)" if st.get("jig", {}).get("when") else "no jig alignment"},
+        {"key": "jig_ok", "ok": jok, "text": "jig capture passed its check" if jok
+         else "the jig moved during its capture (>= 1.5 deg)" if (st.get("jig") or {}).get("when") else "no jig alignment"},
         {"key": "heading_jig", "ok": bool(st.get("heading_from")) and not bad_head,
          "text": "every heading from the jig" if not bad_head else
          "IMU restarted between jig and still hold: " + ", ".join(f"{n} ({h})" for n, h in sorted(bad_head.items()))},
