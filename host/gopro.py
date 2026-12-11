@@ -889,8 +889,9 @@ class GoProRig:
                     c = ble.provision(addr, ssid, password, note, renew)
                     c.update(ble=addr, when=time.strftime("%Y-%m-%d %H:%M:%S"))
                     old = self.cfg["cohn"]["cams"].get(name) or {}
-                    if old.get("serial"):
-                        c["serial"] = old["serial"]
+                    for k in ("serial", "mhz", "mhz_all"):  # a camera already on the network skips the scan
+                        if c.get(k) is None and old.get(k) is not None:
+                            c[k] = old[k]
                     self.cfg["cohn"]["cams"][name] = c
                     band = (f", network seen on {' and '.join(map(str, c['mhz_all']))} MHz (the camera picks the band)"
                             if len(c.get("mhz_all") or []) > 1 else f", {c['mhz']} MHz" if c.get("mhz") else "")
