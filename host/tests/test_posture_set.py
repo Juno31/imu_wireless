@@ -17,6 +17,7 @@ Criteria set before the code (2026-12-11):
   P6 a re-zero after the still hold (align changes, q0 same) does not change the judged still hold, the kept set or
      the spine_cal.json copy in static/.
   P7 imu.csv of the recordings is not changed.
+  P8 (2026-12-12, user: pods taken as placed well) the jig check is "did not move" only: tilt vs ref does not fail it.
 """
 import hashlib
 import json
@@ -146,6 +147,17 @@ class TestPostureMaths(unittest.TestCase):
 def md5(p):
     with open(p, "rb") as f:
         return hashlib.md5(f.read()).hexdigest()
+
+
+class TestJigOk(unittest.TestCase):
+    def test_p8_tilt_not_checked(self):
+        """P8 (2026-12-12): a capture with tilt vs ref 6.9 deg and no movement passes, also one saved with ok=false by the
+        old rule; a capture where an IMU moved 1.6 deg fails; an old file without per-IMU values keeps its ok."""
+        still = {"T1": {"still_max_deg": 0.4, "tilt_to_ref_deg": 0}, "S2": {"still_max_deg": 0.9, "tilt_to_ref_deg": 6.9}}
+        self.assertTrue(ps.jig_ok({"when": "x", "ok": False, "imus": still}))
+        self.assertFalse(ps.jig_ok({"when": "x", "ok": True, "imus": dict(still, T7={"still_max_deg": 1.6})}))
+        self.assertFalse(ps.jig_ok({"when": "x", "ok": False, "imus": {"T1": {}}}))
+        self.assertFalse(ps.jig_ok({}))
 
 
 class TestPostureServer(unittest.TestCase):

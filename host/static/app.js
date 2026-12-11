@@ -1797,7 +1797,12 @@
         still_max_deg: +dev.toFixed(2), gyro_rms_dps: null, angle_to_ref_deg: +(2 * Math.acos(Math.min(1, Math.abs(rel[0]))) * D).toFixed(2),
         tilt_to_ref_deg: +angDeg(upInSensor(q), upInSensor(qr)).toFixed(2), heading_to_ref_deg: +rpy(off)[2].toFixed(2), q_world_offset: off.map((v) => +v.toFixed(6)) };
     }
-    out.ok = ns.every((n) => out.imus[n].still_max_deg < 1.5 && out.imus[n].tilt_to_ref_deg < 3);
+    // Only a jig that moved fails the capture. The pods are taken as placed well (user, 2026-12-12: "when jig calibrating,
+    // assume I've placed them all well"): tilt vs ref is recorded as information and removed by the offset. Until then
+    // tilt >= 3 deg failed it; S2 read 5.5-6.9 deg in every slot (2026-12-11), the BNO08x game rotation vector alone may
+    // differ by 1.5 deg per chip (BNO080 datasheet, Figure 6-12, static non-heading error).
+    out.ok = ns.every((n) => out.imus[n].still_max_deg < 1.5);
+    out.ok_rule = "every IMU moved < 1.5 deg during the capture (tilt vs ref not checked: pods taken as placed well)";
     renderJig(out);
     const w = who();
     // the raw samples go to data/<date>/<subject>/jig_captures/ (server strips them from jig_alignment.json)
@@ -1809,12 +1814,16 @@
       markFlow("cal-jig", true);
     }
   }
+  // A capture saved before 2026-12-12 may have ok=false for tilt alone: judged again by the moved rule only.
+  function jigOk(o) {
+    return !!o && (o.imus && Object.keys(o.imus).length ? Object.values(o.imus).every((r) => r.still_max_deg == null || r.still_max_deg < 1.5) : !!o.ok);
+  }
   let JIG_O = null;
   function jigPill(o) {
     JIG_O = o || null;
     const p = $("jigPill"), lost = !!o && CAL_JIGLOST.length > 0, redo = lost && (S && S.spine_cal_jig_lost || {}).stage === "in_cal";
-    p.textContent = !o ? "NOT DONE" : lost ? `${redo ? "REDO · " : ""}${CAL_JIGLOST.join(", ")} RESTARTED` : o.ok ? "OK " + new Date(o.when).toTimeString().slice(0, 5) : "CHECK";
-    p.className = "pill " + (!o ? "" : redo ? "bad" : lost ? "warn" : o.ok ? "ok" : "warn");
+    p.textContent = !o ? "NOT DONE" : lost ? `${redo ? "REDO · " : ""}${CAL_JIGLOST.join(", ")} RESTARTED` : jigOk(o) ? "OK " + new Date(o.when).toTimeString().slice(0, 5) : "CHECK";
+    p.className = "pill " + (!o ? "" : redo ? "bad" : lost ? "warn" : jigOk(o) ? "ok" : "warn");
   }
   function renderJig(o) {
     jigPill(o);
@@ -1822,15 +1831,15 @@
     const rows = Object.entries(o.imus || {}).map(([n, r]) => `<tr><td><b>${esc(n)}</b>${n === o.reference ? ' <span class="hint">ref</span>' : ""}</td>` +
       `<td class="mono">${r.q_mean.map((v) => v.toFixed(4)).join(", ")}</td>` +
       `<td class="mono">${r.roll_deg.toFixed(1)} / ${r.pitch_deg.toFixed(1)} / ${r.yaw_deg.toFixed(1)}</td>` +
-      `<td class="mono ${lvl(r.tilt_to_ref_deg, 2, 5)}">${r.tilt_to_ref_deg.toFixed(2)}°</td>` +
+      `<td class="mono">${r.tilt_to_ref_deg.toFixed(2)}°</td>` +
       `<td class="mono">${r.heading_to_ref_deg.toFixed(1)}°</td>` +
       `<td class="mono ${lvl(r.still_max_deg, 0.5, 1.5)}">${r.still_max_deg.toFixed(2)}°</td></tr>`).join("");
     $("jigRes").innerHTML = `<table><thead><tr><th>IMU</th><th>q mean (w, x, y, z)</th><th>roll / pitch / yaw</th>` +
-      `<th title="Angle between the two IMUs' gravity directions: should be ~0 in the jig">tilt vs ref</th>` +
+      `<th title="Angle between the two IMUs' gravity directions in the jig. Information only: the pods are taken as placed well and the jig offset removes it">tilt vs ref</th>` +
       `<th title="Heading offset of this IMU's world frame (game RV: set at IMU start)">heading vs ref</th>` +
       `<th title="Largest deviation from the mean during the capture">moved</th></tr></thead><tbody>${rows}</tbody></table>` +
       `<p class="cap">${new Date(o.when).toLocaleString()} · game rotation vector · ${o.seconds} s` +
-      (o.ok ? "" : ' · <span class="warn">tilt ≥ 3° or the jig moved: check the boards sit flat, capture again</span>') + "</p>";
+      (jigOk(o) ? "" : ' · <span class="warn">the jig moved during the capture (≥ 1.5°): keep it still and capture again</span>') + "</p>";
   }
 
   // ---------------- 3b / 3c · still hold and forward bend (same maths as the Spine view) ----------------

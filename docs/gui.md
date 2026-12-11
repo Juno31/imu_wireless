@@ -125,6 +125,16 @@ calibration, vertical = gravity, left-right = the forward-bend axis. The letters
 still hold, snapped to the nearest anatomical direction. The frame does not follow the body, and its heading comes
 from the jig alignment, not from north.
 
+### Jig alignment: tilt vs ref
+
+The jig capture (3a) fails only when the jig moved during it (an IMU more than 1.5° from its mean; lab threshold).
+*Tilt vs ref* (the angle between an IMU's gravity direction and the reference IMU's) is shown as information and does
+not fail the capture: the pods are taken as placed well (user, 2026-12-12), and the jig offset removes whatever tilt
+they have. Until then 3° failed it. The game rotation vector alone may be off by 1.5° in tilt per chip (BNO080 / BNO08x
+datasheet, Figure 6-12, static non-heading error), so two chips can differ by about 3° when both lie flat; S2 read
+5.5–6.9° in every jig slot (2026-12-11), so its offset moves with the pod (chip or board-in-housing), and the jig
+alignment is what corrects it. Any tilt error present at the capture is part of the offset, and so of the posture.
+
 ### Individual posture (kept calibration set)
 
 The joint angles of a trial are zero in the still hold, so they do not contain the participant's own standing posture.
@@ -133,7 +143,7 @@ the still hold records how far apart they are on the back, and the forward bend 
 express it in. Step 3 therefore keeps **one valid set** per participant (date / subject folder) and shows the posture
 from it in the *Individual posture* card under the three IMU calibration cards (`host/posture_set.py`, 2026-12-11).
 
-A set (jig capture + still hold + forward bend) is kept when the jig capture passed its own check, every IMU's heading
+A set (jig capture + still hold + forward bend) is kept when the jig did not move during its capture (every IMU within 1.5° of its mean; tilt vs ref is not checked, see below), every IMU's heading
 in the still hold comes straight from that jig capture (no IMU restarted between the jig and the still hold, so no
 standing-posture, forward-bend, magnetometer or re-zero heading), no IMU restarted during the still-hold or bend
 recording (`events.csv`), and the bend had at most 25° of twist (the card's existing warning limit; lab threshold,
