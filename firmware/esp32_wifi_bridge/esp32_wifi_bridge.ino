@@ -14,8 +14,12 @@
 //   Use the XIAO's external antenna (U.FL) if it came with one; the brace and the body block a lot of 2.4 GHz.
 //
 //  NETWORK
-//   - Joins the WiFi in wifi_config.h (copy wifi_config.example.h). No file, or no connection within 15 s:
-//     makes its own network "IMU-WIFI-xxxx" (password in AP_PASS), address 192.168.4.1.
+//   - Joins a WiFi from wifi_config.h (copy wifi_config.example.h): up to three networks, WIFI_SSID / WIFI_PASS,
+//     WIFI_SSID2 / WIFI_PASS2, WIFI_SSID3 / WIFI_PASS3, e.g. the lab router and the laptop's Windows mobile hotspot
+//     (2.4 GHz: the ESP32-S3 has no 5 GHz radio). At start it scans once and joins the first listed network that is
+//     on the air (15 s each). None found, none joined, or no wifi_config.h: makes its own network "IMU-WIFI-xxxx"
+//     (password in AP_PASS), address 192.168.4.1. The choice is made only at start: a hotspot switched on later is
+//     used after a bridge restart (GUI board card, or power). Hidden networks are not found by the scan.
 //   - TCP server on port 3333: one PC at a time (a new connection replaces the old one).
 //   - Every second: a UDP broadcast on port 3334 ("IMUWIFI name=... ip=... port=3333 ..."), so the PC finds it,
 //     and mDNS name imu-wifi.local.
@@ -51,6 +55,18 @@
 #ifndef WIFI_PASS
 #define WIFI_PASS ""
 #endif
+#ifndef WIFI_SSID2                   // more networks to try, in this order (empty: not used)
+#define WIFI_SSID2 ""
+#endif
+#ifndef WIFI_PASS2
+#define WIFI_PASS2 ""
+#endif
+#ifndef WIFI_SSID3
+#define WIFI_SSID3 ""
+#endif
+#ifndef WIFI_PASS3
+#define WIFI_PASS3 ""
+#endif
 #ifndef AP_PASS
 #define AP_PASS "imu12345"           // own network password (at least 8 characters)
 #endif
@@ -58,7 +74,7 @@
 #define AP_CHANNEL 6
 #endif
 
-#define BRIDGE_VERSION "1.2"
+#define BRIDGE_VERSION "1.3"
 const int      PIN_RX = 44;          // D7 <- Teensy TX2 (pin 8)
 const int      PIN_TX = 43;          // D6 -> Teensy RX2 (pin 7)
 const uint32_t LINK_BAUD = 1000000;  // = LINK_BAUD in teensy_imu_wifi.ino
@@ -210,22 +226,51 @@ void startRadio() {
   Serial.printf("ESP-NOW: %s, channel %d\n", radioOk ? "on" : "FAILED to start", WiFi.channel());
 }
 
+// 1.3 (2026-12-11): several networks, so one build works with the lab router and with the laptop's hotspot
+// (the user's Windows mobile hotspot, 2.4 GHz, which the GoPros also join). Scan first, so a network that is not
+// on the air costs ~2 s instead of the 15 s join timeout.
+const char* const NET_SSID[] = { WIFI_SSID, WIFI_SSID2, WIFI_SSID3 };
+const char* const NET_PASS[] = { WIFI_PASS, WIFI_PASS2, WIFI_PASS3 };
+const int NETS = sizeof NET_SSID / sizeof NET_SSID[0];
+
+bool joinNet(const char* ssid, const char* pass) {
+  WiFi.begin(ssid, pass);
+  Serial.printf("joining %s", ssid);
+  uint32_t t0 = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) { delay(250); Serial.print("."); digitalWrite(LED, !digitalRead(LED)); }
+  Serial.println();
+  if (WiFi.status() == WL_CONNECTED) return true;
+  Serial.printf("WiFi: %s found but not joined (password? band?)\n", ssid);
+  WiFi.disconnect(false);
+  delay(100);
+  return false;
+}
+
 void startWifi() {
   WiFi.persistent(false);
-  if (strlen(WIFI_SSID)) {
+  int listed = 0;
+  for (int i = 0; i < NETS; i++) if (strlen(NET_SSID[i])) listed++;
+  if (listed) {
     WiFi.mode(WIFI_STA);
     WiFi.setHostname(name);
-    WiFi.begin(WIFI_SSID, WIFI_PASS);
-    Serial.printf("joining %s", WIFI_SSID);
-    uint32_t t0 = millis();
-    while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) { delay(250); Serial.print("."); digitalWrite(LED, !digitalRead(LED)); }
-    Serial.println();
-    if (WiFi.status() == WL_CONNECTED) {
-      WiFi.setAutoReconnect(true);
-      Serial.printf("WiFi: %s, address %s, RSSI %d dBm\n", WIFI_SSID, WiFi.localIP().toString().c_str(), WiFi.RSSI());
-      return;
+    int found = WiFi.scanNetworks(false, false, false, 120);   // active scan, 120 ms per channel
+    Serial.printf("WiFi scan: %d networks heard\n", found < 0 ? 0 : found);
+    for (int i = 0; i < NETS; i++) {
+      if (!strlen(NET_SSID[i])) continue;
+      int best = -1;
+      for (int k = 0; k < found; k++)
+        if (WiFi.SSID(k) == NET_SSID[i] && (best < 0 || WiFi.RSSI(k) > WiFi.RSSI(best))) best = k;
+      if (best < 0) { Serial.printf("WiFi: %s not on the air\n", NET_SSID[i]); continue; }
+      Serial.printf("WiFi: %s heard on channel %d, %d dBm\n", NET_SSID[i], (int)WiFi.channel(best), (int)WiFi.RSSI(best));
+      if (joinNet(NET_SSID[i], NET_PASS[i])) {
+        WiFi.scanDelete();
+        WiFi.setAutoReconnect(true);
+        Serial.printf("WiFi: %s, address %s, channel %d, RSSI %d dBm\n", NET_SSID[i], WiFi.localIP().toString().c_str(), (int)WiFi.channel(), WiFi.RSSI());
+        return;
+      }
     }
-    Serial.println("WiFi: no connection, making the bridge's own network instead");
+    WiFi.scanDelete();
+    Serial.println("WiFi: no listed network joined, making the bridge's own network instead");
     WiFi.disconnect(true);
   }
   apMode = true;
