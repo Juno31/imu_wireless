@@ -70,7 +70,8 @@
   const angDeg = (a, b) => Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]))) * D;
 
   // ---------------- toasts (IMU DAQ style) ----------------
-  function toast(text, bad) {
+  let qaSeen = null;                                // newest data-quality alarm already shown (S.quality_alarm.n)
+  function toast(text, bad, ms) {
     if (bad === "ok") bad = false;
     const el = document.createElement("div");
     el.className = "tst" + (bad ? " bad" : "");
@@ -78,7 +79,8 @@
     el.querySelector(".tm").textContent = text;
     el.querySelector(".tx").onclick = () => el.remove();
     $("toasts").appendChild(el);
-    setTimeout(() => el.remove(), bad ? 8000 : 4000);
+    setTimeout(() => el.remove(), ms || (bad ? 8000 : 4000));
+    return el;
   }
   async function api(path, body) {
     const r = await fetch(path, body === undefined ? { cache: "no-store" } :
@@ -856,6 +858,15 @@
     const jl = ((S.spine_cal_jig_lost || {}).imus || []).join();
     if (jl !== CAL_JIGLOST.join()) { CAL_JIGLOST = jl ? jl.split(",") : []; renderCal(); }
     renderAutoRezero(S.rezero || {});
+    // data-quality alarm (2026-12-12, user: "give me an alarm at the GUI, goes down after 3 s"): server _quality_alarm
+    const qa = S.quality_alarm || {};
+    if (qaSeen === null) qaSeen = qa.n || 0;              // not the ones from before this page was opened
+    else if ((qa.n || 0) !== qaSeen) {
+      for (const [n, text] of (qa.recent || [[qa.n, qa.text]])) {
+        if (n > qaSeen && text) { const el = toast(text, true, 3000); el.classList.add("quality"); }
+      }
+      qaSeen = qa.n || 0;
+    }
     renderHeading();
     renderRecRezero();
     const html = bn.map(([c, t, x]) => `<div class="banner ${c}">${esc(t)}${x ? `<button class="btn small" data-b="${esc(x)}">${esc(x)}</button>` : ""}</div>`).join("");
@@ -1907,7 +1918,8 @@
     jigPill(JIG_O);
     const rz = Object.entries(c.align_when_imu || {}).map(([n, t]) => `${n} ${new Date(t).toLocaleTimeString()}`).join(", ");
     $("calAlign").textContent = !c.q0 ? "" : c.align ? `Headings aligned with the jig alignment of ${c.align_when ? new Date(c.align_when).toLocaleTimeString() : "?"}` +
-      (rz ? `; set again after a restart: ${rz}.` : ".") + ((c.heading_standing || []).length ? ` From the standing posture (jig alignment lost): ${c.heading_standing.join(", ")}.` : "")
+      (rz ? `; set again after a restart: ${rz}.` : ".") + ((c.heading_standing || []).length ? ` From the standing posture (jig alignment lost): ${c.heading_standing.join(", ")}.` : "") +
+      (Object.keys(c.heading_bend || {}).length ? ` From the forward bend (jig alignment lost): ${Object.keys(c.heading_bend).join(", ")}.` : "")
       : "No jig alignment was used: the IMUs' headings are not aligned (do 3a first, then the still hold).";
     $("calAlign").className = "cap " + (c.q0 && !c.align ? "warn" : "");
     markFlow("cal-still", still); markFlow("cal-bend", bend);
@@ -1976,10 +1988,14 @@
     out.innerHTML = kind === "still"
       ? `<span class="good">Neutral from ${esc(rel.split("/").pop())} (${Object.keys(r.q0).length} IMUs, stillest 3 s at ${r.window_s[0]}–${r.window_s[1]} s, moved ${r.moved_deg}°).</span>` +
         (Object.keys(r.rezeroed || {}).length ? ` <span class="good">Heading restored from this still hold: ${Object.entries(r.rezeroed).map(([n, v]) => `${esc(n)} ${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}°`).join(", ")}.</span>` : "") +
-        (Object.keys(r.standing || {}).length ? ` <span class="warn">Jig alignment lost for ${esc(Object.keys(r.standing).join(", "))} (restarted before this still hold): heading taken from the standing posture, yaw offset ${Object.entries(r.standing).map(([n, v]) => `${esc(n)} ${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}°`).join(", ")}. A housing twisted on the back counts 1:1.</span>` : "") +
+        (Object.keys(r.standing || {}).length ? ` <span class="warn">Jig alignment lost for ${esc(Object.keys(r.standing).join(", "))} (restarted before this still hold): heading taken from the standing posture, yaw offset ${Object.entries(r.standing).map(([n, v]) => `${esc(n)} ${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}°`).join(", ")}. A housing twisted on the back counts 1:1 until the forward bend (c) sets it from the bend axis.</span>` : "") +
         ((r.jig_lost || []).length ? ` <span class="warn">${esc(r.jig_lost.join(", "))} restarted before this still hold and its x axis is not horizontal: no heading. Redo the jig alignment (a), then this still hold.</span>` : "")
       : `<span class="${r.twist_deg > 25 ? "warn" : "good"}">Body axes from ${esc(rel.split("/").pop())} · peak bend ${r.peak_deg.toFixed(0)}°` +
-        (r.twist_deg > 25 ? ` · ${r.twist_deg.toFixed(0)}° of twist in the bend: use a straighter trial if angles look mixed` : "") + "</span>";
+        (r.twist_deg > 25 ? ` · ${r.twist_deg.toFixed(0)}° of twist in the bend: use a straighter trial if angles look mixed` : "") + "</span>" +
+        // jig alignment lost: heading of those IMUs from this bend (2026-12-11), instead of the standing posture
+        (Object.keys(r.heading_bend || {}).length ? ` <span class="${r.heading_bend_spread_deg != null && r.heading_bend_spread_deg >= 5 ? "warn" : "good"}">Heading from this bend for ${Object.entries(r.heading_bend).map(([n, v]) => `${esc(n)} ${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}°`).join(", ")}` +
+          (r.heading_bend_spread_deg != null ? ` (the other IMUs' bend axes within ${r.heading_bend_spread_deg.toFixed(1)}°${r.heading_bend_spread_deg >= 5 ? ": a twisted or sideways bend, use a straighter trial" : ""})` : " (every IMU: relative headings only)") + ".</span>" : "") +
+        (Object.keys(r.heading_bend_failed || {}).length ? ` <span class="warn">Heading still from the standing posture: ${Object.entries(r.heading_bend_failed).map(([n, why]) => `${esc(n)} (${esc(why)})`).join(", ")}.</span>` : "");
     if (kind === "still") $("bendRes").innerHTML = "";
   }
   // 3b / 3c are recorded right here and saved like any trial (tasks "calstill" / "calbend", 2026-12-04: no separate
@@ -2038,8 +2054,15 @@
     const now = (S.conn && S.conn.now) || Date.now() / 1000, last = rz.last, why = rz.why || "";
     const KEEP = "Jig alignment, still hold and forward bend are kept.";
     let cls = "", title = "", text = "", keep = "", prog = null, btn = "";
+    const mbg = S.mag_bridge || { pending: [], last: {} };
+    const mbWait = st.filter((n) => (mbg.pending || []).includes(n));
+    const mbNo = st.filter((n) => { const v = (mbg.last || {})[n]; return v && !v.ok && now - v.when < 600; });
     if (imuOff() || !(CAL && CAL.q0) && !jl.imus.length) cls = "";
-    else if (st.length) {
+    else if (st.length && mbWait.length) {
+      // magnetometer bridge (2026-12-11): the jump is measured from the rotation vector a few seconds after the restart
+      cls = "warn"; title = `${st.join(", ")} restarted`; keep = KEEP;
+      text = "Measuring the heading jump with the magnetometer (about 5 s after the IMU is back)…";
+    } else if (st.length) {
       cls = "warn"; title = `${st.join(", ")} restarted`; keep = KEEP;
       if (rz.state === "waiting") {
         prog = [Math.min(rz.still_s || 0, rz.need_s || 3), rz.need_s || 3];
@@ -2060,6 +2083,7 @@
         cls = "bad"; keep = "";
         text = "This calibration has no jig alignment, so the heading cannot be restored: do the jig alignment, still hold and forward bend.";
       } else text = rz.state === "error" ? String(rz.msg || "") : "Participant stands still, upright, for 3 s.";
+      if (mbNo.length) text = `Magnetometer not usable for ${mbNo.join(", ")} (${mbg.last[mbNo[0]].why}). ` + text;
     } else if (jl.imus.length) {
       cls = jl.stage === "in_cal" ? "bad" : "warn";
       title = `${jl.imus.join(", ")} restarted ${jl.stage === "in_cal" ? "before the still hold" : "after the jig alignment"}`;
@@ -2067,7 +2091,7 @@
         : "Its jig alignment is lost. Record the still hold (3 b): it takes this heading from the standing posture, yaw set equal to the other IMUs. Less exact than the jig; to keep the jig's accuracy, capture the jig alignment again first.";
     } else if (last && now - last.when < HB_DONE_S && now >= last.when - 2) {
       cls = last.ok ? "ok" : "warn"; title = "Heading restored"; keep = KEEP;
-      text = rzList(last) + (last.ok ? "." : `, from a posture ${nf(last.tilt_mismatch_deg, 0)}° away from the still hold (${last.tilt_mismatch_imu || ""}).`);
+      text = rzList(last) + (last.mode === "magnetometer" ? ", measured with the magnetometer." : last.ok ? "." : `, from a posture ${nf(last.tilt_mismatch_deg, 0)}° away from the still hold (${last.tilt_mismatch_imu || ""}).`);
     }
     const set = (id, t) => { const e = $(id); if (e.textContent !== t) e.textContent = t; };
     // Closed with its x (one click, rules in headingbar.js): stays away for these IMUs and the ones that restart with
@@ -2109,6 +2133,7 @@
     const txt = !c.q0 ? "Heading: no spine calibration for this participant yet (step 3)."
       : CAL_JIGLOST.length && (S && S.spine_cal_jig_lost || {}).stage === "in_cal" ? `Heading: ${CAL_JIGLOST.join(", ")} lost the jig alignment (bar at the top).`
       : !st.length ? "Heading OK: no IMU restarted since the calibration."
+      : st.some((n) => ((S && S.mag_bridge || {}).pending || []).includes(n)) ? `Heading: ${st.join(", ")} restarted. Measuring the jump with the magnetometer…`
       : `Heading: ${st.join(", ")} restarted. Press Start in the bar at the top (3 s still stand).`;
     const m = $("recRezeroMsg");
     if (m.textContent !== txt) { m.textContent = txt; m.title = txt; }
@@ -2126,13 +2151,17 @@
       `<td class="mono ${lvlT(v.tilt_mismatch_deg)}">${v.tilt_mismatch_deg.toFixed(1)}°</td></tr>`).join("");
     out.innerHTML = `<div class="restable"><table><thead><tr><th>IMU</th><th title="Heading change applied to a restarted IMU; for the others, how far their heading differs from their mean (under 3°)">heading</th>` +
       `<th title="Posture difference from the still hold left after the heading reset (tilt): under 15° keeps the heading error from tilt under 1°">tilt vs still hold</th></tr></thead><tbody>${rows}</tbody></table></div>` +
+      (r.mode === "magnetometer" ? `<p class="cap good">Heading restored by the magnetometer bridge: the jump of the restarted IMU's heading was measured ` +
+        `from its rotation vector (with magnetometer) just before and after the restart. ` +
+        `${r.trials_fixed.length ? r.trials_fixed.length + " trial(s) recorded since the restart updated" : "no earlier trials to update"}. ` +
+        `On juno's recordings (2026-12-11 replay) it agreed with the neighbouring IMU within 3.2° (median) and 4.8° (75th percentile), worst 16°.</p>` :
       `<p class="cap ${r.ok ? "good" : "warn"}">${r.ok ? "Heading restored" : "Heading restored, but the posture was outside the gate (tilt " + r.tilt_mismatch_deg.toFixed(1) +
         "°, limit 15°; other IMUs' heading spread " + (r.reference_spread_deg ?? 0).toFixed(1) + "°, limit 3°). It was applied because Use this posture / Re-zero now was pressed: check the spine view"} · stillest 3 s moved ${r.moved_deg}° · ` +
       `${r.trials_fixed.length ? r.trials_fixed.length + " trial(s) recorded since the restart updated" : "no earlier trials to update"}. ` +
       (r.mode === "all" ? `Every IMU had restarted, so each heading was set from its own still hold (no IMU kept its heading as the reference): ` +
         `the participant is taken as facing the way they faced in the still hold, which does not change the joint angles or kyphosis / lordosis. ` : "") +
       `A twist between sensors that differs from the still hold cannot be seen here and goes into the heading 1:1` +
-      (r.mode === "all" ? " (here for every pair of sensors)." : ".") + `</p>`;
+      (r.mode === "all" ? " (here for every pair of sensors)." : ".") + `</p>`);
   }
   function renderCalRec() {
     const run = calRecKind(), c0 = CAL || {};

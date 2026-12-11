@@ -186,7 +186,7 @@ simulator's jig and body orientations do not match, so its posture values mean n
 | `sd_TRIALnnn.CSV` | the Teensy's SD copy (fetched over the link) |
 | `imu_filled.csv` | `imu.csv` with every missing frame taken from the SD copy (`src` = `link` or `sd`) |
 | `spine_cal.json`, `session_record.json` | calibration and the session + participant information at the time of recording. `session_record.json` = `{"session": {...}, "participant": {...}}`, one record saved by step 2 in the subject folder and copied into every trial. Folders from before 2026-12-04 have `session_info.json` and `participant.json` instead; the GUI reads both forms (`recorder.read_record`). |
-| `spine_kinematics.csv` · `spine_kinematics.json` | written by itself when a task recording stops (`host/spine_export.py`; not for the calibration recordings), one row per frame of `imu_filled.csv` (or `imu.csv`): **sensor-to-sensor orientations** of adjacent IMUs (`rel_<up>_<lo>_qw..qz` = conj(q<sub>lo</sub>)·q<sub>up</sub> of the jig-aligned quaternions: the upper sensor in the lower sensor's frame, identity when parallel as in the jig), the **joint rotations** since the still hold in the body frame (`<joint>_<up>_<lo>_qw..qz`) and their **joint angles** (`…_flex_deg`, `…_lat_deg`, `…_axial_deg`: intrinsic X-Y-Z, + = forward / left / left, 0 in the still hold), `kyphosis_deg`, `lordosis_deg` (`…_delta_deg` without a jig alignment). Same maths and calibration as the Review page (jig offsets, and the new offset from the restart on for an IMU that restarted mid-trial); cells are empty where an IMU of the pair was not running. The `.json` lists every column with its unit, sign and frame, and the calibration used. Rewritten when the gaps are filled from the SD copy or a heading re-zero changes the trial's `spine_cal.json`; made on first opening in Data review for older recordings, or `python host/spine_export.py <trial folder>`. `tests/test_spine_export.py` checks it against the page's JavaScript. |
+| `spine_kinematics.csv` · `spine_kinematics.json` | written by itself when a task recording stops (`host/spine_export.py`; not for the calibration recordings), one row per frame of `imu_filled.csv` (or `imu.csv`): **sensor-to-sensor orientations** of adjacent IMUs (`rel_<up>_<lo>_qw..qz` = conj(q<sub>lo</sub>)·q<sub>up</sub> of the jig-aligned quaternions: the upper sensor in the lower sensor's frame, identity when parallel as in the jig), the **joint rotations** since the still hold in the body frame (`<joint>_<up>_<lo>_qw..qz`) and their **joint angles** (`…_flex_deg`, `…_lat_deg`, `…_axial_deg`: intrinsic X-Y-Z, + = forward / left / left, 0 in the still hold), `kyphosis_deg`, `lordosis_deg` (`…_delta_deg` without a jig alignment). Same maths and calibration as the Review page (jig offsets, and the new offset from the restart on for an IMU that restarted mid-trial); cells are empty where an IMU of the pair was not running. The `.json` lists every column with its unit, sign and frame, and the calibration used. Rewritten when the gaps are filled from the SD copy, a heading re-zero or a heading from the forward bend (jig alignment lost) changes the trial's `spine_cal.json`; made on first opening in Data review for older recordings, or `python host/spine_export.py <trial folder>`. `tests/test_spine_export.py` checks it against the page's JavaScript. |
 | `video/` | with GoPros on: `<trial>_cam1.mp4` (`_cam1_ch01.mp4`, … for long videos split into chapters on the card), and `video.json`: each camera's model, serial, video settings, PC times of the start request / answer / first "encoding" state and of the stop, the camera clock measured before the start (`clock`) and after the stop (`clock_after`), the video start from the timecode (`timecode`), and the files (copied, or still on the card with their SD path). `sync_tap.json` from `tools/gopro_sync.py`, `sync.json` = offsets set by hand in Review, `aligned/` = the aligned copies (*Save aligned videos*) |
 | `<emg>.csv` · `<emg>.xlsx` · `<emg>_aux.csv` · `<emg>_timing.csv` · `emg.json` | with Delsys EMG on (`<emg>` = the file name set in Settings, default `emg`): EMG of the active sensors, or all 16 slots (`sample, t_s`, `<name>_emg`, 2000 Hz), the 9 AUX channels of each sensor active at Start (`<name>_aux1..9`, 148.148 Hz; optional), the PC arrival time of every data block (optional), and `emg.json` (always this name): base, sensors, rates, sample counts, START / STOP times, the sync window and `files` (the names used). `<emg>.xlsx` is an Excel copy of `<emg>.csv`, written just after Stop: one worksheet named like the file (cut to Excel's 31 characters) with the same rows, and beside them an XY scatter chart with straight lines and no markers, "Raw EMG Signals", one line per EMG column against `t_s`. The CSV stays the file the tools read; a recording longer than a worksheet holds (1,048,575 samples, 524 s at 2000 Hz) gets no copy, and the log says so. For recordings made before: `python host/emg_xlsx.py data` (keeps existing copies; `--force` rewrites them). `emg_sync_tap.json` from `tools/emg_sync.py` |
 | `emg_processed.json` | only after *Process EMG* in Data review (`host/emg_process.py`, see *EMG post-processing*): chain and parameters, artefact / zero-run marks per channel, flexion repetitions with their phases, per channel and phase the mean in mV, mean and 95th percentile in % MVC, mean in % RVC, the left-out share, FRR / ERR per repetition, flags. The recording's own files are not changed. |
@@ -194,6 +194,24 @@ simulator's jig and body orientations do not match, so its posture values mean n
 
 Next to the trial folders, `data/<date>/<subject>/sync_report.json` is the result of the last *Sync session* (per
 recording: SD copy, each camera's video, aligned copies, complete or not, and why).
+
+### Data quality alarm
+
+A task trial (not the step 3 calibrations) is checked against these rules, and a red alarm shows for 3 s when one is
+broken (added 2026-12-12 at the user's request for research-grade data; `server.py` *data-quality alarm*,
+`tests/test_quality.py`):
+
+- **At the start:** an IMU in use has no valid heading: it restarted and was not restored, lost its jig alignment, or
+  its heading came from the standing posture, the forward bend or the magnetometer bridge (none of these three is
+  validated against a reference yet). There is also an alarm when the participant has no spine calibration.
+- **During the trial:** an IMU restarted (heading lost: re-record), or an IMU sent no data (`<IMU>_ok` = 0) in any
+  frame. Every missing frame counts; a short dropout with the heading kept still leaves frames empty.
+- **At Stop:** one alarm lists everything that was found.
+
+Frames lost on the radio are not counted: the SD copy fills them. The result is saved in `summary.json` as
+`quality` (`research_grade` true / false, `issues`, `missing_frames` per IMU, `restarted`) and each alarm as a
+`quality` row in `events.csv`; the recorded data is not changed. These rules are the lab's own choice of "research
+grade" (complete data, a heading from the jig or a still-stand re-zero), not a published standard.
 
 ### Settings (⚙ in the top bar, key `S`)
 
@@ -250,6 +268,9 @@ heading is good enough to use: steel and electronics bend the field indoors, by 
   `mag_compare.json` (`host/mag_compare.py`, also `python mag_compare.py <trial folder>`).
 - IMU cards: magnetometer accuracy, field strength, and Δ = heading of the rotation vector minus the game rotation
   vector's. Review: a *Magnetometer comparison* card.
+- After an IMU restart the comparison is also used for one thing: the heading jump of the restarted IMU is measured
+  from Δ just before and after the restart (*magnetometer bridge*, `docs/hardware.md` *After an IMU restart*). Only
+  the jump is taken from the magnetometer; the recorded quaternion stays the game rotation vector.
 - What is compared: both quaternions agree on "up", so `q_rv = Rz(δ) · q_game`. δ of one IMU is constant while neither
   is wrong. For a pair of neighbours, `δ_upper − δ_lower` (minus its start value) is the disagreement of the two methods
   about the pair's relative heading. *Return* (first vs last second, per method) is that method's own error when the

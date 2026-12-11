@@ -202,6 +202,32 @@ jig (`host/spinecal.py`, `server.py` *heading check*, `tests/test_rezero.py`):
   posture* applies it anyway, with a warning. Both limits are lab thresholds without a literature source: a tilt
   about one horizontal axis leaves the heading exact, a tilt about two axes costs at most 1.0° of heading at 15°
   (test H1 in `tests/test_rezero.py`).
+- **Magnetometer bridge (2026-12-11, `host/magbridge.py`, `tests/test_mag_bridge.py`):** with *Settings → IMU
+  recording → Magnetometer comparison* on (firmware 2.5 or newer, 10 Hz is enough), the GUI measures the heading jump
+  of a restarted IMU itself and no stand is needed. The rotation vector (with magnetometer) keeps pointing at magnetic
+  north through a restart, so the jump is δ before minus δ after (δ = rotation vector heading minus game rotation
+  vector heading): mean of 1.5 s before the IMU was lost against 2 s starting 2 s after it is back (the rotation vector
+  is still settling by 2 to 4° in the first seconds). Restarts of the same IMU before that window is complete count
+  as one. The bar says *Measuring the heading jump with the magnetometer* for about 5 s, then *Heading restored*.
+  The jump is refused, and the 3 s still stand applies as before, when the magnetometer accuracy is below 2 of 3, δ
+  moves more than 3° (SD) in a window, the BNO085's own heading-error estimate is above 20°, there are fewer than
+  5 samples in a window, the IMU was away more than 2 s (from the loss to its last return), or the last sample
+  before the restart is more than 30 s old. All of these are lab
+  thresholds from the analysis below, not literature values. An IMU restarted after the still hold gets its offset
+  through the same path as a stand (`spine_cal.json` `rezero[]` with `rel` "magnetometer" and the old offset in
+  `align_before`); an IMU restarted between the jig alignment and the still hold gets its `q_world_offset` and
+  `q_mean` in `jig_alignment.json` turned by the jump (old values in `before_mag_bridge`, `heading_valid_from`), so
+  the jig alignment stays valid for it and the still hold needs no standing-posture fallback. Not used when the
+  IMU's heading was already lost before the restart. Why only across the restart: on juno's recordings δ of IMUs
+  that did not restart moved 2 to 6° from trial to trial and 28 to 43° over a 28 min session (261210 S019), so the
+  magnetometer is not a heading source by itself. Replay on juno's recordings (`tools/mag_bridge_report.py`, 261207
+  S018 + 261210 S019, 135 restarts in 74 bursts): 31 bridged, 25 refused by the gates (14 of them away more than
+  2 s), 18 not checkable because the recording ended first; against the change of the relative heading to the
+  adjacent IMU (24 bridges whose neighbour did not restart) |difference| median 3.2°, 75th percentile 4.6°, worst
+  15.8° (a 0.6 s gap, no gate flagged it). That comparison is an
+  upper bound, since it also contains the segments' own movement during the gap. Before the heading-error gate the
+  worst cases were 34 to 55° (S018 T1, BNO085 estimate 52 to 59°). Not yet checked against a reference system or a
+  valid jig alignment, and not yet run live on the real board.
 - **What is kept:** the jig alignment, the still hold and the forward bend. A trial that was running when the IMU
   restarted keeps the old offset before the restart and gets `align_after_restart` in its `spine_cal.json`; Review
   uses the new offset from that moment on.
@@ -210,13 +236,27 @@ jig (`host/spinecal.py`, `server.py` *heading check*, `tests/test_rezero.py`):
   becomes one heading shared by all IMUs, which cancels in the joint angles.
 - **Restart between the jig alignment and the still hold:** that IMU's jig alignment is lost. The still hold then
   sets its heading from the standing posture (its yaw equal to the other IMUs' yaw; less exact, and a housing twisted
-  about the vertical goes into the heading degree for degree). For the exact alignment capture the jig alignment
-  again.
+  about the vertical goes into the heading degree for degree). The forward bend (c) then replaces that heading
+  (2026-12-11): in a forward bend every segment turns about the body's left-right axis, so the lost IMU's heading is
+  set to make its bend axis (horizontal part, measured from the posture at the start of the bend recording) match
+  the other IMUs' bend axis. How the housing sits on the back no longer matters; a bend that is not a pure flexion
+  does (a lateral bend of 10 % of the flexion at that segment gives 5.3° in test B4 of `tests/test_bend_heading.py`).
+  When every IMU was lost, the IMUs are set to a common bend axis (relative headings only). An IMU that bends less
+  than 15° or whose bend axis is more than 45° from horizontal keeps the standing heading; the GUI warns when the
+  other IMUs' bend axes differ by 5° or more (both lab thresholds, no source). The old offset and still-hold value
+  are kept in `spine_cal.json` (`heading_bend`), and trials recorded between the still hold and the bend get the new
+  values (old ones in `before_bend_heading`). For the exact alignment capture the jig alignment again.
+  On juno's recordings (2026-12-11 analysis, IMUs whose heading came from a jig alignment, each IMU against the
+  mean of the others): rigid bench bends 261208 / 261210 S999 0.2 to 0.3° RMS for the bend axis; participants
+  261210 S019 3.2° RMS for the bend axis against 5.5° for the standing yaw, 261207 S018 4.2 to 5.7° against 2.1 to
+  3.2°. Neither is better in every session, and none of these IMUs had a heading that was certainly right (some had
+  been re-zeroed), so this is not an accuracy measurement.
 - **Assumption and limit:** the twist between the restarted IMU and the others is the same as in the still hold; a
   difference goes into the heading degree for degree. The calibration must have a jig alignment.
 - The bar's × closes it with one click; it comes back when another IMU restarts more than 15 s later
   (`static/headingbar.js`). An IMU that only lost contact and kept running (`kept=1`, firmware 2.4) needs none of
-  this. Not yet checked on hardware: the standing-posture heading against a valid jig alignment.
+  this. Not yet checked on hardware: the standing-posture and forward-bend headings against a valid jig alignment
+  in a session without restarts.
 
 ### USB dongle (ESP-NOW)
 
