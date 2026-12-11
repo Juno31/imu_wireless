@@ -133,7 +133,12 @@ from the jig alignment, not from north.
 
 ### Settings (⚙ in the top bar, key `S`)
 
-A drawer on the right, as in the IMU DAQ GUI:
+A drawer on the right, as in the IMU DAQ GUI. It opens from every step and from Data review (the same button and key
+there). Data review shows the main page's own drawer: it loads the main page as `/?embed=settings` in a frame over the
+whole window (`static/settingsframe.js`, `settingsframe.css`), where only the drawer is shown, and removes the frame
+when the drawer closes. So every setting and every card behaves the same on both pages, and a setting changed in Data
+review is saved the same way. Inside that frame only `S` and `Esc` work (no `Space` = record), and a link in the drawer,
+such as *Connection check ›*, opens that step of the main page in the window.
 
 - **GoPro cameras:** *Record video*, *Download after stop*, *Require all cameras* (refuse to start when a camera does
   not start), *Connect* / *Disconnect*, the cameras found (battery, SD card, recording, copy progress) and their video

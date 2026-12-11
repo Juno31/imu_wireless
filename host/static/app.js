@@ -25,6 +25,11 @@
   const emgWanted = () => !!(S && S.emg && S.emg.cfg && S.emg.cfg.enabled);
   const videoWanted = () => !!(S && S.gopro && S.gopro.cfg && S.gopro.cfg.enabled);
   const offKinds = () => [emgWanted() ? "EMG" : "", videoWanted() ? "video" : ""].filter(Boolean).join(" + ");
+  // /?embed=settings: this page inside another one (Review, settingsframe.js), showing only the Settings drawer
+  // (settingsframe.css). 2026-12-11, user asked for the Settings drawer in Data review too. It runs like one more open
+  // tab; keys other than S / Esc do nothing (Space must not start a recording from Review), and links go to the window.
+  const EMBED = new URLSearchParams(location.search).get("embed") === "settings";
+  if (EMBED) document.documentElement.classList.add("embed-settings");
 
   // ---------------- quaternions ----------------
   const qmul = (a, b) => [a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3], a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
@@ -877,6 +882,7 @@
     $("drawer").setAttribute("aria-hidden", String(!open));
     $("scrim").classList.toggle("hidden", !open);
     if (open) $("btnCloseDrawer").focus();
+    if (EMBED && !open) parent.postMessage({ imuwl: "settings", ev: "closed" }, location.origin);   // the host removes the frame
   }
   $("btnSettings").onclick = () => openDrawer(!$("drawer").classList.contains("open"));
   $("btnCloseDrawer").onclick = () => openDrawer(false);
@@ -2187,6 +2193,7 @@
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
     if (e.key === "Escape") { document.activeElement.blur(); $("keysHelp").classList.add("hidden"); return; }
     if (typing || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (EMBED) { if (e.key === "s" || e.key === "S") { e.preventDefault(); openDrawer(false); } return; }
     if (e.code === "Space" && ROUTE === "record") { e.preventDefault(); if (!e.repeat) toggleRec(); }
     else if (e.key === "m" || e.key === "M") marker();
     else if ((e.key === "z" || e.key === "Z") && !imuOff()) zeroAll();
@@ -2236,4 +2243,20 @@
   loadFiles();
   buildPods();
   connectStream();
+  if (EMBED) {                                     // settingsframe.js: open / close on the host's word, links to the window
+    window.addEventListener("message", (e) => {
+      const m = e.data;
+      if (e.origin !== location.origin || e.source !== parent || !m || m.imuwl !== "settings") return;
+      if (m.cmd === "open") requestAnimationFrame(() => openDrawer(true));   // next frame, so the drawer slides in
+      else if (m.cmd === "close") openDrawer(false);
+    });
+    document.addEventListener("click", (e) => {
+      const a = e.target.closest("a[href]");
+      if (!a || a.target === "_blank") return;
+      e.preventDefault();
+      openDrawer(false);
+      parent.postMessage({ imuwl: "settings", ev: "go", href: a.getAttribute("href") }, location.origin);
+    }, true);
+    parent.postMessage({ imuwl: "settings", ev: "ready" }, location.origin);
+  }
 })();
