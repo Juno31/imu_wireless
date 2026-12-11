@@ -3013,6 +3013,15 @@ class Handler(BaseHTTPRequestHandler):
                 if not getattr(APP, "sim_gopro", False):
                     save_settings({"gopro": c})
                 return self._json({"ok": True})
+            if path == "/api/emg/process":             # Review · EMG analysis: the whole participant, by hand after the experiment
+                if APP.state in ("recording", "starting", "stopping"):
+                    raise RuntimeError("stop the recording first")
+                import emg_process
+                sub = emg_process.subject_dir_of(APP._folder(b.get("rel")))
+                r = emg_process.process_subject(sub, log=lambda t: APP.log("info", t, "emg"))
+                if r.get("ok"):
+                    APP.log("info", f"EMG processed: {os.path.basename(sub)}, {r['trials']} trials in {r['seconds']} s -> {r['csv']}", "emg")
+                return self._json(r)
             if path == "/api/session_sync":            # after the experiment: SD copies, videos, aligned videos
                 return self._json(APP.sync.start(b.get("date"), b.get("subject")))
             if path == "/api/session_sync/cancel":
