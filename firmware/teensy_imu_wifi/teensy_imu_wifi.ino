@@ -87,6 +87,11 @@
 //    mux, not a sag of the Teensy's supply itself. "@stat .. vmin=A:3291,B:-" = lowest mV in the last second (- = no
 //    wire: a pin that never read above 2.5 V); "@vdip bus=A min_mv=N ms=N" after every dip below VDIP_PCT % (dips
 //    shorter than one loop, ~0.1-2 ms, can be missed). Not wired = nothing changes.
+//  START-UP TIME (firmware 2.8): the SD repair after a power cut reads only files that do not end with a line feed
+//  (one byte per file shows it; sd_log.h).
+//  Up to 2.7 it read every file on the card at every start, and nothing was sent until it was done: 44.6 s with 368
+//  files (measured 2026-12-11 with 2.6). "@info .. sd_ms=a,b,c,d sd_read=n/m": ms for card start, repair, free-space
+//  count and preparing the next file; n of the m TRIAL files were read.
 //  Bus recovery also runs once per bus at power-up, before Wire.begin(), when SDA is found held low: after a Teensy
 //  reset in the middle of a read, a BNO085 (or the mux) may still be sending a 0 bit and holds SDA low until it gets
 //  the rest of its clocks; no START is possible until then.
@@ -134,7 +139,7 @@
 #define USE_SD 0
 #endif
 #define FW_NAME "teensy_imu_wifi"
-#define FW_VERSION "2.7"
+#define FW_VERSION "2.8"
 #ifndef BUS_PWR_ON
 #define BUS_PWR_ON LOW               // gate level that switches the bus on (P-MOSFET: low)
 #endif
@@ -307,6 +312,10 @@ void watchdogStart() {
 }
 inline void wdtFeed() { WDOG3_CNT = 0xB480A602; }
 
+// SD start-up (2.8, @info sd_ms= and sd_read=): ms for card start, file repair, free-space count, preparing the next
+// file; TRIAL files on the card at start and how many of them the repair read (sd_log.h repairFiles)
+uint32_t sdBootMs[4] = {0, 0, 0, 0};
+int repairSeen = 0, repairRead = 0;
 #include "sd_log.h"
 #if !USE_SD
 const bool dumping = false;
@@ -356,10 +365,12 @@ void printInfo() {
   // srsr = why the Teensy last started (SRC_SRSR, read at power-up); resume=1: lost IMUs are first looked for without a reset
   // mag_us: interval of the rotation vector + magnetic field reports (0 = magnetometer comparison off, "#V")
   say("@info fw=%s ver=%s frame_us=%lu report_us=%lu extras_us=%lu npods=%d pods=%s sd=%d link_baud=%lu i2c=%lu extras=%d"
-      " imu_rst=%s mux_rst=%d%d bus_pwr=%d%d auto_reset=%d boot_bus=%s fetch=1 srsr=%lX resume=%d mag_us=%lu diag=1", FW_NAME, FW_VERSION,
+      " imu_rst=%s mux_rst=%d%d bus_pwr=%d%d auto_reset=%d boot_bus=%s fetch=1 srsr=%lX resume=%d mag_us=%lu diag=1"
+      " sd_ms=%lu,%lu,%lu,%lu sd_read=%d/%d", FW_NAME, FW_VERSION,
       (unsigned long)FRAME_US, (unsigned long)Bno085::reportUs, (unsigned long)Bno085::extrasUs, NIMU, pl, USE_SD ? 1 : 0, (unsigned long)LINK_BAUD, (unsigned long)busA.runHz,
       Bno085::extras ? 1 : 0, rst, MUX_RST[0] >= 0, MUX_RST[1] >= 0, BUS_PWR[0] >= 0, BUS_PWR[1] >= 0, autoReset ? 1 : 0, bb,
-      (unsigned long)resetCause, Bno085::resumeFirst ? 1 : 0, (unsigned long)Bno085::magUs);
+      (unsigned long)resetCause, Bno085::resumeFirst ? 1 : 0, (unsigned long)Bno085::magUs,
+      (unsigned long)sdBootMs[0], (unsigned long)sdBootMs[1], (unsigned long)sdBootMs[2], (unsigned long)sdBootMs[3], repairRead, repairSeen);
 }
 
 void printStat(uint32_t winUs) {
@@ -887,10 +898,12 @@ void setup() {
   say("# Teensy 4.1 IMU logger %s %s: %d x BNO085 on 2 x PCA9546A, %lu Hz frames", FW_NAME, FW_VERSION, NIMU,
       (unsigned long)(1000000UL / FRAME_US));
 #if USE_SD
-  sdOk = sd.begin(SdioConfig(FIFO_SDIO));
-  if (sdOk) { repairFiles(); sdFreeMb = (uint64_t)sd.freeClusterCount() * sd.bytesPerCluster() >> 20; }
+  uint32_t t0 = millis(), t1 = t0, t2 = t0, t3 = t0;       // 2.8: how long each SD step takes at start (@info sd_ms=)
+  sdOk = sd.begin(SdioConfig(FIFO_SDIO)); t1 = t2 = t3 = millis();
+  if (sdOk) { repairFiles(); t2 = millis(); sdFreeMb = (uint64_t)sd.freeClusterCount() * sd.bytesPerCluster() >> 20; t3 = millis(); }
   else say("# SD: no card (recordings are saved on the PC only)");
   armTrial();
+  sdBootMs[0] = t1 - t0; sdBootMs[1] = t2 - t1; sdBootMs[2] = t3 - t2; sdBootMs[3] = millis() - t3;
 #endif
   uint32_t now = micros();
   for (int i = 0; i < NIMU; i++) imus[i].begin(now, 300000 + i * 20000);   // the BNO085s need ~100 ms after power-up

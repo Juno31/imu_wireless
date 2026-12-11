@@ -46,20 +46,50 @@ uint64_t lastGoodByte(FsFile& f, uint64_t size) {
   return good;
 }
 
+// Which files are read from the first byte to the last: only those that do not end with a line feed (and empty ones
+// are removed). A closed file ends with the line feed of its last frame line. A file left open by a power cut ends
+// where the last 512-byte sector was saved, in the middle of a line unless a line happened to end exactly there; the
+// prepared ("armed") file of the last start holds 512 zero bytes. So one byte per file tells which ones need the
+// repair. The newest file (highest number) is also cut to its length without reading it, as every file was up to
+// 2.7: that gives back the 256 MB pre-allocation in the one case the last byte does not show (a power cut right
+// after a sector that ended with a line feed).
+// Not looked for any more: damage in the middle of a file that ends with a line feed (up to 2.7 such a file was cut
+// at the first bad line). A power cut does not produce that.
+// The file size cannot be used for this: on an exFAT card fileSize() is the length written, not the pre-allocated
+// length (SdFat 2.1.2, ExFatFile.h: fileSize() returns m_validLength), found 2026-12-11 on the lab board when a
+// first version that went by the size left the prepared file on the card.
+// Why (2026-12-11, firmware 2.6, 368 files on the card): every start read every file from the first byte to the last,
+// and the Teensy sent nothing for 44.6 s after "# Teensy 4.1 IMU logger" (46 s at a power-on the same day). A connect
+// in that time showed 0 Hz, and the wait grew with every recording.
+bool endsWithLineFeed(FsFile& f, uint64_t size) {
+  char c = 0;
+  return size > 0 && f.seekSet(size - 1) && f.read(&c, 1) == 1 && c == '\n';
+}
 void repairFiles() {
-  FsFile dir, f; int fixed = 0, removed = 0; char nm[32], first[32] = "";
+  FsFile dir, f; int fixed = 0, removed = 0; char nm[32], first[32] = "", newest[32] = "";
   if (!dir.open("/")) return;
   while (f.openNext(&dir, O_RDWR)) {
     f.getName(nm, sizeof nm);
     if (strncmp(nm, "TRIAL", 5) != 0 || f.isDir()) { f.close(); continue; }
-    uint64_t size = f.fileSize(), keep = lastGoodByte(f, size);
+    repairSeen++;
+    wdtFeed();
+    uint64_t size = f.fileSize();
+    if (size == 0) { f.remove(); removed++; continue; }
+    if (endsWithLineFeed(f, size)) {
+      if (strcmp(nm, newest) > 0) strcpy(newest, nm);        // TRIALnnn.CSV: the highest number
+      f.close(); continue;
+    }
+    repairRead++;
+    uint64_t keep = lastGoodByte(f, size);
     if (keep == 0) { f.remove(); removed++; continue; }
     if (keep != size) { f.truncate(keep); fixed++; if (!first[0]) strcpy(first, nm); strcpy(repairedName, nm); }
     else f.truncate(size);
     f.close();
   }
   dir.close();
-  snprintf(bootReport, sizeof bootReport, "repaired %d file(s)%s%s, removed %d empty", fixed, fixed ? " e.g. " : "", first, removed);
+  if (newest[0] && f.open(newest, O_RDWR)) { f.truncate(f.fileSize()); f.close(); }
+  snprintf(bootReport, sizeof bootReport, "repaired %d file(s)%s%s, removed %d empty, read %d of %d", fixed, fixed ? " e.g. " : "", first,
+           removed, repairRead, repairSeen);
 }
 
 void armTrial() {

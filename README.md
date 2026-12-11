@@ -118,7 +118,7 @@ Pin-level drawing: [hardware/wiring.html](hardware/wiring.html) (regenerate with
 ## Firmware (once per board, Arduino IDE 2)
 
 **Teensy 4.1:** board *Teensy 4.1*, USB Type *Serial* (Teensy package tested 1.62.0). No library to install.
-Upload `firmware/teensy_imu_wifi/teensy_imu_wifi.ino` (version 2.7, written for the Adafruit PCA9546A + BNO085).
+Upload `firmware/teensy_imu_wifi/teensy_imu_wifi.ino` (version 2.8, written for the Adafruit PCA9546A + BNO085).
 The GUI shows the version the board runs (Settings → IMU recording); features marked *firmware 2.x* below need at
 least that version on the board.
 
@@ -141,6 +141,22 @@ How the Teensy firmware runs the IMUs (`bno085.cpp`, `pca9546a.h`):
   `data/imu_restart_log.csv` (and to a running recording's `events.csv`); only `kept=0` counts as a restart for the
   calibration. The Teensy's own starts are logged with the cause (`@info srsr=`, the i.MX RT1060 `SRC_SRSR` register).
   Checked on the PC against a simulated bus: `host/tests/test_fw_bno085_resume.py`.
+- **Start-up time (firmware 2.8):** after a power-on or restart the Teensy repairs recordings that a power cut left
+  open, before it sends anything. Up to 2.7 it read every `TRIALnnn.CSV` on the card for that, so the wait grew with
+  every recording: 44.6 s from the start-up line to the first data with 368 files (measured 2026-12-11, firmware
+  2.6; 46 s at a power-on the same day). In that time the GUI was linked to the bridge but showed 0 Hz, which looked
+  like a failed connect. 2.8 reads one byte per file instead: a closed file ends with the line feed of its last
+  line, a file left open by a power cut ends in the middle of a line (or with the zero bytes of a prepared file), and
+  only those are read in full and cut after the last good line. The newest file is also cut to its length without
+  reading it, which gives back a left-over 256 MB pre-allocation. No longer found: damage in the middle of a file
+  that ends with a line feed (a power cut does not produce it). `@info … sd_ms=a,b,c,d sd_read=n/m` gives the ms for
+  card start, repair, free-space count and preparing the next file, and how many of the m files were read in full.
+  Measured on the lab board (2026-12-11, 369 to 373 files, exFAT) with a first 2.8 build that opened every file
+  but read none: 0.48, 0.59 and 0.48 s from the start-up line to the first data on three restarts
+  (`sd_ms=30,8,4,395`: preparing the next file is now the longest step). The released rule (one byte per file) is
+  checked on the PC against a card in memory (`host/tests/test_fw_sd_repair.py`); its time on the board, and a real
+  power cut during a recording with 2.8, are not measured yet. With firmware 2.6 or 2.7 on the board, deleting fetched recordings from the SD card (in a card reader)
+  shortens the wait.
 - **Fault logging (firmware 2.7, reports only):** to find *where* a fault is, not just that it happened.
   - Come-back lines carry `nomux=N noimu=N errs=N`: looks at which the mux did not answer (Teensy → mux cable / its
     power, or the mux), looks at which the mux answered but the IMU did not (mux → IMU cable, or the IMU without
@@ -402,6 +418,13 @@ A live drawing of the body module (`static/connections.js`): Teensy, bridge, bot
 each part OK or with the fault found (`@scan` / `@pod` lines of the firmware), a *Check first* list, and a reset
 button on each problem. Cards on the same page: **Hardware reset**, **IMU restarts** (per IMU: restarts, heading kept
 or lost, I2C errors; the log is `data/imu_restart_log.csv`) and the **USB dongle**.
+
+**Linked, but the Teensy sends nothing:** the bridge counts the packets it gets from the Teensy (`@bridge … rx=`).
+When that count stands still for 3 s while the link to the bridge is up, the *Board* tile shows *Teensy silent* with
+the seconds and a banner says what it can be: the Teensy is starting (firmware before 2.8: up to a minute, see
+*Start-up time*), has no power, or the wire Teensy pin 8 (TX2) → XIAO D7 is open. No reconnect is needed; the log
+says when the Teensy sends again. *USB* is refused for a COM port with Espressif's USB id (the dongle or a bridge):
+connected that way, frames arrive but no command reaches the board (seen 2026-12-11); use *Connect dongle*.
 
 **Exclude an IMU:** click an IMU (or its problem card), then *Exclude*; *Include* brings it back (saved in
 `settings.json` → `excluded_imus`). An excluded IMU is drawn dimmed, is not counted (`IMU 5 / 5 OK · 1 excluded`),

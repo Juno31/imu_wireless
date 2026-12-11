@@ -824,6 +824,7 @@
     const C = S.conn || {}, pongOk = C.pong_age_s != null && C.pong_age_s < 5;
     if (off) tile("stLink", "", "Off", "IMU recording off");
     else if (!conn) tile("stLink", "", "—", "Teensy ↔ XIAO");
+    else if (S.rate_hz < 1 && S.teensy_silent_s != null) tile("stLink", "warn", "Teensy silent", `${S.teensy_silent_s.toFixed(0)} s · starting, or no power / TX2 → D7`);
     else if (S.rate_hz < 1) tile("stLink", "bad", "No frames", "check Teensy power and TX2 → D7");
     else if (l.kind !== "usb" && !pongOk && (C.ping_unanswered || 0) >= 2) tile("stLink", "bad", "No commands", "XIAO D6 → Teensy RX2");
     else tile("stLink", S.rate_hz > 0.9 * E ? "ok live" : "warn", `${S.rate_hz.toFixed(0)} Hz`, `${(S.info && S.info.fw) || "board"} · frame ${b.frame || "—"}`);
@@ -839,6 +840,8 @@
     if (S.stop_pending) bn.push(["warn", "Stop was pressed while the link was down: the board is told to stop as soon as it is back."]);
     if (off && !S.rec && !offKinds()) bn.push(["warn", "IMU recording, EMG and video are all off: there is nothing to record. Turn one on in Settings."]);
     if (!S.rec && b.rec === "1" && conn) bn.push(["warn", "The board is recording without this GUI (left from before).", "Stop board"]);
+    // 2026-12-11: after a power-on the Teensy (firmware 2.6) sent nothing for 45 s; the GUI showed only 0 Hz
+    if (conn && !off && S.teensy_silent_s != null) bn.push(["warn", `The bridge is linked, but the Teensy has sent nothing for ${S.teensy_silent_s.toFixed(0)} s. After a power-on it is starting: firmware before 2.8 first reads every recording on its SD card (up to a minute). Wait, no reconnect is needed. If it stays: Teensy power, or the wire Teensy pin 8 (TX2) → XIAO D7.`]);
     if (S.rec && !conn && S.rec.imu !== false) bn.push(["bad", "Link lost — the Teensy keeps recording to its SD card. Reconnecting…"]);
     const st = S.spine_cal_stale || [];                 // IMUs restarted after the participant's spine calibration
     if (st.join() !== CAL_STALE.join()) { CAL_STALE = st; renderCal(); }
