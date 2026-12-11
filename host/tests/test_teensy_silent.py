@@ -7,6 +7,9 @@ and 368 files on the SD card; the GUI showed only 0 Hz, and a connect in that ti
   S4  a new connect starts the watch again (no silence left over from the link before)
   S5  "USB" to a port with Espressif's USB id (the dongle, a bridge) is refused with the reason; a Teensy port and
       an unknown port are not
+  S6  server start with "usb" remembered for an Espressif port (juno, 2026-12-11: the server ended with that
+      ValueError): it is opened as the dongle and remembered so; any other failure of the reconnect is logged and
+      auto_connect() returns instead of raising
 
     python -m unittest host.tests.test_teensy_silent -v        (from the top folder)
 """
@@ -96,6 +99,26 @@ class TeensySilent(unittest.TestCase):
         self.app.connect("usb", "COM9", remember=False)                          # not listed (not plugged in yet)
         self.app.connect("dongle", "COM3", remember=False)
         self.assertEqual(self.opened, [("usb", "COM5"), ("usb", "COM9"), ("dongle", "COM3")])
+
+    def test_s6_auto_connect_never_raises(self):
+        server.linkmod.list_ports = lambda: [{"port": "COM3", "desc": "", "teensy": False, "esp": True}]
+        self.app.link.connected = False
+        self.app.settings.update(auto_connect=True, last_kind="usb", last_addr="COM3")
+        self.app.auto_connect()
+        self.assertEqual(self.opened, [("dongle", "COM3")])
+        self.assertEqual((self.app.settings["last_kind"], self.app.settings["last_addr"]), ("dongle", "COM3"))
+        self.assertEqual(server.load_settings()["last_kind"], "dongle")
+
+        def broken(kind, addr):
+            raise OSError("port busy")
+        self.app.link.connect = broken
+        self.app.auto_connect()                                                  # logged, not raised
+        self.assertTrue(self.logs("could not reconnect"))
+        server.linkmod.list_ports = lambda: [{"port": "COM5", "desc": "", "teensy": True, "esp": False}]
+        self.app.link.connect = lambda kind, addr: self.opened.append((kind, addr))
+        self.app.settings.update(last_kind="usb", last_addr="COM3")             # the port is gone: the Teensy's
+        self.app.auto_connect()
+        self.assertEqual(self.opened[-1], ("usb", "COM5"))
 
 
 if __name__ == "__main__":

@@ -301,7 +301,17 @@ class App:
             self.log("warn", f"IMU recording on, but the board was not connected: {e} (step 1)")
 
     def auto_connect(self):
-        """Reconnect to the last board (setting "Reconnect to the last board when the server starts")."""
+        """Reconnect to the last board (setting "Reconnect to the last board when the server starts").
+
+        Never raises: it runs at server start, and an exception there ended the server before the GUI could open
+        (2026-12-11, juno: the remembered link was "usb COM3", the dongle's port, which connect() has refused since
+        firmware 2.8 / PR 2). A failed reconnect is logged, and the operator connects from step 1."""
+        try:
+            self._auto_connect()
+        except Exception as e:                              # noqa: BLE001 - startup must go on whatever happens
+            self.log("warn", f"could not reconnect to the last board ({e}); connect it in step 1")
+
+    def _auto_connect(self):
         st = self.settings
         if not (st.get("auto_connect") and st.get("last_addr")) or not self.imu_on:
             return
@@ -321,7 +331,13 @@ class App:
             ports = linkmod.list_ports()
             teensies = [p["port"] for p in ports if p["teensy"]]
             port = last if any(p["port"] == last for p in ports) else (teensies[0] if teensies else last)
-            self.connect("usb", port, remember=(port != last))
+            if any(p["port"] == port and p.get("esp") and not p["teensy"] for p in ports):
+                # an Espressif port remembered as "usb" (settings written before the check in connect()): it is the
+                # dongle or a bridge, so open it as the dongle and remember it that way
+                self.log("info", f"{port} was remembered as USB but is an Espressif board: connecting it as the dongle")
+                self.connect("dongle", port)
+            else:
+                self.connect("usb", port, remember=(port != last))
 
     def connect(self, kind, addr, remember=True):
         addr = (addr or "").strip()
