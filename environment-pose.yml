@@ -1,5 +1,5 @@
 # Second environment, only for "Video pose", "Camera calibration" and "3D angles" in Data review (markerless pose
-# from the GoPro videos; host/video_pose.py runs its workers with this env's Python). Kept apart from "daq" because
+# from the GoPro videos; host/video_pose.py runs its workers with this env's Python). Kept apart from "imu-record" because
 # the detector stack (OpenVINO, ONNX Runtime, OpenCV, about 300 MB) is not needed for recording and its numpy / OpenCV
 # pins must not move the GUI's packages. setup.bat --pose creates or updates it.
 # Versions are the ones the pose pipeline was measured with on the lab PC "juno" (pip freeze of .pose_env,
