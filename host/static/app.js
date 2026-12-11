@@ -1118,9 +1118,12 @@
   $("btnGpSetup").onclick = async () => {
     const ssid = $("gpSsid").value.trim();
     if (!ssid) { toast("Give the WiFi network name (SSID)", true); $("gpSsid").focus(); return; }
+    delete $("gpSsid").dataset.srv;
     const j = await tryApi("/api/gopro/wifi", { action: "setup", ssid, password: $("gpPass").value, renew: $("gpRenew").checked });
     if (j) { $("gpPass").value = ""; $("gpRenew").checked = false; toast("Looking for cameras over Bluetooth…"); }
   };
+  $("gpAuto").addEventListener("change", () => tryApi("/api/gopro", { auto: $("gpAuto").checked }));
+  $("btnGpHotspot").onclick = () => tryApi("/api/gopro/wifi", { action: "hotspot" });
   $("gpSetupList").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-forget]");
     if (b) tryApi("/api/gopro/wifi", { action: "forget", name: b.dataset.forget });
@@ -1145,10 +1148,29 @@
     $("gpUsbNote").hidden = wifi;
     setTxt("gpHint", wifi ? `WiFi (COHN)${co.ssid ? " · " + co.ssid : ""}` : "USB-C · GoPro Connect");
     if (wifi) {
-      if (document.activeElement !== $("gpSsid") && !$("gpSsid").value) $("gpSsid").value = co.ssid || "";
       const running = !!(job && job.running);
+      const ss = $("gpSsid");                       // follow the saved network unless the user is typing another one
+      if (document.activeElement !== ss && (!ss.value || ss.value === ss.dataset.srv)) { ss.value = co.ssid || ""; ss.dataset.srv = co.ssid || ""; }
+      $("gpPass").placeholder = co.has_password && ss.value === co.ssid ? "saved" : "";
+      if (document.activeElement !== $("gpAuto")) $("gpAuto").checked = !!cfg.auto;
+      $("gpAuto").disabled = lock;
+      const h = g.hotspot;
+      let ht, hc = "";
+      if (!h) ht = "checking this PC's mobile hotspot…";
+      else if (!h.available) ht = "not available" + (h.error ? ": " + h.error : "");
+      else {
+        ht = `'${h.ssid}' · ${h.state === "On" ? "on" : h.state === "Off" ? "off" : h.state}`
+          + (h.state === "On" && h.clients != null ? ` · ${h.clients} device${h.clients === 1 ? "" : "s"}` : "")
+          + (h.timeout === false ? " · stays on" : h.timeout ? " · power saving on" : "")
+          + (co.source === "manual" ? " · not used (network typed by hand)" : "") + (h.error ? " · " + h.error : "");
+        hc = h.state === "On" && !h.error ? "ok" : "warn";
+      }
+      $("gpHotspot").className = "camrow " + hc;
+      setTxt("gpHotspotText", ht);
+      $("btnGpHotspot").style.display = h && h.available && co.source === "manual" ? "" : "none";
+      $("btnGpHotspot").disabled = lock || running;
       $("btnGpSetup").disabled = lock || running;
-      setTxt("btnGpSetup", running ? "Setting up…" : "Set up cameras");
+      setTxt("btnGpSetup", running ? (job.auto ? "Connecting…" : "Setting up…") : "Set up cameras");
       const jobRows = job ? Object.entries(job.cams || {}).map(([n, r]) =>
         `<div class="camrow ${r.state === "done" ? "ok" : r.state === "error" ? "bad" : "busy"}"><i></i><b>${esc(n)}</b><span>${esc(r.text || r.state)}</span></div>`).join("")
         + `<div class="camrow ${job.error ? "bad" : job.running ? "busy" : ""}"><i></i><span>${esc(job.error || job.phase)}</span></div>` : "";
