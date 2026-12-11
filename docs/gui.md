@@ -7,7 +7,9 @@ How the recording program works, step by step, and what it writes. Back to the [
 Double-click **`start.bat`** (Python from `.venv` in this folder, then the `daq` conda env, then the PATH). Use
 `start.bat --sim` to try everything with the **board simulator** (no hardware needed; `--sim-jig` puts its IMUs in a jig that rests on its 6 faces during a six-face recording). The simulator stands still
 for 8 s, then bends for 8 s, and `--sim-drop 0.02` loses 2 % of the frames on the "WiFi". The GUI needs only the
-Python standard library; pyserial is needed only for the USB connection.
+Python standard library plus numpy and pandas; pyserial is needed only for the USB connection. The packages and
+their versions are fixed in `environment.yml` (conda) and `requirements.txt` (without conda); `setup.bat` installs
+them (README, *Set up the program*).
 
 The pages follow the IMU DAQ GUI's layout: the step strip in the top bar, one page per step, and on Task recording the
 spine panel (left, wide screens), the live IMU cards, Saved recordings (right) and the transport bar at the bottom.
@@ -326,8 +328,9 @@ found from the PC's own address on that network, no setup. Press *Connect* in Se
   file (at most 1080 lines, a key frame every 0.5 s), made by ffmpeg at low priority right after every download
   (`settings.json` `"video_h264": false`: only when the trial is opened). A trial without a copy gets one when it is
   opened; the tile shows the progress. The camera's file stays untouched (use it for analysis and
-  `tools/gopro_sync.py`). ffmpeg: `IMU_FFMPEG`, an `ffmpeg` on the PATH, or the Python package `imageio-ffmpeg` (in
-  `requirements.txt`; installed with pip on first use when missing, which needs internet once).
+  `tools/gopro_sync.py`). ffmpeg: `IMU_FFMPEG`, an `ffmpeg` on the PATH, or the Python package `imageio-ffmpeg` (in `environment.yml` /
+  `requirements.txt`, installed by `setup.bat`). Since 2026-12-12 the GUI no longer pip-installs it when it is
+  missing: the copy then fails with a message that says to run `setup.bat`.
 - **Aligned videos** (Review, *Save aligned videos*; `host/video_aligned.py`, added 2026-12-11): the cameras start
   and stop at different moments, so their files differ in length and frame N is a different moment in each. The
   button writes `video/aligned/<trial>_<cam>_aligned.mp4`: every camera cut to the span covered by the IMU recording
@@ -364,7 +367,7 @@ range, a router restart.
 
 - **Setup, once per camera and network**, in *Settings → GoPro cameras → WiFi (COHN)*: network name and password,
   *Set up cameras*. The GUI finds every switched-on camera over Bluetooth (`host/gopro_cohn.py`, needs the Python
-  package `bleak`, in `requirements.txt`), sets its clock, joins it to the network, has it make its certificate and
+  package `bleak`, in `environment.yml` / `requirements.txt`), sets its clock, joins it to the network, has it make its certificate and
   reads the certificate, the user name / password and the camera's address. A camera that was never connected to
   this PC must be in pairing mode first (*Connections → Connect Device → Quik App*). Bluetooth is needed because
   joining a network exists only as a Bluetooth operation in Open GoPro (BLE specification, *Access Points*); the

@@ -8,8 +8,8 @@ Where it does not, the Review page asks for an H.264 copy, which every browser p
                                         at most 1080 lines, a key frame every 0.5 s (quick seeking)
 
 The copy is made by ffmpeg (libx264): IMU_FFMPEG, an ffmpeg on the PATH, or the one in the Python package
-imageio-ffmpeg, which is installed with pip on first use when no ffmpeg is found. One file at a time, at low
-priority, so a recording that runs meanwhile is not disturbed.
+imageio-ffmpeg, which setup.bat installs from environment.yml (nothing is installed at run time since 2026-12-12).
+One file at a time, at low priority, so a recording that runs meanwhile is not disturbed.
 """
 import os
 import queue
@@ -17,7 +17,6 @@ import re
 import shutil
 import struct
 import subprocess
-import sys
 import threading
 from urllib.parse import urlencode
 
@@ -88,16 +87,8 @@ def find_ffmpeg():
         return None
 
 
-def install_ffmpeg():
-    """pip install imageio-ffmpeg into this Python (it carries an ffmpeg program). Returns the ffmpeg path."""
-    r = subprocess.run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "imageio-ffmpeg"],
-                       capture_output=True, text=True, timeout=600, creationflags=_LOW)
-    exe = find_ffmpeg()
-    if not exe:
-        tail = (r.stderr or r.stdout or "").strip().splitlines()[-1:] or ["pip failed"]
-        raise RuntimeError("no ffmpeg on this PC and it could not be installed (" + tail[0][:160]
-                           + "); needs internet once, or run: pip install imageio-ffmpeg")
-    return exe
+NO_FFMPEG = ("no ffmpeg on this PC: run setup.bat in the imu_wireless folder (it installs the Python package "
+             "imageio-ffmpeg from environment.yml), or set IMU_FFMPEG to an ffmpeg.exe")
 
 
 def _duration(path, exe):
@@ -193,9 +184,9 @@ class Converter:
         if not self.exe:
             self.exe = find_ffmpeg()
         if not self.exe:
-            self._set(src, state="installing")
-            self.log("info", "installing ffmpeg (Python package imageio-ffmpeg) for the Review video player", "video")
-            self.exe = install_ffmpeg()
+            # 2026-12-12: no pip install at run time any more (it changed the environment behind conda's back and
+            # needed internet during a session); the environment comes from environment.yml via setup.bat.
+            raise RuntimeError(NO_FFMPEG)
         self._set(src, state="converting", pct=0)
         os.makedirs(os.path.join(vdir, SUBDIR), exist_ok=True)
         dst = copy_path(vdir, name)
