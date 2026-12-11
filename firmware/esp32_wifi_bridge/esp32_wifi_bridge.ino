@@ -14,8 +14,12 @@
 //   Use the XIAO's external antenna (U.FL) if it came with one; the brace and the body block a lot of 2.4 GHz.
 //
 //  NETWORK
-//   - Joins the WiFi in wifi_config.h (copy wifi_config.example.h). No file, or no connection within 15 s:
-//     makes its own network "IMU-WIFI-xxxx" (password in AP_PASS), address 192.168.4.1.
+//   - Joins a WiFi from wifi_config.h (copy wifi_config.example.h): up to three networks, WIFI_SSID / WIFI_PASS,
+//     WIFI_SSID2 / WIFI_PASS2, WIFI_SSID3 / WIFI_PASS3, e.g. the lab router and the laptop's Windows mobile hotspot
+//     (2.4 GHz: the ESP32-S3 has no 5 GHz radio). At start it scans once and joins the first listed network that is
+//     on the air (15 s each). None found, none joined, or no wifi_config.h: makes its own network "IMU-WIFI-xxxx"
+//     (password in AP_PASS), address 192.168.4.1. The choice is made only at start: a hotspot switched on later is
+//     used after a bridge restart (GUI board card, or power). Hidden networks are not found by the scan.
 //   - TCP server on port 3333: one PC at a time (a new connection replaces the old one).
 //   - Every second: a UDP broadcast on port 3334 ("IMUWIFI name=... ip=... port=3333 ..."), so the PC finds it,
 //     and mDNS name imu-wifi.local.
@@ -26,7 +30,11 @@
 //   - The bridge says hello; a dongle connects (a dongle set to "any" takes a bridge that has no dongle, a dongle
 //     paired to this bridge takes it over). Frames ('F', 'X') are sent once and numbered; everything else ('T' text,
 //     'D' SD chunks, 'B' status, and the PC's commands) is repeated until acknowledged, in order.
-//   - Where packets go: to the link that connected last (TCP client or dongle); when that one goes away, to the other.
+//   - Where packets go: to the link the PC last sent a command on (TCP client or dongle; the GUI sends "i" and "h"
+//     right after it connects); a new TCP client takes them at once, a dongle that links takes them only when no TCP
+//     client is connected; when the link in use goes away, to the other. (1.3, 2026-12-11: before, a dongle that only
+//     re-linked, plugged into the PC but not opened by the GUI, took the packets from the GUI's WiFi connection every
+//     few seconds: seen on the lab PC with the bridge on the laptop hotspot, "no data for 4 s" and a reconnect.)
 //   - Not encrypted and not authenticated, like the TCP port: any dongle in range can connect.
 //
 //  PACKETS (see teensy_imu_wifi.ino): A5 | type | len u16 | payload | Fletcher-16. The bridge reads the Teensy
@@ -51,6 +59,18 @@
 #ifndef WIFI_PASS
 #define WIFI_PASS ""
 #endif
+#ifndef WIFI_SSID2                   // more networks to try, in this order (empty: not used)
+#define WIFI_SSID2 ""
+#endif
+#ifndef WIFI_PASS2
+#define WIFI_PASS2 ""
+#endif
+#ifndef WIFI_SSID3
+#define WIFI_SSID3 ""
+#endif
+#ifndef WIFI_PASS3
+#define WIFI_PASS3 ""
+#endif
 #ifndef AP_PASS
 #define AP_PASS "imu12345"           // own network password (at least 8 characters)
 #endif
@@ -58,7 +78,7 @@
 #define AP_CHANNEL 6
 #endif
 
-#define BRIDGE_VERSION "1.2"
+#define BRIDGE_VERSION "1.3"
 const int      PIN_RX = 44;          // D7 <- Teensy TX2 (pin 8)
 const int      PIN_TX = 43;          // D6 -> Teensy RX2 (pin 7)
 const uint32_t LINK_BAUD = 1000000;  // = LINK_BAUD in teensy_imu_wifi.ino
@@ -79,7 +99,7 @@ enl::Link radio;
 static uint8_t radioStreamMem[8192];                 // frames waiting for the radio: ~0.45 s at 100 Hz with acc + gyro
 static uint8_t radioRelMem[32768];                   // text / SD chunks waiting (an SD download keeps <= 16 KB unacknowledged)
 bool radioOk = false;
-char route = 'T';                                    // 'T' TCP client, 'R' dongle: the one that connected last
+char route = 'T';                                    // 'T' TCP client, 'R' dongle: see "Where packets go" above
 bool tcpUp() { return client && client.connected(); }
 bool viaRadio() { return radio.linked && (route == 'R' || !tcpUp()); }
 
@@ -196,9 +216,10 @@ void statusText(char* b, size_t n) {
 }
 
 // the dongle's commands arrive as bytes of the reliable stream: same parser as the TCP side
-void radioBytes(const uint8_t* p, int n) { if (viaRadio()) for (int i = 0; i < n; i++) feedPc(p[i]); }
+// (the dongle sends only what the PC wrote to it, so bytes here mean a GUI is behind the dongle: it takes the route)
+void radioBytes(const uint8_t* p, int n) { if (n > 0) route = 'R'; for (int i = 0; i < n; i++) feedPc(p[i]); }
 void radioLink(bool up) {
-  if (up) { route = 'R'; clients++; char b[460]; statusText(b, sizeof b); sendPkt('B', b); }
+  if (up) { if (!tcpUp()) route = 'R'; clients++; char b[460]; statusText(b, sizeof b); sendPkt('B', b); }
   Serial.printf("dongle %s\n", up ? "connected" : "gone");
 }
 void startRadio() {
@@ -210,22 +231,51 @@ void startRadio() {
   Serial.printf("ESP-NOW: %s, channel %d\n", radioOk ? "on" : "FAILED to start", WiFi.channel());
 }
 
+// 1.3 (2026-12-11): several networks, so one build works with the lab router and with the laptop's hotspot
+// (the user's Windows mobile hotspot, 2.4 GHz, which the GoPros also join). Scan first, so a network that is not
+// on the air costs ~2 s instead of the 15 s join timeout.
+const char* const NET_SSID[] = { WIFI_SSID, WIFI_SSID2, WIFI_SSID3 };
+const char* const NET_PASS[] = { WIFI_PASS, WIFI_PASS2, WIFI_PASS3 };
+const int NETS = sizeof NET_SSID / sizeof NET_SSID[0];
+
+bool joinNet(const char* ssid, const char* pass) {
+  WiFi.begin(ssid, pass);
+  Serial.printf("joining %s", ssid);
+  uint32_t t0 = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) { delay(250); Serial.print("."); digitalWrite(LED, !digitalRead(LED)); }
+  Serial.println();
+  if (WiFi.status() == WL_CONNECTED) return true;
+  Serial.printf("WiFi: %s found but not joined (password? band?)\n", ssid);
+  WiFi.disconnect(false);
+  delay(100);
+  return false;
+}
+
 void startWifi() {
   WiFi.persistent(false);
-  if (strlen(WIFI_SSID)) {
+  int listed = 0;
+  for (int i = 0; i < NETS; i++) if (strlen(NET_SSID[i])) listed++;
+  if (listed) {
     WiFi.mode(WIFI_STA);
     WiFi.setHostname(name);
-    WiFi.begin(WIFI_SSID, WIFI_PASS);
-    Serial.printf("joining %s", WIFI_SSID);
-    uint32_t t0 = millis();
-    while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) { delay(250); Serial.print("."); digitalWrite(LED, !digitalRead(LED)); }
-    Serial.println();
-    if (WiFi.status() == WL_CONNECTED) {
-      WiFi.setAutoReconnect(true);
-      Serial.printf("WiFi: %s, address %s, RSSI %d dBm\n", WIFI_SSID, WiFi.localIP().toString().c_str(), WiFi.RSSI());
-      return;
+    int found = WiFi.scanNetworks(false, false, false, 120);   // active scan, 120 ms per channel
+    Serial.printf("WiFi scan: %d networks heard\n", found < 0 ? 0 : found);
+    for (int i = 0; i < NETS; i++) {
+      if (!strlen(NET_SSID[i])) continue;
+      int best = -1;
+      for (int k = 0; k < found; k++)
+        if (WiFi.SSID(k) == NET_SSID[i] && (best < 0 || WiFi.RSSI(k) > WiFi.RSSI(best))) best = k;
+      if (best < 0) { Serial.printf("WiFi: %s not on the air\n", NET_SSID[i]); continue; }
+      Serial.printf("WiFi: %s heard on channel %d, %d dBm\n", NET_SSID[i], (int)WiFi.channel(best), (int)WiFi.RSSI(best));
+      if (joinNet(NET_SSID[i], NET_PASS[i])) {
+        WiFi.scanDelete();
+        WiFi.setAutoReconnect(true);
+        Serial.printf("WiFi: %s, address %s, channel %d, RSSI %d dBm\n", NET_SSID[i], WiFi.localIP().toString().c_str(), (int)WiFi.channel(), WiFi.RSSI());
+        return;
+      }
     }
-    Serial.println("WiFi: no connection, making the bridge's own network instead");
+    WiFi.scanDelete();
+    Serial.println("WiFi: no listed network joined, making the bridge's own network instead");
     WiFi.disconnect(true);
   }
   apMode = true;
@@ -270,7 +320,7 @@ void loop() {
   // PC -> Teensy
   if (client && client.connected()) {
     uint8_t b[256]; int m;
-    while ((m = client.available()) > 0) { m = client.read(b, m < (int)sizeof b ? m : sizeof b); if (m <= 0) break; for (int i = 0; i < m; i++) feedPc(b[i]); }
+    while ((m = client.available()) > 0) { m = client.read(b, m < (int)sizeof b ? m : sizeof b); if (m <= 0) break; route = 'T'; for (int i = 0; i < m; i++) feedPc(b[i]); }
   }
   // once a second: status to the PC, beacon to the network, LED
   static uint32_t lastS = 0;
