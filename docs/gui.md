@@ -125,6 +125,44 @@ calibration, vertical = gravity, left-right = the forward-bend axis. The letters
 still hold, snapped to the nearest anatomical direction. The frame does not follow the body, and its heading comes
 from the jig alignment, not from north.
 
+### Individual posture (kept calibration set)
+
+The joint angles of a trial are zero in the still hold, so they do not contain the participant's own standing posture.
+That posture is the still hold itself, measured in the jig-aligned frame: the jig makes the sensor frames parallel,
+the still hold records how far apart they are on the back, and the forward bend gives the body's left-right axis to
+express it in. Step 3 therefore keeps **one valid set** per participant (date / subject folder) and shows the posture
+from it in the *Individual posture* card under the three IMU calibration cards (`host/posture_set.py`, 2026-12-11).
+
+A set (jig capture + still hold + forward bend) is kept when the jig capture passed its own check, every IMU's heading
+in the still hold comes straight from that jig capture (no IMU restarted between the jig and the still hold, so no
+standing-posture, forward-bend, magnetometer or re-zero heading), no IMU restarted during the still-hold or bend
+recording (`events.csv`), and the bend had at most 25° of twist (the card's existing warning limit; lab threshold,
+no source). The newest set that passes replaces the kept one; a failed attempt, or a still hold without its bend
+yet, does not. The card's last line says why the newest attempt was not kept. A heading re-zero after the still hold
+does not affect the kept set (the still hold was taken before it).
+
+Angles: for each adjacent pair (T1–T7 … L5–S2) the upper sensor relative to the lower one, rel = conj(q0<sub>lo</sub>)·q0<sub>up</sub>
+of the jig-aligned still-hold quaternions, in the lower segment's body axes, intrinsic X-Y-Z: flexion + forward,
+lateral bend + left, axial rotation + left; 0 = parallel as in the jig. Kyphosis (T1 relative to T12) and lordosis
+(T12 relative to S2, sign turned) are the same definitions as `kyphosis_deg` / `lordosis_deg` in
+`spine_kinematics.csv`, at the still hold. Relative angles of back-mounted IMUs for kyphosis and lordosis: Paloschi
+et al. 2021, *Sensors* 21:6610, doi 10.3390/s21196610 (T3 / T12 / S1, RMSE ≤ 5.6° against motion capture); Kim et al.
+2024, *J Clin Med* 13:2728, doi 10.3390/jcm13092728 (T12 / S2). The pair rows use the same method for every pair. They are angles
+between the sensor housings on the skin, not between vertebrae, and assume every pod sits on the back the same way
+round as in the jig: a housing turned on the skin adds to the lateral / axial values one to one.
+
+Files in `data/<date>/<subject>/` (recordings and `spine_cal.json` are not changed):
+
+| File | Content |
+|---|---|
+| `posture_set.json` | `current` = the kept set: the jig values (offsets, means, its check), the still hold (recording, window, q0, alignment, where each heading came from), the bend (recording, B, peak, twist), the checks and the posture; `candidate` = the newest still hold / bend and its checks; `replaced` = earlier kept sets |
+| `static_posture.csv` | the kept set's posture: one row per pair (flexion, lateral bend, axial rotation) and kyphosis / lordosis, degrees |
+| `jig_captures/jig_<time>.json` | every jig capture with its raw quaternion samples per IMU (the jig "recording"); `jig_alignment.json` keeps the averages only and names its capture in `capture_file` |
+
+Checked with `tests/test_posture_set.py` (synthetic postures, parity with `spine_export.py`, the keep / not-keep rules)
+and in a browser on the simulator (2026-12-11). **Not checked on a participant or against a reference system;** the
+simulator's jig and body orientations do not match, so its posture values mean nothing.
+
 ### What a recording contains
 
 `data/<date>/<subject>/<subject>_<task>_trialNN/`

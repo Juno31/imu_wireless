@@ -415,6 +415,18 @@
         </details>
       </section>
       </div>
+      <section class="card stepcard postcard" id="postureCard">
+        <h2>Individual posture <span class="hint">&nbsp;from the kept set: jig + still hold + forward bend</span><span class="pill" id="posturePill">NONE</span></h2>
+        <p class="cap" id="postureSrc"></p>
+        <div class="restable"><table><thead><tr><th>Upper – lower</th>
+          <th title="Flexion of the upper sensor relative to the lower one, + = forward, in the lower segment's body axes; 0 = parallel as in the jig">flexion</th>
+          <th title="+ = to the left">lateral bend</th><th title="+ = to the left; includes any turn of a housing on the skin">axial rotation</th></tr></thead>
+          <tbody id="postureRows"></tbody></table></div>
+        <p class="cap" id="postureCand">&nbsp;</p>
+        <p class="cap">Standing posture of the still hold, angles between the sensor housings (not vertebrae). Kept only when the jig passed,
+          no IMU restarted between the jig and the still hold or during the recordings, and the bend had ≤ 25° twist; a failed or newer
+          attempt does not replace it. Saved as data/&lt;date&gt;/&lt;subject&gt;/posture_set.json and static_posture.csv.</p>
+      </section>
       <div class="slot" data-slot="imu"></div>
     </section>
     <section class="calgroup" aria-label="EMG calibration">
