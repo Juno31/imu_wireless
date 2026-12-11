@@ -20,11 +20,38 @@ import os
 import re
 import subprocess
 import threading
+import time
 
 import video_h264
 
 SUBDIR = "aligned"
 CRF = 18                  # lab choice: high quality; libx264 documents 0-51, lower = better
+
+
+# Windows refuses to replace a file that another program has open ([WinError 5] Access denied). Seen on the lab PC on
+# 2026-12-12 01:23 KST: "Save aligned videos" ran again while Video pose was reading the cam3 aligned file, and the
+# new copy could not take its place. The reader lets go when it is done, so wait for it (lab choice: up to 30 s,
+# about the time Video pose spends on one camera of a 15 s trial); then say which file is held, keep the old file
+# and leave no half file.
+REPLACE_WAIT_S = 30.0
+
+
+def _replace(src, dst, wait_s=None):
+    end = time.time() + (REPLACE_WAIT_S if wait_s is None else wait_s)
+    while True:
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if time.time() < end:
+                time.sleep(0.5)
+                continue
+            try:
+                os.remove(src)
+            except OSError:
+                pass
+            raise RuntimeError(f"{os.path.basename(dst)} is open in another program or job (a video player, Video "
+                               "pose): close it and save the aligned videos again") from None
 
 
 def _fps(banner):
@@ -222,7 +249,7 @@ class Aligner:
                 if cancelled:
                     raise RuntimeError("cancelled")
                 raise RuntimeError(f"{name}: ffmpeg failed: {err.strip().splitlines()[-1] if err.strip() else proc.returncode}")
-            os.replace(dst + ".part.mp4", dst)
+            _replace(dst + ".part.mp4", dst)
             pl.update(file=fname, source_files=[f["file"] for f in c["files"]], frames_written=written)
             if written != p["frames"]:
                 pl["warning"] = f"{written} frames written, {p['frames']} planned (the file ended early)"
