@@ -48,7 +48,8 @@ change, so the description Claude reads stays true.
 | `tools/` | command-line tools: tap synchronisation for video and EMG, hardware checks, restart report, GUI themes |
 | `hardware/` | wiring drawing (`wiring.html`, `gen_wiring.py`; its drawing helpers in `wiring/`), KiCad schematic, housings and enclosure (generator scripts and printable files) |
 | `hardware/dimension/` | manufacturers' dimension drawings and CAD files of the boards, with sources (`sources.json`; README in Korean) |
-| `docs/data_flow/` | the data-flow drawing at the top of this page (SVG, PNG, generator) |
+| `docs/connection_schematic/` | the connection-check drawing at the top of the README, all connected (SVG, PNG, `render.js` draws it from the GUI on the simulator) |
+| `docs/data_flow/` | the data-flow drawing (SVG, PNG, generator) |
 | `docs/system_diagram/` | the system drawing above (SVG, PNG, generator) |
 | `setup.bat`, `start.bat`, `make_shortcut.ps1`, `requirements.txt` | set-up and start on Windows |
 

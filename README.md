@@ -6,12 +6,14 @@ browser GUI called **IMU Record**, shows the signals live and starts and stops e
 Stop it can also record **Delsys Trigno EMG** and **GoPro video**. Every IMU frame is also kept on the Teensy's SD
 card.
 
-![Data flow: three BNO085 (T1 T7 T12) on mux A and three (L3 L5 S2) on mux B over STEMMA QT, I2C to the Teensy 4.1 (Wire1 pins 16 / 17, Wire pins 19 / 18), SD card with a full copy of every recording, Serial2 at 1 Mbaud (pins 7 / 8) to the XIAO ESP32-S3, WiFi (TCP 3333, beacon UDP 3334) to host/server.py and the browser GUI at http://127.0.0.1:8766 on the PC, or ESP-NOW to the XIAO ESP32-C3 USB dongle on the PC; Delsys Trigno Avanti sensors to the Trigno base, USB to the Trigno Control Utility 3.5.9 on the PC, Trigno SDK over TCP (50040 commands, 50043 EMG, 50044 AUX) to host/server.py](docs/data_flow/data_flow.png)
+![The GUI's connection check with every part connected: PC with the GUI; XIAO ESP32-S3 WiFi bridge (WiFi, TCP 3333) powered from Teensy VIN (5 V) and GND, its D6 (TX) to Teensy pin 7 (RX2) and D7 (RX) from pin 8 (TX2) at 1 Mbaud; Teensy 4.1 with microSD and power bank; Mux B (PCA9546A 0x70, Wire pins 19 / 18) with IMU4 L3, IMU5 L5, IMU6 S2 and Mux A (Wire1 pins 17 / 16) with IMU1 T1, IMU2 T7, IMU3 T12, all BNO085 at 0x4A, 100 Hz; Delsys Trigno base over USB and the Trigno Control Utility with six EMG sensors (LES_R, LES_L, MF_R, MF_L, OB_R, OB_L); three GoPro cameras on a WiFi network (COHN, HTTPS)](docs/connection_schematic/connection_schematic.svg)
 
-The bridge sends over WiFi and, at the same time, over ESP-NOW to a USB dongle on the PC, so with the dongle the PC's
-own WiFi stays free. Vector version and generator of the drawing: [docs/data_flow/](docs/data_flow/). Items marked †
-are not confirmed by the repository (the Trigno sensor radio and the number of sensors: the code only talks to the
-Control Utility).
+This is the GUI's own *Connection check* drawing (step 1) with every part connected. In the GUI each wire and part
+is coloured by the live data, so a broken cable or a silent IMU shows where it is. The picture is drawn from the
+simulator (`node docs/connection_schematic/render.js`; PNG copy and details in
+[docs/connection_schematic/](docs/connection_schematic/)). The bridge can also send over ESP-NOW to a USB dongle on
+the PC, so the PC's own WiFi stays free, and GoPros can also be connected by USB: see the
+[data-flow drawing](docs/data_flow/data_flow.png) and [docs/hardware.md](docs/hardware.md).
 
 ## Set up the program (Windows)
 
