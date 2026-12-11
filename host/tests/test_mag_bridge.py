@@ -3,7 +3,7 @@
 Criteria set before the code:
   M1 estimate_jump, synthetic delta at 10 Hz with 0.5 deg noise: jump error < 0.5 deg (also across +-180 deg);
      refused for magnetometer accuracy 1, a window SD over 3 deg, too few samples, a heading error estimate over
-     20 deg; "wait" while the window after the restart is not complete.
+     20 deg, an IMU away more than 2 s; "wait" while the window after the restart is not complete.
   M2 server, restart after the still hold: the jump is applied through _apply_rezero (source "magnetometer"), the
      aligned orientation after the restart equals the one before within 0.5 deg, cal_stale() is empty, the old
      offset is kept in the rezero record.
@@ -65,6 +65,7 @@ class TestEstimate(unittest.TestCase):
             "not steady": series(90, 100, 10, noise=6) + series(100.3, 106, 0),
             "too few": series(90, 100, 10, hz=2) + series(100.3, 106, 0, hz=2),
             "error estimate": series(90, 100, 10, err=40) + series(100.3, 106, 0, err=40),
+            "was away": series(90, 100, 10) + series(102.5, 108, 0),
         }
         for k, h in bad.items():
             r = mb.estimate_jump(h, 100.0)

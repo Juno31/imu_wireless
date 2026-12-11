@@ -25,6 +25,9 @@ AFTER_S = 2.0       # window after the settle time
 MIN_N = 5           # samples per window (10 Hz: 15 before, 20 after)
 MAX_SD_DEG = 3.0    # circular SD of delta in a window; the short-term floor of IMUs without restart was 1.1 deg median, 3.9 max
 MIN_ACC = 2         # median magnetometer accuracy (SH-2 status 0..3) in both windows
+MAX_DOWN_S = 2.0       # from the loss to the IMU's (last) return. Replay 2026-12-11: 24 of the 28 comparisons with
+                       # the neighbour proxy had gaps up to 1.7 s (median |diff| 3.5 deg); only 4 were longer (4-26 s),
+                       # too few to say the bridge holds there, and the field the IMU sits in changes as the person moves.
 MAX_RV_ERR_DEG = 20.0  # median BNO085 heading-accuracy estimate of the rotation vector in both windows. Replay
                        # 2026-12-11: every bridge off by 34-55 deg (S018 T1) had an estimate of 52-59 deg; the bridges
                        # with an estimate up to 9 deg were within 16 deg of the proxy, most within 7.
@@ -80,6 +83,8 @@ def estimate_jump(hist, t_lost, t_back=None):
     out.update(after_n=len(a))
     if not hist or hist[-1][0] < t1:
         return dict(out, wait=True, why="collecting")
+    if t_back - t_lost > MAX_DOWN_S:
+        return dict(out, why=f"the IMU was away {t_back - t_lost:.1f} s (limit {MAX_DOWN_S:g} s)")
     if len(b) < MIN_N or len(a) < MIN_N:
         return dict(out, why=f"too few magnetometer samples ({len(b)} before, {len(a)} after, need {MIN_N})")
     db, da = [x[0] for x in b], [x[0] for x in a]
