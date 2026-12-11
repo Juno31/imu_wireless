@@ -11,6 +11,7 @@ an alarm at the GUI (goes down after 3 s)". Criteria set before the code:
   Q5 a calibration recording (calstill) has no quality check and no alarm
   Q7 a reset of an IMU from the GUI (reset command, the path found on juno 2026-12-12) during the trial: flagged as a
      restart, alarm during the trial
+  Q8 a new jig alignment + still hold (or a later stand) clears the magnetometer-bridge flag
   Q6 heading from the standing posture, the forward bend or the magnetometer bridge: named at the start
 """
 import os
@@ -130,6 +131,25 @@ class Quality(unittest.TestCase):
         q = summ["quality"]
         self.assertEqual(q["restarted"], ["T7"], q)
         self.assertTrue(any("T7 restarted during this trial" in t for t in texts), texts)
+
+    def test_q8_new_jig_clears_bridge_flag(self):
+        """2026-12-12 on juno: after a fresh jig + still hold the bridge flag stayed (re-zero log carried over)."""
+        app = self.app
+        c = dict(app.spine_cal)
+        t_b = time.time() - 300
+        app.imu_started.update({n: t_b - 1200 for n in app.used})   # every IMU started before both calibrations
+        c.update(rezero=[{"when": sc.iso_utc(t_b), "rel": "magnetometer", "imus": {"T7": {"role": "re-zeroed"}}}],
+                 align_when_imu={"T7": sc.iso_utc(t_b)}, align_when=sc.iso_utc(t_b - 600))
+        app.set_spine_cal(c)
+        self.assertEqual(app._quality_at_start(app.used), ["T7 heading from the magnetometer bridge (not validated)"])
+        c = dict(app.spine_cal, align_when=sc.iso_utc(time.time() - 60), when=sc.iso_utc(time.time() - 50))   # new jig + still
+        app.set_spine_cal(c)
+        self.assertEqual(app._quality_at_start(app.used), [])
+        c = dict(app.spine_cal)                                    # a stand after the bridge (same jig) also clears it
+        c.update(align_when=sc.iso_utc(t_b - 600), rezero=c["rezero"] + [{"when": sc.iso_utc(t_b + 60), "rel": "live",
+                                                                            "imus": {"T7": {"role": "re-zeroed"}}}])
+        app.set_spine_cal(c)
+        self.assertEqual(app._quality_at_start(app.used), [])
 
     def test_q6_heading_sources(self):
         app = self.app

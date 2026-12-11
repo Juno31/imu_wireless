@@ -2484,9 +2484,17 @@ class App:
         st = [n for n in self.cal_stale() if n in used]
         jl = [n for n in (self.cal_jig_lost().get("imus") or []) if n in used]
         hs = [n for n in (c.get("heading_standing") or []) if n in used and n not in st and n not in jl]
-        mb = sorted({n for r in (c.get("rezero") or []) if r.get("rel") == "magnetometer" for n in (r.get("imus") or {})
-                     if n in used and n not in st and n not in jl and (self._ts((c.get("align_when_imu") or {}).get(n)) or 0)
-                     <= (self._ts(r.get("when")) or 0) + 1})
+        # an IMU's offset is from the bridge when its newest re-zero since the jig alignment in use was a magnetometer
+        # one. A new jig alignment + still hold replaces it (2026-12-12 on juno: re-zero entries and align_when_imu
+        # are carried over into the new calibration, and the old rule kept flagging T7, L5, S2 after a fresh set).
+        t_al = self._ts(c.get("align_when")) or 0.0
+        last = {}
+        for r in c.get("rezero") or []:
+            t_r = self._ts(r.get("when")) or 0.0
+            for n, v in (r.get("imus") or {}).items():
+                if (v or {}).get("role") == "re-zeroed" and t_r > t_al and t_r >= last.get(n, (0.0, ""))[0]:
+                    last[n] = (t_r, r.get("rel"))
+        mb = sorted(n for n, (t_r, rel) in last.items() if rel == "magnetometer" and n in used and n not in st and n not in jl)
         if st:
             out.append(f"{', '.join(st)} restarted and the heading is not restored")
         if jl:
