@@ -1,6 +1,7 @@
 """SD repair at the Teensy's start (sd_log.h repairFiles, firmware 2.8), compiled on the PC against a card in memory.
 Why: up to firmware 2.7 every start read every file on the card (44.6 s of silence with 368 files, measured
-2026-12-11); now only files that were never closed are read. Skipped when no g++ is installed."""
+2026-12-11); now one byte per file shows whether it needs the repair (a closed file ends with a line feed).
+Skipped when no g++ is installed."""
 import os
 import shutil
 import subprocess

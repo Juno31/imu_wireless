@@ -145,11 +145,16 @@ How the Teensy firmware runs the IMUs (`bno085.cpp`, `pca9546a.h`):
   open, before it sends anything. Up to 2.7 it read every `TRIALnnn.CSV` on the card for that, so the wait grew with
   every recording: 44.6 s from the start-up line to the first data with 368 files (measured 2026-12-11, firmware
   2.6; 46 s at a power-on the same day). In that time the GUI was linked to the bridge but showed 0 Hz, which looked
-  like a failed connect. 2.8 reads only files that were never closed: those still have the 256 MB they were
-  pre-allocated with (a closed file is cut to its data), or are empty. `@info … sd_ms=a,b,c,d sd_read=n/m` gives the
-  ms for card start, repair, free-space count and preparing the next file, and how many of the m files were read.
-  Checked on the PC against a card in memory: `host/tests/test_fw_sd_repair.py`. On the board with 2.6 to 2.7,
-  deleting fetched recordings from the SD card (in a card reader) shortens the wait.
+  like a failed connect. 2.8 reads one byte per file instead: a closed file ends with the line feed of its last
+  line, a file left open by a power cut ends in the middle of a line (or with the zero bytes of a prepared file), and
+  only those are read in full and cut after the last good line. The newest file is also cut to its length without
+  reading it, which gives back a left-over 256 MB pre-allocation. No longer found: damage in the middle of a file
+  that ends with a line feed (a power cut does not produce it). `@info … sd_ms=a,b,c,d sd_read=n/m` gives the ms for
+  card start, repair, free-space count and preparing the next file, and how many of the m files were read in full.
+  Measured on the lab board (2026-12-11, 369 files, exFAT): see the table in the pull request; checked on the PC
+  against a card in memory: `host/tests/test_fw_sd_repair.py`. Not tested: a real power cut during a recording with
+  2.8. With firmware 2.6 or 2.7 on the board, deleting fetched recordings from the SD card (in a card reader)
+  shortens the wait.
 - **Fault logging (firmware 2.7, reports only):** to find *where* a fault is, not just that it happened.
   - Come-back lines carry `nomux=N noimu=N errs=N`: looks at which the mux did not answer (Teensy → mux cable / its
     power, or the mux), looks at which the mux answered but the IMU did not (mux → IMU cable, or the IMU without
