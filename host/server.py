@@ -2499,6 +2499,7 @@ class App:
         v["heading_valid_from"] = now
         jig["imus"] = dict(jig["imus"], **{n: v})
         recorder.write_json(path, jig)
+        self._jig_cache = None                             # _jig_file keys on mtime, which may not change within a second
         with self.lock:
             self.spine_cal_rev += 1                        # the GUI reloads the jig alignment with the calibration
         self.log("ok", f"{n}: heading carried over the restart by the magnetometer ({est['jump_deg']:+.1f} deg): "
