@@ -253,6 +253,9 @@ What is different from WiFi:
   than over WiFi. A faster rate (*Radio rate* in the GUI, kept in the dongle, used by both ends) shortens every packet
   on the air at the cost of range. Which rate suits the lab is what the link test is for.
 - Not encrypted and not authenticated, like the TCP port: any dongle in range can connect to a bridge.
+- **WiFi and dongle at once:** the bridge sends to the link the GUI last sent a command on. A dongle that is plugged in
+  but not opened in the GUI no longer takes the data from a WiFi connection (bridge 1.3; with 1.2 it did, every few
+  seconds, which the GUI showed as *no data for 4 s* and a reconnect).
 - If the radio link drops, the dongle stays connected to the PC, the GUI shows *No radio*, the board keeps recording
   to SD, and the dongle reconnects by itself.
 

@@ -30,7 +30,11 @@
 //   - The bridge says hello; a dongle connects (a dongle set to "any" takes a bridge that has no dongle, a dongle
 //     paired to this bridge takes it over). Frames ('F', 'X') are sent once and numbered; everything else ('T' text,
 //     'D' SD chunks, 'B' status, and the PC's commands) is repeated until acknowledged, in order.
-//   - Where packets go: to the link that connected last (TCP client or dongle); when that one goes away, to the other.
+//   - Where packets go: to the link the PC last sent a command on (TCP client or dongle; the GUI sends "i" and "h"
+//     right after it connects); a new TCP client takes them at once, a dongle that links takes them only when no TCP
+//     client is connected; when the link in use goes away, to the other. (1.3, 2026-12-11: before, a dongle that only
+//     re-linked, plugged into the PC but not opened by the GUI, took the packets from the GUI's WiFi connection every
+//     few seconds: seen on the lab PC with the bridge on the laptop hotspot, "no data for 4 s" and a reconnect.)
 //   - Not encrypted and not authenticated, like the TCP port: any dongle in range can connect.
 //
 //  PACKETS (see teensy_imu_wifi.ino): A5 | type | len u16 | payload | Fletcher-16. The bridge reads the Teensy
@@ -95,7 +99,7 @@ enl::Link radio;
 static uint8_t radioStreamMem[8192];                 // frames waiting for the radio: ~0.45 s at 100 Hz with acc + gyro
 static uint8_t radioRelMem[32768];                   // text / SD chunks waiting (an SD download keeps <= 16 KB unacknowledged)
 bool radioOk = false;
-char route = 'T';                                    // 'T' TCP client, 'R' dongle: the one that connected last
+char route = 'T';                                    // 'T' TCP client, 'R' dongle: see "Where packets go" above
 bool tcpUp() { return client && client.connected(); }
 bool viaRadio() { return radio.linked && (route == 'R' || !tcpUp()); }
 
@@ -212,9 +216,10 @@ void statusText(char* b, size_t n) {
 }
 
 // the dongle's commands arrive as bytes of the reliable stream: same parser as the TCP side
-void radioBytes(const uint8_t* p, int n) { if (viaRadio()) for (int i = 0; i < n; i++) feedPc(p[i]); }
+// (the dongle sends only what the PC wrote to it, so bytes here mean a GUI is behind the dongle: it takes the route)
+void radioBytes(const uint8_t* p, int n) { if (n > 0) route = 'R'; for (int i = 0; i < n; i++) feedPc(p[i]); }
 void radioLink(bool up) {
-  if (up) { route = 'R'; clients++; char b[460]; statusText(b, sizeof b); sendPkt('B', b); }
+  if (up) { if (!tcpUp()) route = 'R'; clients++; char b[460]; statusText(b, sizeof b); sendPkt('B', b); }
   Serial.printf("dongle %s\n", up ? "connected" : "gone");
 }
 void startRadio() {
@@ -315,7 +320,7 @@ void loop() {
   // PC -> Teensy
   if (client && client.connected()) {
     uint8_t b[256]; int m;
-    while ((m = client.available()) > 0) { m = client.read(b, m < (int)sizeof b ? m : sizeof b); if (m <= 0) break; for (int i = 0; i < m; i++) feedPc(b[i]); }
+    while ((m = client.available()) > 0) { m = client.read(b, m < (int)sizeof b ? m : sizeof b); if (m <= 0) break; route = 'T'; for (int i = 0; i < m; i++) feedPc(b[i]); }
   }
   // once a second: status to the PC, beacon to the network, LED
   static uint32_t lastS = 0;
