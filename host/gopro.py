@@ -870,7 +870,7 @@ class GoProRig:
             ble = self.cohn_ble
             if ble is None:
                 import gopro_cohn as ble
-            found = ble.scan(6.0)
+            found = ble.scan(10.0)
             if not found:
                 raise RuntimeError("no camera found over Bluetooth: switch the cameras on; a camera that was never "
                                    "connected to this PC must be in pairing mode (Connections > Connect Device > "

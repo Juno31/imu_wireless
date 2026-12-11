@@ -428,15 +428,22 @@ def _loop():
     return _LOOP
 
 
-def scan(timeout=6.0):
+def scan(timeout=10.0):
     """GoPros advertising nearby: [(address, name)]; the name is "GoPro 1234", the last four digits of the serial
     number. A camera that is off, or connected to another device, does not advertise."""
     if not HAVE_BLEAK:
         raise RuntimeError(BLEAK_ERR)
 
+    # no service filter in the scan: on the lab PC (Windows, 2026-12-11) a filtered scan found no camera while an
+    # unfiltered one of the same length found it advertising the GoPro service; so filter here
     async def go():
-        found = await BleakScanner.discover(timeout=timeout, return_adv=True, service_uuids=[GOPRO_SERVICE])
-        return sorted((d.address, d.name or a.local_name or d.address) for d, a in found.values())
+        found = await BleakScanner.discover(timeout=timeout, return_adv=True)
+        out = {}
+        for d, a in found.values():
+            name = d.name or a.local_name or ""
+            if GOPRO_SERVICE in [u.lower() for u in a.service_uuids] or name.startswith("GoPro "):
+                out[name or d.address] = d.address     # one entry per camera (its address can change)
+        return sorted((addr, name) for name, addr in out.items())
     return _loop().run(go(), timeout + 10)
 
 
