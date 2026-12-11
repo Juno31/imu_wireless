@@ -1,7 +1,7 @@
 """Hardware diagnose over the Teensy's USB cable (2026-12-11).
 
 Why: on 2026-12-07 .. 2026-12-10 the IMUs of bus A kept restarting and the cause was a contact fault somewhere between
-the Teensy and mux A (README, Open hardware questions). Finding the part took the restart log, the wiring view and
+the Teensy and mux A (CLAUDE.md, Open hardware questions). Finding the part took the restart log, the wiring view and
 several swaps by hand. This runs the same checks as one guided procedure on the bench: the Teensy is plugged into the
 lab PC (no radio in between, so a radio problem cannot hide a wiring fault), the firmware's own commands are sent,
 and every result names the part to look at.
@@ -33,7 +33,7 @@ The thresholds are lab choices without a literature source: report rate at least
 error and no missed frame tick in the 5 s window, SD_MIN_MB free on the card. The result is saved as
 data/hw_diag/hwdiag_<time>.json.
 
-Not verified on the real boards when this was written (2026-12-11): see the README section *Hardware diagnose*.
+Not verified on the real boards when this was written (2026-12-11): see *Hardware diagnose* in docs/gui.md.
 """
 import json
 import os
