@@ -1,0 +1,28 @@
+# Second environment, only for "Video pose", "Camera calibration" and "3D angles" in Data review (markerless pose
+# from the GoPro videos; host/video_pose.py runs its workers with this env's Python). Kept apart from "daq" because
+# the detector stack (OpenVINO, ONNX Runtime, OpenCV, about 300 MB) is not needed for recording and its numpy / OpenCV
+# pins must not move the GUI's packages. setup.bat --pose creates or updates it.
+# Versions are the ones the pose pipeline was measured with on the lab PC "juno" (pip freeze of .pose_env,
+# 2026-12-12). rtmlib, openvino and the OpenCV wheels come from pip: rtmlib is published only on PyPI, and the pip
+# OpenCV wheels carry cv2.aruco (ChArUco board), which the pipeline checks for.
+name: imu_pose
+channels:
+  - conda-forge
+  - nodefaults             # conda-forge only, also where the PC's .condarc adds the Anaconda "defaults" channel
+dependencies:
+  - python=3.11.18
+  - pip=26.2.2
+  - pip:
+      - numpy==2.4.6
+      - scipy==1.17.1
+      - rtmlib==0.0.16
+      - openvino==2026.5.1
+      - openvino-telemetry==2026.5.1
+      - onnxruntime==1.32.0
+      - opencv-python==5.1.0.95
+      - opencv-contrib-python==5.1.0.95
+      - colorama==0.4.6
+      - flatbuffers==25.12.19
+      - packaging==26.4
+      - protobuf==7.37.0
+      - tqdm==4.70.1

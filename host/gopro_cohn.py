@@ -35,7 +35,7 @@ try:
     from bleak import BleakClient, BleakScanner
     HAVE_BLEAK, BLEAK_ERR = True, ""
 except Exception as e:                     # bleak missing: USB cameras and already set-up WiFi cameras still work
-    HAVE_BLEAK, BLEAK_ERR = False, f"the WiFi setup needs Bluetooth: the Python package bleak is missing (pip install bleak): {e}"
+    HAVE_BLEAK, BLEAK_ERR = False, f"the WiFi setup needs Bluetooth: the Python package bleak is missing (run setup.bat, which installs it from environment.yml): {e}"
 
 GOPRO_SERVICE = "0000fea6-0000-1000-8000-00805f9b34fb"
 

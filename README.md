@@ -40,8 +40,8 @@ Step 1 - Git. Run: git --version
   Then close PowerShell, open a new one, and run git --version again.
 
 Step 2 - Python. Run: cmd /c where conda
-  a) If it prints a path ending in conda.bat or conda.exe: setup will use (or create) the conda environment "daq".
-     Skip to step 3.
+  a) If it prints a path ending in conda.bat or conda.exe: setup will create the conda environment "daq" from
+     environment.yml (or bring an existing "daq" up to it). Skip to step 3.
   b) If it prints nothing: run py -3.11 --version
      If that fails: winget install --id Python.Python.3.11 -e --source winget
      Then open a new PowerShell and run py -3.11 --version again (it must print Python 3.11.x).
@@ -59,18 +59,20 @@ Step 4 - Install. Only if step 2 was b) (no conda), first make the Python enviro
   cd "$dir"; py -3.11 -m venv .venv
   Then, in both cases:
   cd "$dir"; cmd /c "setup.bat --no-pause"
-  setup.bat installs the Python packages (conda environment "daq", or .venv in the folder) and makes the desktop
-  shortcut "IMU Record". The last line must be: Done. Double-click "IMU Record" on the desktop ...
+  setup.bat installs the Python packages with the versions fixed in the folder (conda environment "daq" from
+  environment.yml, or .venv in the folder from requirements.txt) and makes the desktop shortcut "IMU Record".
+  The last line must be: Done. Double-click "IMU Record" on the desktop ...
+  Only if I say I want markerless pose from the videos (Video pose in Data review) and conda is installed, run
+  instead: cd "$dir"; cmd /c "setup.bat --no-pause --pose"   (adds the conda environment "imu_pose", about 1 GB).
   If it says "Setup failed", show me the messages above that line and stop.
 
 Step 5 - Check the install.
   Set the Python to check:
     with conda: $py = (cmd /c conda run -n daq python -c "import sys; print(sys.executable)" | Where-Object { $_.Trim() } | Select-Object -Last 1).Trim()
     without:    $py = Join-Path $dir '.venv\Scripts\python.exe'
-  & $py -c "import numpy, pandas, serial, imageio_ffmpeg; print('packages ok')"
-  If requirements.txt in the folder lists bleak (GoPro WiFi setup), also run:
-    & $py -c "import bleak; print('bleak ok')"
-  If a package is missing: & $py -m pip install -r (Join-Path $dir 'requirements.txt')   and check again.
+  & $py -c "import numpy, pandas, serial, imageio_ffmpeg, bleak; print('packages ok')"
+  If a package is missing, run setup.bat again (step 4) and check again; if it is still missing, stop and show me
+  the messages. Do not pip install packages by hand: the versions are fixed in environment.yml / requirements.txt.
   Test-Path (Join-Path $desk 'IMU Record.lnk')     must print True.
   Try the program with the board simulator (it writes only to a temporary folder):
     $p = Start-Process -PassThru -WorkingDirectory (Join-Path $dir 'host') -FilePath $py -ArgumentList 'server.py','--sim','--no-browser','--data',(Join-Path $env:TEMP 'imu_setup_check')
@@ -93,9 +95,13 @@ When everything passed, tell me exactly this:
 1. Install [Git](https://git-scm.com/download/win), and either Miniconda / Anaconda or Python 3.10 to 3.12 (tested on
    3.11).
 2. In a terminal on the Desktop: `git clone https://github.com/Juno31/imu_wireless.git`
-3. In the new `imu_wireless` folder, double-click **`setup.bat`**. It installs the Python packages
-   ([requirements.txt](requirements.txt)) into the conda environment `daq` when conda is on the PATH, otherwise into
-   `.venv` in the folder, and makes the desktop shortcut **IMU Record** ([make_shortcut.ps1](make_shortcut.ps1)).
+3. In the new `imu_wireless` folder, double-click **`setup.bat`**. With conda on the PATH it creates the conda
+   environment `daq` from [environment.yml](environment.yml) (or brings an existing `daq` up to the file; packages
+   are never removed); otherwise it makes `.venv` in the folder from [requirements.txt](requirements.txt) (same
+   versions). It also makes the desktop shortcut **IMU Record** ([make_shortcut.ps1](make_shortcut.ps1)).
+   `setup.bat --pose` also makes the conda environment `imu_pose` from [environment-pose.yml](environment-pose.yml),
+   needed only for *Video pose* in Data review. By hand, without setup.bat:
+   `conda env create -f environment.yml` (and `conda env create -f environment-pose.yml`).
 
 ## Start the program
 
