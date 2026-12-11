@@ -184,6 +184,11 @@ class App:
         self.aligner = video_aligned.Aligner(lambda level, text, src="video": self.log(level, text, src))
         # the WiFi setup adds cameras (certificate, credentials, address) by itself: keep them in settings.json
         self.gopro.on_cfg = lambda c: None if getattr(self, "sim_gopro", False) else save_settings({"gopro": c})
+        # GoPros on this PC's Windows mobile hotspot (hotspot.py): its name and key become the cameras' network, and
+        # the GUI keeps it on (2026-12-11: it had switched itself off and the cameras no longer saw it)
+        if sys.platform == "win32":
+            import hotspot
+            self.gopro.hotspot = hotspot
         # Delsys Trigno EMG through the Trigno SDK (delsys.py): started after the GoPros and before the IMUs, stopped
         # after the IMUs. Settings in settings.json "delsys" (Settings drawer).
         self.emg = Trigno(lambda level, text, src="emg": self.log(level, text, src), s.get("delsys"))
@@ -2810,6 +2815,10 @@ class Handler(BaseHTTPRequestHandler):
                 if b.get("action") == "forget":
                     APP.gopro.on_cfg(APP.gopro.cohn_forget(b.get("name")))
                     return self._json({"ok": True})
+                if b.get("action") == "hotspot":       # the cameras' network follows this PC's hotspot again
+                    APP.gopro.on_cfg(APP.gopro.set_cfg({"cohn": {"source": "hotspot"}}))
+                    APP.log("info", "GoPro WiFi network: follow this PC's mobile hotspot", "user")
+                    return self._json({"ok": True})
                 if b.get("action") != "setup":
                     raise ValueError("unknown action")
                 APP.gopro.cohn_setup(b.get("ssid"), b.get("password"), bool(b.get("renew")))
@@ -3068,8 +3077,11 @@ def main():
             addrs.append(addr)
             sims.append((cam, addr))
         if a.sim_gopro_wifi:                         # the real cameras' WiFi setup is neither shown nor changed
-            APP.gopro.cfg.update(enabled=True, transport="cohn", cohn={"ssid": "", "cams": {}})
+            APP.gopro.cfg.update(enabled=True, transport="cohn", auto=True,
+                                 cohn={"ssid": "", "cams": {}, "password": "", "source": ""})
             APP.gopro.cohn_ble = sim_gopro.SimBle(sims)
+            import hotspot                           # a simulated hotspot: off, key "simwifi" like the sim cameras
+            APP.gopro.hotspot = hotspot.SimHotspot()
         else:
             APP.gopro.cfg.update(enabled=True, transport="usb", manual_ips=addrs)
             APP.gopro.request("connect")
@@ -3099,6 +3111,9 @@ def main():
             print(e)
     elif APP.emg.cfg.get("enabled"):                 # Record EMG on: connect (and start the TCU) with the GUI
         APP.emg_autoconnect()
+    g = APP.gopro.cfg                                # GoPros over WiFi, "Connect automatically" on: connect with the GUI
+    if g.get("enabled") and g.get("transport") == "cohn" and g.get("auto"):   # (user, 2026-12-11)
+        APP.gopro.request("connect")
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
     srv.daemon_threads = True
     print(f"IMU Wireless {APP_VERSION}: {url}  (data: {APP.data_dir})")
