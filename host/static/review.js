@@ -591,10 +591,33 @@ function emgTrack(parent, ch, gmax) {
       const i0 = Math.max(0, Math.floor((view[0] - e.t0) / b)), i1 = Math.min(n - 1, Math.ceil((view[1] - e.t0) / b));
       const X = (i) => ((e.t0 + (i + 0.5) * b - view[0]) / (view[1] - view[0])) * W;
       emgPhases(g, W, H);
-      timeGrid(g, W, H);
+      if (emgMode !== "proc") timeGrid(g, W, H);
       const sp = view[1] - view[0], span = sp < 1 ? `${(sp * 1000).toFixed(0)} ms` : `${+sp.toFixed(1)} s`;
       let label;
-      if (emgMode === "norm" && ch.ref_mv) {           // % of the saved MVC / RVC
+      const pc = emgMode === "proc" ? procChan(ch) : null;
+      if (emgMode === "proc") {                        // post-processed envelope (emg_process.py), phases and marks
+        if (pc) {
+          const X2 = (tt) => ((tt - view[0]) / (view[1] - view[0])) * W;
+          const band = (a, z, fill) => { const x0 = Math.max(0, X2(a)), x1 = Math.min(W, X2(z)); if (x1 > x0) { g.fillStyle = css(fill); g.fillRect(x0, 0, x1 - x0, H); } };
+          for (const r of D.emg.proc.reps || []) { band(...r.flexion, "--warn-soft"); band(...r.full, "--accent-soft"); band(...r.extension, "--ok-soft"); }
+          for (const mk of pc.marks || []) band(mk.t[0], mk.t[1], "--bad-soft");
+        }
+      }
+      if (emgMode === "proc") {
+        timeGrid(g, W, H);
+        if (!pc) { label = D.emg.proc && D.emg.proc.error ? "processed view failed: " + D.emg.proc.error : "not processed: EMG analysis · Process EMG"; emgLabel(g, label); return; }
+        const pct = pc.unit === "% MVC", env = pc.env;
+        let m = pct ? 100 : 0; for (let i = i0; i <= i1; i++) if (env[i] != null && env[i] > m) m = env[i];
+        if (!pct) m = emgNice(m || 0.02);
+        const Y = (v) => H - 2 - (v / m) * (H - 4);
+        label = `0–${pct ? m.toFixed(0) + " %MVC" : m + " mV"} · processed · ${span}`;
+        g.strokeStyle = css("--border"); g.lineWidth = 1; g.beginPath(); g.moveTo(0, H - 2); g.lineTo(W, H - 2); g.stroke();
+        if (pct) { g.save(); g.strokeStyle = css("--border-strong"); g.setLineDash([3, 3]); g.beginPath(); g.moveTo(0, Y(100)); g.lineTo(W, Y(100)); g.stroke(); g.restore(); }
+        g.strokeStyle = css("--accent"); g.lineWidth = 1; g.beginPath();
+        let pen = false;                                // a marked span has no value: a gap in the line
+        for (let i = i0; i <= i1; i++) { const v = env[i]; if (v == null) { pen = false; continue; } const x = X(i), y = Y(v); if (pen) g.lineTo(x, y); else { g.moveTo(x, y); pen = true; } }
+        g.stroke();
+      } else if (emgMode === "norm" && ch.ref_mv) {           // % of the saved MVC / RVC
         const pct = ch.rms.map((v) => (v / ch.ref_mv) * 100);
         let m = 100; for (let i = i0; i <= i1; i++) if (pct[i] > m) m = pct[i];
         const Y = (v) => H - 2 - (v / m) * (H - 4);
@@ -637,11 +660,16 @@ function emgTrack(parent, ch, gmax) {
     },
     value(tt) {
       const i = Math.max(0, Math.min(ch.rms.length - 1, Math.floor((tt - D.emg.t0) / D.emg.bin_s)));
+      if (emgMode === "proc") {
+        const pc = procChan(ch), v = pc ? pc.env[i] : null;
+        return !pc ? "not processed" : v == null ? "left out (marked)" : pc.unit === "% MVC" ? `${v.toFixed(1)} %MVC` : `RMS ${emgRms(v)}`;
+      }
       if (emgMode === "norm" && ch.ref_mv) return `${((ch.rms[i] / ch.ref_mv) * 100).toFixed(1)} %${ch.ref_kind || "MVC"}`;
       return `RMS ${emgRms(ch.rms[i])}` + (emgMode === "norm" ? " · no reference" : "");
     },
   });
 }
+const procChan = (ch) => (D.emg.proc && D.emg.proc.channels && D.emg.proc.channels[ch.name]) || null;
 const _cm = new WeakMap();
 function chanMax(ch, k) {                     // robust full-scale: 99.9th percentile of |signal|
   let m = _cm.get(ch); if (!m) { m = {}; _cm.set(ch, m); }
@@ -687,10 +715,55 @@ function buildTracks() {
     const hasNorm = D.emg.channels.some((c) => c.ref_mv);
     $("rvEmgNorm").disabled = !hasNorm;
     $("rvEmgNorm").title = hasNorm ? `RMS as % of the MVC / RVC (${D.emg.norm_source}, saved ${D.emg.norm_saved})` : "No MVC / RVC reference for this participant: record one in step 5 · MVC / RVC";
-    $("rvEmgHint").textContent = `${D.emg.file} · ${D.emg.rate_hz} Hz · mean removed, no filter · ${+(D.emg.bin_s * 1000).toFixed(1)} ms bins · RMS 100 ms · time: ${D.emg.t0_src}` + (emgMode === "norm" && hasNorm ? " · % of " + D.emg.norm_source : "");
+    const pch = emgMode === "proc" && D.emg.proc && D.emg.proc.chain;   // the full chain in the tooltip: one line, no shift
+    $("rvEmgHint").title = pch ? `processed ${D.emg.proc.written}: ${D.emg.proc.chain} · time: ${D.emg.t0_src}` : "";
+    $("rvEmgHint").textContent = pch
+      ? `${D.emg.file} · processed: 30 Hz high-pass · artefacts left out · RMS 100 ms · % of the recomputed MVC (details: hover)`
+      : `${D.emg.file} · ${D.emg.rate_hz} Hz · mean removed, no filter · ${+(D.emg.bin_s * 1000).toFixed(1)} ms bins · RMS 100 ms · time: ${D.emg.t0_src}` + (emgMode === "norm" && hasNorm ? " · % of " + D.emg.norm_source : "");
+    $("rvEmgProc").disabled = emgOnly;                       // MVC / RVC reps: their values go into the references
   } else { $("rvEmgTracks").innerHTML = `<div class="emgempty">No EMG (DAQ) data in this recording.</div>`; $("rvEmgHint").textContent = ""; }
+  renderEmga();
   drawAll();
 }
+
+// ---------------- EMG analysis (emg_process.py; run by hand after the experiment, user 2026-12-12) ----------------
+const fx = (v, d = 1) => v == null ? "—" : (+v).toFixed(d);
+function renderEmga() {
+  const show = !!(D.emg && D.emg.channels.length) && !emgOnly;
+  $("rvEmgaCard").classList.toggle("hidden", !show);
+  if (!show) return;
+  const P = D.emg.proc, tb = $("rvEmgaTable");
+  const head = "<tr><th>Channel</th><th>MVC ref</th><th>from</th><th>mean %MVC</th><th>P95 %MVC</th><th>FRR</th><th>ERR</th><th>left out</th><th>flags</th></tr>";
+  if (!P || P.error || !P.channels) {
+    tb.innerHTML = head + `<tr><td colspan="9">${P && P.error ? "Could not read the processed files: " + esc(P.error) : "Not processed yet. Process EMG runs every EMG trial of this participant and recomputes the MVC / RVC references with the same chain."}</td></tr>`;
+    $("rvEmgaHint").textContent = ""; $("rvEmgaNote").textContent = "";
+    return;
+  }
+  const rows = D.emg.channels.map((c) => {
+    const p = P.channels[c.name] || {}, r = p.ref || {}, tr = p.trial || {}, fr = r.mvc_from || {};
+    return `<tr><td>${esc(c.name)}</td><td>${r.mvc_mV == null ? "—" : fx(r.mvc_mV * 1000, 0) + " µV"}</td><td>${esc(fr.folder ? fr.test + " rep " + fr.rep : "—")}</td>`
+      + `<td>${fx(tr.mean_pct_mvc)}</td><td>${fx(tr.p95_pct_mvc)}</td><td>${fx(p.frr_mean, 2)}</td><td>${fx(p.err_mean, 2)}</td>`
+      + `<td>${fx(p.masked_pct, 1)} %</td><td>${esc((p.flags || []).join("; ") || "")}</td></tr>`;
+  });
+  tb.innerHTML = head + rows.join("");
+  $("rvEmgaHint").textContent = `processed ${P.written}`;
+  const reps = (P.reps || []).length;
+  $("rvEmgaNote").textContent = (P.phase_signal ? `Flexion phases from the ${P.phase_signal}: ${reps} repetition${reps === 1 ? "" : "s"} (shaded in the Processed view: yellow flexion, orange full flexion, green extension). FRR / ERR = largest 1 s mean in flexion / extension ÷ mean in full flexion, averaged over the repetitions. ` : "")
+    + `Whole-trial values over the unmarked samples; red spans in the Processed view are left out (artefacts ≥ 3 mV, zero runs). Table for all trials: <subject>_emg_outcomes.csv in the participant folder.`;
+}
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+$("rvEmgaRun").onclick = async () => {
+  const b = $("rvEmgaRun"), rel = LS.get("last", "");
+  b.disabled = true; b.textContent = "Processing…";
+  let j;
+  try { j = await (await fetch("/api/emg/process", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rel }) })).json(); }
+  catch (e) { j = { ok: false, error: e.message }; }
+  b.disabled = false; b.textContent = "Process EMG";
+  if (!j.ok) { toast("EMG processing failed: " + (j.error || "unknown error"), true); return; }
+  toast(`EMG processed: ${j.trials} trials in ${j.seconds} s · ${j.csv}` + (j.ref_flags && j.ref_flags.length ? ` · ${j.ref_flags.length} reference flag(s)` : ""));
+  if (emgMode !== "proc") { emgMode = "proc"; LS.set("emgMode", "proc"); for (const x of $("rvEmgMode").querySelectorAll("button")) x.classList.toggle("on", x.dataset.v === "proc"); }
+  openRec(rel);
+};
 
 // ---------------- drawing ----------------
 window.addEventListener("themechange", () => drawAll()); // canvases read the colour tokens when drawn
