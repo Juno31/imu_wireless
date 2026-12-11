@@ -36,6 +36,7 @@ from gopro import GoProRig                # noqa: E402
 from delsys import Trigno                  # noqa: E402
 import mvc                                # noqa: E402
 import participants                       # noqa: E402
+import posture_set                        # noqa: E402
 import recorder                           # noqa: E402
 import video_h264                         # noqa: E402
 import video_aligned                      # noqa: E402
@@ -2112,6 +2113,7 @@ class App:
         d = recorder.subject_dir(self.data_dir, self.cal_who.get("date"), self.cal_who.get("subject")) if self.cal_who else None
         return {"ok": True, "rev": self.spine_cal_rev, "cal": self.spine_cal, "who": self.cal_who,
                 "jig_alignment": recorder.read_json(os.path.join(d, "jig_alignment.json")) if d else None,
+                "posture_set": posture_set.summary(posture_set.read(d)) if d else None,
                 "stale": self.cal_stale(), "jig_lost": self.cal_jig_lost()}
 
     @staticmethod
@@ -2185,7 +2187,31 @@ class App:
             os.makedirs(os.path.dirname(p), exist_ok=True)
             recorder.write_json(p, body)
         recorder.write_json(os.path.join(self.data_dir, "spine_cal_last.json"), body)
+        self._posture_set_update(body)
         return dict(self.cal_info(), cal=body)
+
+    def _posture_set_update(self, cal):
+        """Keep the participant's valid jig + still hold + forward bend set and the standing posture from it
+        (posture_set.py, user 2026-12-11). Never raises: a failure is a line in the log."""
+        try:
+            d = recorder.subject_dir(self.data_dir, self.cal_who.get("date"), self.cal_who.get("subject")) if self.cal_who else None
+            if not d:
+                return
+
+            def folder_of(rel):
+                try:
+                    return self._folder(rel)
+                except FileNotFoundError:
+                    return None
+            before = ((posture_set.read(d) or {}).get("current") or {}).get("kept")
+            doc = posture_set.update(d, cal, self._jig_file(), folder_of)
+            cur = (doc or {}).get("current") or {}
+            if cur.get("kept") and cur.get("kept") != before:
+                po = cur.get("posture") or {}
+                self.log("ok", "calibration set kept for the standing posture (posture_set.json, static_posture.csv): "
+                               f"kyphosis {po.get('kyphosis_deg')} deg, lordosis {po.get('lordosis_deg')} deg")
+        except Exception as e:  # noqa: BLE001
+            self.log("warn", f"posture set not updated: {e}")
 
     def cal_from_recording(self, kind, rel):
         """Still hold (kind "still", from a Static trial) or body axes ("bend", from a flexion trial) taken from a
@@ -2990,6 +3016,14 @@ class Handler(BaseHTTPRequestHandler):
                 os.makedirs(d, exist_ok=True)
                 data = dict(b.get("data") or {}, saved=time.strftime("%Y-%m-%d %H:%M:%S"))
                 if kind == "jig_alignment":
+                    # Every capture is kept with its raw samples in jig_captures/ (posture_set.py: the jig "recording");
+                    # jig_alignment.json (copied into every trial) gets the averages only.
+                    samples = data.pop("samples", None)
+                    if samples:
+                        cap = os.path.join(d, "jig_captures", "jig_" + time.strftime("%Y%m%d_%H%M%S") + ".json")
+                        os.makedirs(os.path.dirname(cap), exist_ok=True)
+                        data["capture_file"] = os.path.relpath(cap, d).replace(os.sep, "/")
+                        recorder.write_json(cap, dict(data, samples=samples))
                     recorder.write_json(os.path.join(d, kind + ".json"), data)
                     APP.log("ok", f"saved {kind}.json for {os.path.relpath(d, APP.data_dir)}")
                     return self._json({"ok": True})

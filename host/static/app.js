@@ -1800,7 +1800,9 @@
     out.ok = ns.every((n) => out.imus[n].still_max_deg < 1.5 && out.imus[n].tilt_to_ref_deg < 3);
     renderJig(out);
     const w = who();
-    if (await tryApi("/api/info", { ...w, kind: "jig_alignment", data: out })) {
+    // the raw samples go to data/<date>/<subject>/jig_captures/ (server strips them from jig_alignment.json)
+    const samples = Object.fromEntries(ns.map((n) => [n, c.samples[n].map((q) => q.map((v) => +v.toFixed(6)))]));
+    if (await tryApi("/api/info", { ...w, kind: "jig_alignment", data: { ...out, samples } })) {
       JIG = out;                                    // the next still hold uses this alignment
       setJigOff();                                  // and the IMU cards show the boards in the aligned frame from now on
       toast(`Jig alignment saved (${ns.length} IMUs) · data/${dateId(w.date)}/${w.subject}/jig_alignment.json`, !out.ok);
@@ -1833,7 +1835,7 @@
 
   // ---------------- 3b / 3c · still hold and forward bend (same maths as the Spine view) ----------------
   // cal = {q0: {imu: quaternion}, B: body axes quaternion, map: {segment: imu}, when, height_cm}; the server keeps it
-  let CAL = null, calSecs = LS.get("calSecs", 10);
+  let CAL = null, POSTURE = null, calSecs = LS.get("calSecs", 10);
   for (const b of $("calSecs").querySelectorAll("button")) {
     b.classList.toggle("on", +b.dataset.s === calSecs);
     b.onclick = () => { calSecs = +b.dataset.s; LS.set("calSecs", calSecs); for (const x of $("calSecs").querySelectorAll("button")) x.classList.toggle("on", x === b); };
@@ -1857,20 +1859,20 @@
     const w = who();
     const j = await api("/api/spine_cal/select", { date: w.date, subject: w.subject }).catch(() => null);
     if (!j) return;
-    CAL = j.cal || {}; CAL_STALE = j.stale || [];
+    CAL = j.cal || {}; CAL_STALE = j.stale || []; POSTURE = j.posture_set || null;
     renderCal(); loadCalSources();
   }
   async function readSpineCal() {                   // the active calibration, without changing whose it is
     const j = await api("/api/spine_cal").catch(() => null);
     if (!j) return;
-    CAL = j.cal || {}; CAL_STALE = j.stale || [];
+    CAL = j.cal || {}; CAL_STALE = j.stale || []; POSTURE = j.posture_set || null;
     renderCal();
   }
   async function saveSpineCal(patch) {
     const base = (await api("/api/spine_cal").catch(() => ({ cal: {} }))).cal || {};
     const j = await tryApi("/api/spine_cal", { ...base, ...patch });
     if (j) {
-      CAL = j.cal; renderCal();
+      CAL = j.cal; POSTURE = j.posture_set || POSTURE; renderCal();
       if (fr.contentWindow && fr.dataset.on === "1") fr.contentWindow.postMessage({ type: "spinecal", cal: CAL }, location.origin);
     }
   }
@@ -1900,10 +1902,37 @@
       : "No jig alignment was used: the IMUs' headings are not aligned (do 3a first, then the still hold).";
     $("calAlign").className = "cap " + (c.q0 && !c.align ? "warn" : "");
     markFlow("cal-still", still); markFlow("cal-bend", bend);
+    renderPosture();
     const h = $("spineHint");
     h.textContent = stale ? "jig alignment lost: IMU restarted" : CAL_STALE.length ? "IMU restarted: 3 s still stand"
       : bend ? "calibrated" : still ? "forward bend missing" : "not calibrated";
     h.className = "hint " + (bend && !CAL_STALE.length ? "" : "warn");
+  }
+  // Individual posture (host/posture_set.py, user 2026-12-11): the kept jig + still hold + forward bend set and the
+  // standing posture from it. The table always has its rows ("–" until a set is kept), so nothing moves when it fills.
+  const POSTURE_ROWS = [["T1", "T7"], ["T7", "T12"], ["T12", "L3"], ["L3", "L5"], ["L5", "S2"]];
+  function renderPosture() {
+    const el = $("postureCard");
+    if (!el) return;
+    const ps = POSTURE || {}, cur = ps.current, cand = ps.candidate, po = (cur && cur.posture) || {};
+    const short = (rel) => (rel || "").split("/").pop().replace(/^.*?_(\w+_trial\d+)$/, "$1");
+    const f = (v) => (typeof v === "number" ? (v >= 0 ? "" : "−") + Math.abs(v).toFixed(1) + "°" : "–");
+    $("posturePill").textContent = cur ? "KEPT " + new Date(cur.kept).toTimeString().slice(0, 5) : "NONE";
+    $("posturePill").className = "pill " + (cur ? "ok" : "");
+    $("postureSrc").textContent = cur ? `Jig ${cur.jig_when ? new Date(cur.jig_when).toTimeString().slice(0, 5) : "?"} · still hold ${short(cur.still)} · forward bend ${short(cur.bend)}` +
+      (ps.replaced ? ` · ${ps.replaced} earlier set${ps.replaced > 1 ? "s" : ""} kept in posture_set.json` : "")
+      : "No set kept yet: jig alignment, then still hold and forward bend with no IMU restart in between.";
+    const pr = Object.fromEntries((po.pairs || []).map((r) => [r.up + "-" + r.lo, r]));
+    $("postureRows").innerHTML = POSTURE_ROWS.map(([u, l]) => { const r = pr[u + "-" + l] || {};
+      return `<tr><td><b>${u}–${l}</b></td><td class="mono">${f(r.flex_deg)}</td><td class="mono">${f(r.lat_deg)}</td><td class="mono">${f(r.axial_deg)}</td></tr>`; }).join("") +
+      `<tr><td><b>Kyphosis</b> <span class="hint">T1–T12</span></td><td class="mono">${f(po.kyphosis_deg)}</td><td></td><td></td></tr>` +
+      `<tr><td><b>Lordosis</b> <span class="hint">T12–S2</span></td><td class="mono">${f(po.lordosis_deg)}</td><td></td><td></td></tr>`;
+    // the newest attempt, when it is not the kept one: why it was not kept (one line, always there)
+    const fails = cand && !cand.valid ? (cand.checks || []).filter((c) => !c.ok).map((c) => c.text) : [];
+    const newer = cand && (!cur || cand.still !== cur.still || cand.bend !== cur.bend);
+    const n = $("postureCand");
+    n.textContent = newer && fails.length ? `Newest still hold ${short(cand.still)}${cand.bend ? " / bend " + short(cand.bend) : ""} not kept: ${fails.join("; ")}.` : "\u00a0";
+    n.className = "cap " + (newer && fails.length ? (fails.length === 1 && !cand.bend ? "" : "warn") : "");
   }
   // 3b / 3c from saved recordings (the default): the participant's Static and flexion trials
   async function loadCalSources() {
@@ -1929,7 +1958,7 @@
       out.innerHTML = `<span class="warn">${esc(rel.split("/").pop())} was saved but not used: ${esc(j.failed)}</span>`;
       return;
     }
-    CAL = j.cal; CAL_STALE = j.stale || []; renderCal();
+    CAL = j.cal; CAL_STALE = j.stale || []; POSTURE = j.posture_set || POSTURE; renderCal();
     if (fr.contentWindow && fr.dataset.on === "1") fr.contentWindow.postMessage({ type: "spinecal", cal: CAL }, location.origin);
     const r = j.result;
     out.innerHTML = kind === "still"
@@ -2059,7 +2088,7 @@
     const j = await api("/api/spine_cal/rezero_now", {}).catch((e) => ({ failed: e.message }));
     rezeroBusy = false;
     if (j.failed) { toast("Heading not restored: " + j.failed, true); renderHeading(); return; }
-    CAL = j.cal; CAL_STALE = j.stale || []; renderCal();
+    CAL = j.cal; CAL_STALE = j.stale || []; POSTURE = j.posture_set || POSTURE; renderCal();
     if (fr.contentWindow && fr.dataset.on === "1") fr.contentWindow.postMessage({ type: "spinecal", cal: CAL }, location.origin);
     renderHeading(); renderRecRezero();
   }
