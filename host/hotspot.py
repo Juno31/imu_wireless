@@ -52,6 +52,7 @@ def query(start=False, keep_on=False, timeout=90.0):
 
 def parse(stdout, stderr=b""):
     text = stdout.decode("utf-8", "replace") if isinstance(stdout, bytes) else str(stdout or "")
+    text = text.replace("\ufeff", "")        # Windows PowerShell 5.1 writes a BOM with UTF-8 output
     line = next((x for x in reversed(text.strip().splitlines()) if x.strip().startswith("{")), "")
     try:
         d = json.loads(line.strip().lstrip("\ufeff"))
