@@ -79,6 +79,9 @@ def same_q0(a, b, tol=1e-4):
 # EMG problem (sensors off, base busy: "Trigno SDK answered 'NO'") cannot warn during or block an IMU calibration
 # (2026-12-04, user). EMG has its own calibration step (3d EMG offset, step 5 MVC / RVC).
 IMU_CAL_TASKS = ("jigcal", "calstill", "calbend", "calrezero")
+# Camera calibration (step 3, 2026-12-12): video only, the ChArUco board; processed by itself once the videos are on
+# the PC (video_pose.Poser "calibration"), then used by every later recording (video_pose.calibration_for)
+CAMCAL_TASK = "camcal"
 # magnetometer comparison: rate in Hz -> the board's "#V" digit and report interval (firmware 2.5)
 MAG_RATES = {0: ("0", 0), 10: ("1", 100000), 50: ("5", 20000), 100: ("9", 10000)}
 # data/imu_restart_log.csv columns. 2.7 added incident .. cal_phase; a file with other columns is kept as
@@ -1197,6 +1200,11 @@ class App:
     # ---------------- recording ----------------
     def start(self, body):
         imu = self.imu_on                              # Record IMU off: EMG / video only, the board is not used
+        if body.get("task") == CAMCAL_TASK:            # cameras only: no board, no EMG
+            if not self.gopro.cfg.get("enabled"):
+                raise RuntimeError("the cameras are off (Settings, Cameras): the camera calibration records video only")
+            imu = False
+            body = dict(body, video=True, emg=False)
         if not imu:
             if body.get("task") in IMU_CAL_TASKS:
                 raise RuntimeError("IMU recording is off (Settings, IMU recording): this calibration needs the IMUs")
@@ -1940,6 +1948,52 @@ class App:
         vdir = os.path.join(session_dir, "video")
         if self.settings.get("video_h264", True) and video_h264.codec(os.path.join(vdir, fname)) != "h264":
             self.h264.request(vdir, fname)
+        if f"_{CAMCAL_TASK}_trial" in os.path.basename(os.path.normpath(session_dir)):
+            threading.Thread(target=self._camcal_when_copied, args=(session_dir,), daemon=True, name="camcal").start()
+
+    def _camcal_when_copied(self, folder):
+        """A camera calibration recording: once every camera's video is on the PC, align and calibrate (once)."""
+        try:
+            import review_data
+            d = review_data.load(folder, self.data_dir)
+            cams = (d.get("video") or {}).get("cams") or []
+            if not cams or any(not c.get("files") for c in cams):
+                return                                 # another camera's file is still coming
+            st = self.poser.state(folder)
+            if st.get("state") in ("running", "installing") or os.path.isfile(
+                    os.path.join(folder, "video", video_pose.CAL_SUBDIR, video_pose.CAL_FILE)):
+                return
+            self.poser.start(folder, {"cams": cams, "imu_end_s": None}, "calibration")
+        except Exception as e:                         # noqa: BLE001 (a later file or Review's button can retry)
+            self.log("warn", f"camera calibration not started: {e}", "video")
+
+    def camcal_state(self, date=None, subject=None):
+        """Step 3 card: the calibration the next recording will use, and the newest camera calibration recording
+        with its processing state (download, alignment, calibration)."""
+        latest = video_pose.latest_calibration(self.data_dir)
+        out = {"latest": video_pose.cal_summary(latest[0], latest[1], None) if latest else None, "recording": None}
+        recs = sorted(glob.glob(os.path.join(self.data_dir, "*", "*", f"*_{CAMCAL_TASK}_trial*")),
+                      key=lambda p: os.path.getmtime(p))
+        if recs:
+            f = recs[-1]
+            st = self.poser.state(f)
+            cp = os.path.join(f, "video", video_pose.CAL_SUBDIR, video_pose.CAL_FILE)
+            res = None
+            if os.path.isfile(cp):
+                try:
+                    with open(cp, encoding="utf-8") as fh:
+                        res = video_pose.cal_summary(cp, json.load(fh), None)
+                except (OSError, ValueError):
+                    pass
+            vdir = os.path.join(f, "video")
+            dls = [x for x in list(self.gopro.downloads.values()) if x.get("dir") == f
+                   and x.get("state") in ("waiting", "downloading")]
+            done, tot = sum(x.get("done") or 0 for x in dls), sum(x.get("total") or 0 for x in dls)
+            out["recording"] = {"rel": os.path.relpath(f, self.data_dir).replace(os.sep, "/"), "name": os.path.basename(f),
+                                "job": {k: st.get(k) for k in ("state", "pct", "step", "error", "kind")},
+                                "downloading": round(100 * done / tot) if tot else (0 if dls else None),
+                                "videos": len(glob.glob(os.path.join(vdir, "*.mp4"))), "result": res}
+        return out
 
     def video_h264(self, rel, files):
         """Review: the browser cannot decode these files of a trial. Queue their H.264 copies; state of each."""
@@ -2751,6 +2805,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(out)
             if path == "/api/mvc":                     # step 5: protocol, this participant's trials, references
                 return self._json(mvc.overview(APP.data_dir, q.get("date"), q.get("subject"), APP.mvc))
+            if path == "/api/camcal":                  # Camera calibration tab
+                return self._json({"ok": True, **APP.camcal_state()})
             if path == "/api/next_trial":
                 return self._json({"trial": recorder.next_trial(APP.data_dir, q.get("date"), q.get("subject"), q.get("task"))})
             if path == "/api/recordings":
@@ -3039,6 +3095,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"ok": True, "t0_imu_s": st["t0_imu_s"], "fps": st["fps"],
                                        "width": st["cams"][cam].get("width"), "height": st["cams"][cam].get("height"), **kp})
                 return self._json({"ok": True, "job": APP.poser.state(folder)})
+            if path == "/api/camcal":                  # step 3: camera calibration card
+                return self._json({"ok": True, **APP.camcal_state()})
             if path == "/api/video/h264":              # Review: the browser cannot decode a video; make H.264 copies
                 return self._json({"ok": True, "files": APP.video_h264(b.get("rel"), b.get("files"))})
             if path == "/api/gopro/video":             # resolution / frame rate / lens / HyperSmooth for all cameras

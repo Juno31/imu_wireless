@@ -862,17 +862,17 @@ function poseText(j) {
   const d3 = p3.cams ? ` 3D from ${p3.cams.join(", ")}: shoulders and hips in 3D in ${p3.trunk_frames_3d_pct} % of the frames, median reprojection error ${p3.trunk_reproj_px_median} px`
       + (Object.keys(p3.excluded || {}).length ? `; left out: ${Object.entries(p3.excluded).map(([c, w]) => c + " (" + w + ")").join(", ")}` : "") + "."
     : p3.skipped ? ` No 3D: ${p3.skipped}.` : "";
-  return `Video pose saved in video/pose/ (${j.created}). Shoulders and hips found with confidence ≥ ${j.trunk_min_score} in: ${per.join(", ")}.` + d3
+  const ov = Object.values(j.cams).filter((v) => v.overlay_file).length;
+  return `Video pose saved in video/pose/ (${j.created})${ov ? `, with ${ov} video${ov > 1 ? "s" : ""} showing the skeleton (*_pose.mp4)` : ""}. Shoulders and hips found with confidence ≥ ${j.trunk_min_score} in: ${per.join(", ")}.` + d3
     + " Made from the aligned videos as saved: after changing an offset, save the aligned videos and run Video pose again.";
 }
-// the camera calibration that applies to this recording (its own board recording, or the day's)
+// the camera calibration that applies to this recording: the last one that passed, recorded before it (any day)
 function calText(c) {
-  if (!c) return "No camera calibration for this day, so no 3D angles: record the ChArUco board (held 1 to 2 m in front of each camera, then flat on the floor in view of all cameras for 2 s) and press Camera calibration on that recording.";
+  if (!c) return "No camera calibration recorded before this recording, so no 3D angles: record one in the Camera calibration tab of the recorder (board in front of each camera, then flat on the floor).";
   const ck = c.checks || {}, rms = Object.entries(c.rms_px || {}).map(([k, v]) => `${k} ${v} px`).join(", ");
   const bad = [ck.lens_rms_ok === false && "lens error above 1 px", ck.placement_ok === false && "not every camera saw the board still on the floor",
     ck.scale_ok === false && "scale error above 1 %"].filter(Boolean);
-  const where = c.file.startsWith("../../") ? "the day's (data/<date>/camera_calibration.json)" : "this recording's own (video/camcal/)";
-  return `Camera calibration: ${where}, from ${c.from_trial || "?"} (${c.created}); lens reprojection ${rms || "—"}; scale error ${c.scale_err_pct ?? "—"} %`
+  return `Camera calibration used: ${c.from_trial || "?"} (recorded ${c.recorded || c.created}); lens reprojection ${rms || "—"}; scale error ${c.scale_err_pct ?? "—"} %`
     + (bad.length ? ` — check failed: ${bad.join(", ")}.` : " — checks passed.");
 }
 async function posePoll(action) {

@@ -8,14 +8,15 @@ A1 board over calibrating from the participant's keypoints). Writes
 
     <trial>/video/pose/<trial>_<cam>_keypoints.csv   one row per frame of the aligned video, frame k = IMU time
                                                      t0_imu_s + k / fps (columns: pose_worker.header())
+    <trial>/video/pose/<trial>_<cam>_pose.mp4        the aligned video with the skeleton drawn on it (H.264)
     <trial>/video/pose/<trial>_pose3d.csv            3D keypoints (pose3d_worker.py), when a calibration applies
     <trial>/video/pose/<trial>_trunk_angles.csv      thorax / pelvis / thorax-pelvis angles from the 3D keypoints
     <trial>/video/pose/pose.json                     model, device, speed, detection counts, the aligned.json
                                                      (time base, offsets and their sources) the keypoints belong to,
                                                      and "pose3d": cameras used / left out, calibration used
     <board trial>/video/camcal/camera_calibration.json   lens + placement of every camera (camcal_worker.py)
-    data/<date>/camera_calibration.json              copy of the day's last calibration that passed its checks; it
-                                                     applies to every trial of that date without its own
+    (a recording uses the last calibration that passed its checks and was recorded before it, from any date or
+    participant: the cameras are calibrated once per placement, not per participant; user, 2026-12-12)
 
 A replaced calibration is kept, renamed with its creation time (README rule 4). 3D uses only cameras whose video
 start is known better than the timestamp window (plan V8) and, when both are known, whose serial matches the one
@@ -24,13 +25,15 @@ calibrated under that name.
 The aligned videos (video_aligned.py) are made first when the trial has none. Recorded files are only read (README
 rule 4): imu.csv, the camera files and the aligned files are not changed.
 
-The detector runs in its own Python environment (.pose_env in the top folder, made with venv from this Python and
-filled with pip on first use, about 300 MB; the model weights, about 100 MB, are downloaded on first run), so the
-GUI's own environment stays as it is. IMU_POSE_PYTHON = another Python to run pose_worker.py with.
+The detector runs in its own Python environment, so the GUI's own environment stays as it is: IMU_POSE_PYTHON if
+set, else the conda env imu_pose (environment-pose.yml, made by setup.bat --pose or on the first press), else
+.pose_env in the top folder (venv + pip of the same pins; used when conda is not installed, and kept where it already
+works). The model weights, about 100 MB, are downloaded on first run.
 """
 import csv
 import json
 import os
+import glob
 import shutil
 import subprocess
 import sys
@@ -57,11 +60,74 @@ CAL_MAX_SCALE_PCT = 1.0    # plan V7 (lab threshold): board squares triangulated
 _LOW = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
+POSE_CONDA_ENV = "imu_pose"          # conda env from environment-pose.yml (setup.bat --pose; conda thread, 2026-12-12)
+ENV_YML = os.path.join(TOP, "environment-pose.yml")
+_conda_py = {}
+
+
+def _conda_exe():
+    home = os.path.expanduser("~")
+    for c in (os.path.join(home, d, "Scripts", "conda.exe") for d in ("miniconda3", "anaconda3")):
+        if os.path.isfile(c):
+            return c
+    return shutil.which("conda")
+
+
+def conda_env_python():
+    """python of the conda env imu_pose, or None: the user-folder miniconda3 / anaconda3 first, then `conda run`
+    (the same order as start.bat uses for the env daq). Cached: `conda run` takes seconds."""
+    if "exe" in _conda_py:
+        return _conda_py["exe"]
+    home = os.path.expanduser("~")
+    sub = ("python.exe",) if os.name == "nt" else ("bin", "python")
+    exe = next((c for c in (os.path.join(home, d, "envs", POSE_CONDA_ENV, *sub) for d in ("miniconda3", "anaconda3"))
+                if os.path.isfile(c)), None)
+    conda = _conda_exe()
+    if not exe and conda:
+        try:
+            r = subprocess.run([conda, "run", "-n", POSE_CONDA_ENV, "python", "-c", "import sys; print(sys.executable)"],
+                               capture_output=True, text=True, timeout=90, stdin=subprocess.DEVNULL, creationflags=_LOW)
+            out = (r.stdout or "").strip().splitlines()
+            if r.returncode == 0 and out and os.path.isfile(out[-1].strip()):
+                exe = out[-1].strip()
+        except (OSError, subprocess.SubprocessError):
+            pass
+    _conda_py["exe"] = exe
+    return exe
+
+
+def venv_python():
+    return os.path.join(ENV_DIR, "Scripts", "python.exe") if os.name == "nt" else os.path.join(ENV_DIR, "bin", "python")
+
+
 def env_python():
+    """Python that runs the workers: IMU_POSE_PYTHON, then the conda env imu_pose, then .pose_env."""
     exe = os.environ.get("IMU_POSE_PYTHON")
     if exe:
         return exe
-    return os.path.join(ENV_DIR, "Scripts", "python.exe") if os.name == "nt" else os.path.join(ENV_DIR, "bin", "python")
+    return conda_env_python() or venv_python()
+
+
+def pinned_packages():
+    """The pip pins of environment-pose.yml (one place for the versions), else PACKAGES."""
+    try:
+        with open(ENV_YML, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return list(PACKAGES)
+    pins, ind = [], None
+    for ln in lines:
+        t = ln.split("#", 1)[0].rstrip()
+        if ind is None:
+            if t.strip() == "- pip:":
+                ind = len(t) - len(t.lstrip())
+            continue
+        if not t.strip():
+            continue
+        if len(t) - len(t.lstrip()) <= ind or not t.strip().startswith("- "):
+            break
+        pins.append(t.strip()[2:].strip().strip("'\""))
+    return pins or list(PACKAGES)
 
 
 def env_ready(exe):
@@ -74,20 +140,38 @@ def env_ready(exe):
 
 
 def make_env(log=lambda text: None):
-    """venv + pip install of PACKAGES. Returns the environment's python."""
-    exe = env_python()
-    if os.environ.get("IMU_POSE_PYTHON"):
+    """Make the pose environment. Returns its python. With conda installed: the conda env imu_pose from
+    environment-pose.yml; without conda: .pose_env (venv + pip install of the same pins)."""
+    exe = os.environ.get("IMU_POSE_PYTHON")
+    if exe:
         if not env_ready(exe):
             raise RuntimeError(f"IMU_POSE_PYTHON={exe} has no rtmlib / openvino / cv2 (with aruco) / scipy")
         return exe
+    if env_ready(venv_python()):       # an existing working .pose_env (e.g. juno's since 2026-12-11) is kept
+        return venv_python()
+    conda = _conda_exe()
+    if conda and os.path.isfile(ENV_YML):
+        have = conda_env_python()
+        args = ["env", "update" if have else "create", "-n", POSE_CONDA_ENV, "-f", ENV_YML]
+        log("conda " + " ".join(args[:2]) + f" {POSE_CONDA_ENV} from environment-pose.yml (needs internet once)")
+        r = subprocess.run([conda, *args, *([] if have else ["--yes"])], capture_output=True, text=True,
+                           timeout=3600, stdin=subprocess.DEVNULL, creationflags=_LOW)
+        _conda_py.clear()
+        exe = conda_env_python()
+        if r.returncode != 0 or not exe or not env_ready(exe):
+            tail = (r.stderr or r.stdout or "").strip().splitlines()[-1:] or ["conda failed"]
+            raise RuntimeError(f"the conda env {POSE_CONDA_ENV} could not be made: " + tail[0][:200])
+        return exe
+    exe = venv_python()
     if not os.path.isfile(exe):
         log("making the pose environment (.pose_env)")
         r = subprocess.run([sys.executable, "-m", "venv", ENV_DIR], capture_output=True, text=True, timeout=600,
                            creationflags=_LOW)
         if r.returncode != 0 or not os.path.isfile(exe):
             raise RuntimeError("could not make .pose_env: " + ((r.stderr or r.stdout or "").strip()[-200:]))
-    log("installing " + ", ".join(PACKAGES) + " into .pose_env (needs internet once)")
-    r = subprocess.run([exe, "-m", "pip", "install", "--disable-pip-version-check", *PACKAGES], capture_output=True,
+    pins = pinned_packages()
+    log("installing " + ", ".join(pins) + " into .pose_env (needs internet once)")
+    r = subprocess.run([exe, "-m", "pip", "install", "--disable-pip-version-check", *pins], capture_output=True,
                        text=True, timeout=1800, creationflags=_LOW)
     if r.returncode != 0 or not env_ready(exe):
         tail = (r.stderr or r.stdout or "").strip().splitlines()[-1:] or ["pip failed"]
@@ -97,6 +181,11 @@ def make_env(log=lambda text: None):
 
 def csv_name(trial, cam):
     return f"{trial}_{cam}_keypoints.csv"
+
+
+def overlay_name(trial, cam):
+    """The aligned video with the skeleton drawn on it (user, 2026-12-12)."""
+    return f"{trial}_{cam}_pose.mp4"
 
 
 def read_keypoints(path):
@@ -114,27 +203,69 @@ def read_keypoints(path):
     return {"names": names, "frames": len(kp), "kp": kp}
 
 
-def date_dir(folder):
-    """data/<date>/<subject>/<trial> -> data/<date> (where the day's camera calibration is kept)."""
-    return os.path.dirname(os.path.dirname(os.path.normpath(folder)))
+def data_root(folder):
+    """data/<date>/<subject>/<trial> -> data (all calibrations of every date are searched there)."""
+    return os.path.dirname(os.path.dirname(os.path.dirname(os.path.normpath(folder))))
+
+
+def recorded_at(folder):
+    """Unix time a recording started: the "start" row of events.csv (PC clock), else the folder's time."""
+    try:
+        with open(os.path.join(folder, "events.csv"), newline="", encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                if row.get("kind") == "start" and row.get("pc_time_s"):
+                    return float(row["pc_time_s"])
+    except (OSError, ValueError):
+        pass
+    try:
+        return os.path.getmtime(folder)
+    except OSError:
+        return None
+
+
+def calibrations(root):
+    """Every camera calibration under the data folder that passed its checks: [(recorded unix, path, dict)], oldest
+    first. User, 2026-12-12: the cameras are calibrated once, not per participant; a recording uses the calibration
+    recorded last before it."""
+    out = []
+    for p in glob.glob(os.path.join(root, "*", "*", "*", "video", CAL_SUBDIR, CAL_FILE)):
+        try:
+            with open(p, encoding="utf-8") as f:
+                cal = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not (cal.get("checks") or {}).get("ok"):
+            continue
+        t = cal.get("recorded_unix")
+        if t is None:
+            t = recorded_at(os.path.dirname(os.path.dirname(os.path.dirname(p))))
+        if t is not None:
+            out.append((float(t), p, cal))
+    return sorted(out, key=lambda x: x[0])
 
 
 def calibration_for(folder):
-    """The camera calibration that applies to a trial: its own (a board trial) or the day's. (path, dict) or None."""
-    for p in (os.path.join(folder, "video", CAL_SUBDIR, CAL_FILE), os.path.join(date_dir(folder), CAL_FILE)):
-        if os.path.isfile(p):
-            try:
-                with open(p, encoding="utf-8") as f:
-                    return p, json.load(f)
-            except (OSError, ValueError):
-                continue
-    return None
+    """The camera calibration that applies to a recording: the last one that passed its checks and was recorded
+    before (or with) it, from any date and participant. (path, dict) or None."""
+    t = recorded_at(folder)
+    best = None
+    for tc, p, cal in calibrations(data_root(folder)):
+        if t is None or tc <= t + 1.0:
+            best = (p, cal)
+    return best
+
+
+def latest_calibration(root):
+    """The newest passing calibration (what the next recording will use), or None."""
+    c = calibrations(root)
+    return (c[-1][1], c[-1][2]) if c else None
 
 
 def cal_summary(path, cal, folder):
     intr = cal.get("intrinsics") or {}
     sc = cal.get("scale_check") or {}
-    return {"file": os.path.relpath(path, folder).replace("\\", "/"), "created": cal.get("created"),
+    return {"file": os.path.relpath(path, data_root(folder) if folder else os.path.dirname(path)).replace("\\", "/"),
+            "created": cal.get("created"), "recorded": cal.get("recorded"),
             "from_trial": cal.get("trial"), "cams": sorted((cal.get("extrinsics") or {}).keys()),
             "rms_px": {c: v.get("rms_px") for c, v in intr.items()}, "scale_err_pct": sc.get("max_abs_err_pct"),
             "checks": cal.get("checks")}
@@ -204,7 +335,7 @@ class Poser:
     @staticmethod
     def summary(pj):
         return {"cams": {c: {k: v.get(k) for k in ("frames", "frames_with_person", "frames_trunk_ok", "trunk_ok_pct",
-                                                    "device", "frames_per_s", "seconds", "width", "height")}
+                                                    "device", "frames_per_s", "seconds", "width", "height", "overlay_file")}
                          for c, v in pj["cams"].items()},
                 "t0_imu_s": pj["aligned"]["t0_imu_s"], "fps": pj["aligned"]["fps"], "created": pj.get("created"),
                 "trunk_min_score": pj.get("trunk_min_score"), "pose3d": pj.get("pose3d")}
@@ -258,21 +389,28 @@ class Poser:
             self.log("warn", f"{trial}: {what} not made: {e}", "video")
 
     # ---- shared steps ----
+    ALIGN_SHARE = 25          # % of the progress bar for making the aligned videos first (display only)
+
     def _aligned(self, folder, video, set_state):
+        """The trial's aligned videos (made first when missing). Returns (dir, aligned.json, base %): the progress bar
+        gives the first ALIGN_SHARE % to the alignment when it had to be made here."""
         adir = os.path.join(folder, "video", video_aligned.SUBDIR)
         apath = os.path.join(adir, "aligned.json")
+        base = 0
         if not os.path.isfile(apath):
             set_state(step="saving the aligned videos first", pct=0)
             self.aligner.run(folder, video["cams"], video.get("imu_end_s"),
-                             lambda pct, step: set_state(step="aligned videos: " + step, pct=0))
+                             lambda pct, step: set_state(step="aligned videos: " + step,
+                                                         pct=int(self.ALIGN_SHARE * (pct or 0) / 100)))
+            base = self.ALIGN_SHARE
         with open(apath, encoding="utf-8") as f:
-            return adir, json.load(f)
+            return adir, json.load(f), base
 
     def _env(self, set_state):
         exe = env_python()
         if not self.ready(exe):
             set_state(state="installing", step="installing the pose packages (once)")
-            self.log("info", "installing the pose packages into .pose_env (once; rtmlib + OpenVINO + SciPy)", "video")
+            self.log("info", "making the pose environment (once: conda env imu_pose, or .pose_env without conda)", "video")
             exe = make_env(lambda text: set_state(step=text))
             set_state(state="running")
         return exe
@@ -314,8 +452,11 @@ class Poser:
 
     # ---- 2D (+ 3D) ----
     def run(self, folder, video, set_state=lambda **kv: None):
-        adir, al = self._aligned(folder, video, set_state)
+        adir, al, base = self._aligned(folder, video, set_state)
         exe = self._env(set_state)
+        span = 90 - base                                   # 2D keypoints: base .. 90 %, 3D: 92 %
+        import video_h264                                  # ffmpeg for the overlay videos (the aligned videos need it too)
+        ffmpeg = video_h264.find_ffmpeg()
         trial = os.path.basename(os.path.normpath(folder))
         odir = os.path.join(folder, "video", SUBDIR)
         os.makedirs(odir, exist_ok=True)
@@ -326,20 +467,28 @@ class Poser:
         for k, (cam, v) in enumerate(cams):
             src = os.path.join(adir, v["file"])
             dst = os.path.join(odir, csv_name(trial, cam))
+            ov = os.path.join(odir, overlay_name(trial, cam))
             cmd = [exe, self.worker, "--video", src, "--out", dst + ".part", "--t0", repr(al["t0_imu_s"]),
                    "--fps", repr(al["fps"])]
-            set_state(step=f"{cam}: loading the model", pct=int(90 * k / len(cams)))
+            if ffmpeg:
+                cmd += ["--overlay", ov + ".part.mp4", "--ffmpeg", ffmpeg]
+            set_state(step=f"{cam}: loading the model", pct=int(base + span * k / len(cams)))
 
             def prog(m, k=k, cam=cam):
                 if "progress" in m:
                     n = m.get("frames") or al["frames"]
                     set_state(step=f"{cam}: frame {m['progress']} of {n}",
-                              pct=int(90 * (k + m["progress"] / max(1, n)) / len(cams)))
+                              pct=int(base + span * (k + m["progress"] / max(1, n)) / len(cams)))
             try:
                 done = self._worker(cmd, dst + ".part", prog)
             except RuntimeError as e:
+                if os.path.exists(ov + ".part.mp4"):
+                    os.remove(ov + ".part.mp4")
                 raise RuntimeError(f"{cam}: {e}") from None
             os.replace(dst + ".part", dst)
+            if ffmpeg and os.path.isfile(ov + ".part.mp4"):
+                os.replace(ov + ".part.mp4", ov)
+                done["overlay_file"] = os.path.basename(ov)
             done.update(file=os.path.basename(dst), video=v["file"],
                         trunk_ok_pct=round(100.0 * done["frames_trunk_ok"] / max(1, done["frames"]), 1))
             if done["frames"] != al["frames"]:
@@ -361,7 +510,7 @@ class Poser:
         return pj
 
     def rerun_3d(self, folder, video, set_state=lambda **kv: None):
-        """Only the 3D step, on the saved 2D keypoints (e.g. after the day's calibration was recorded later)."""
+        """Only the 3D step, on the saved 2D keypoints (e.g. after a calibration was recorded later)."""
         p = os.path.join(folder, "video", SUBDIR, "pose.json")
         if not os.path.isfile(p):
             raise ValueError("no 2D video pose for this trial yet: press Video pose")
@@ -381,7 +530,7 @@ class Poser:
         """3D keypoints + trunk angles when a calibration applies and >= 2 cameras qualify; else {"skipped": why}."""
         c = calibration_for(folder)
         if not c:
-            return {"skipped": "no camera calibration for this day (record the board and press Camera calibration)"}
+            return {"skipped": "no camera calibration recorded before this recording (step 3, Calibration: camera calibration)"}
         path, cal = c
         if not cal.get("extrinsics"):
             return {"skipped": f"the calibration {os.path.basename(path)} has no camera placement (board not seen "
@@ -410,7 +559,7 @@ class Poser:
 
     # ---- camera calibration (a trial that recorded the ChArUco board) ----
     def run_calibration(self, folder, video, set_state=lambda **kv: None):
-        adir, al = self._aligned(folder, video, set_state)
+        adir, al, base = self._aligned(folder, video, set_state)
         exe = self._env(set_state)
         trial = os.path.basename(os.path.normpath(folder))
         cdir = os.path.join(folder, "video", CAL_SUBDIR)
@@ -423,7 +572,7 @@ class Poser:
                "--squares", BOARD["squares"], "--square-mm", repr(BOARD["square_mm"]),
                "--marker-mm", repr(BOARD["marker_mm"]), "--dict", BOARD["dict"]]
         set_state(step="looking for the board", pct=0)
-        self._worker(cmd, dst + ".part", lambda m: set_state(step=str(m.get("progress", "")), pct=int(m.get("pct", 0))))
+        self._worker(cmd, dst + ".part", lambda m: set_state(step=str(m.get("progress", "")), pct=int(base + (100 - base) * m.get("pct", 0) / 100)))
         with open(dst + ".part", encoding="utf-8") as f:
             cal = json.load(f)
         os.remove(dst + ".part")
@@ -434,18 +583,16 @@ class Poser:
                   "scale_ok": sc is not None and sc <= CAL_MAX_SCALE_PCT,
                   "limits": {"rms_px": CAL_MAX_RMS_PX, "scale_err_pct": CAL_MAX_SCALE_PCT}}
         checks["ok"] = checks["lens_rms_ok"] and checks["placement_ok"] and checks["scale_ok"]
-        cal.update(trial=trial, checks=checks, aligned_t0_imu_s=al.get("t0_imu_s"),
+        t_rec = recorded_at(folder)
+        cal.update(trial=trial, checks=checks, aligned_t0_imu_s=al.get("t0_imu_s"), recorded_unix=t_rec,
+                   recorded=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t_rec)) if t_rec else None,
                    serials={c["name"]: c.get("serial") for c in video.get("cams", []) if c.get("serial")})
         _keep_old(dst)
         with open(dst, "w", encoding="utf-8") as f:
             json.dump(cal, f, indent=2)
-        day = os.path.join(date_dir(folder), CAL_FILE)
-        if checks["ok"]:                     # the day's calibration: used by every trial of the date without its own
-            _keep_old(day)
-            shutil.copyfile(dst, day)
         summ = ", ".join(f"{c} {r} px" for c, r in rms.items()) + f"; scale error {sc} %" + \
             ("; placement of every camera found" if checks["placement_ok"] else "; board NOT seen still on the floor by every camera")
-        summ += "; used for the day" if checks["ok"] else "; NOT used for the day (a check failed)"
+        summ += "; used for the recordings from now on" if checks["ok"] else "; NOT used (a check failed)"
         return {"checks": checks, "summary": summ, "file": dst}
 
 
