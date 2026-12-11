@@ -1,13 +1,13 @@
 @echo off
 rem One-time setup for IMU Wireless (IMU Record): Python packages + the "IMU Record" desktop shortcut.
-rem With conda: the conda env "daq" from environment.yml (created, or brought up to the file's versions; an update
-rem never removes packages, because on the lab PC the same env also runs the wired IMU DAQ GUI of Juno31/imu-daq).
+rem With conda: the conda env "imu-record" from environment.yml (created, or brought up to the file's versions; an
+rem update never removes packages).
 rem Without conda: .venv in this folder from requirements.txt (the same versions). start.bat looks in both places.
 rem No goto labels: safe with LF line endings.
 rem   setup.bat --no-pause      does not wait for a key at the end (for a script or an assistant running the setup)
 rem   setup.bat --pose          also the conda env "imu_pose" from environment-pose.yml (Video pose in Data review)
 rem   setup.bat --no-shortcut   leaves the desktop shortcut alone (for a test copy of the folder)
-rem   set IMU_ENV=name          before setup.bat: another env name than "daq" (for a test; start.bat only finds "daq")
+rem   set IMU_ENV=name          before setup.bat: another env name than "imu-record" (for a test; start.bat does not find it)
 cd /d "%~dp0"
 set "FAILED="
 set "NOPAUSE="
@@ -18,7 +18,7 @@ for %%a in (%*) do (
   if /i "%%~a"=="--pose" set "POSE=1"
   if /i "%%~a"=="--no-shortcut" set "NOSHORTCUT=1"
 )
-if not defined IMU_ENV set "IMU_ENV=daq"
+if not defined IMU_ENV set "IMU_ENV=imu-record"
 if not defined IMU_POSE_ENV set "IMU_POSE_ENV=imu_pose"
 where conda >nul 2>nul
 if %errorlevel%==0 (

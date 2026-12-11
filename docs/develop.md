@@ -52,7 +52,7 @@ change, so the description Claude reads stays true.
 | `docs/data_flow/` | the data-flow drawing (SVG, PNG, generator) |
 | `docs/system_diagram/` | the system drawing above (SVG, PNG, generator) |
 | `setup.bat`, `start.bat`, `make_shortcut.ps1` | set-up and start on Windows |
-| `environment.yml`, `environment-pose.yml`, `requirements.txt` | Python packages with fixed versions: conda env `daq` (GUI), conda env `imu_pose` (Video pose only, `setup.bat --pose`), the same list as `environment.yml` for a setup without conda |
+| `environment.yml`, `environment-pose.yml`, `requirements.txt` | Python packages with fixed versions: conda env `imu-record` (GUI), conda env `imu_pose` (Video pose only, `setup.bat --pose`), the same list as `environment.yml` for a setup without conda |
 
 
 ## Command-line tools
