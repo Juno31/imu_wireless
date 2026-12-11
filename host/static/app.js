@@ -790,7 +790,7 @@
         ["Trigno SDK", m.connected ? `${c.host || "127.0.0.1"} · ${m.version || ""}` : m.error || "not connected"],
         ["Base", m.connected ? [m.base.serial, m.base.firmware].filter(Boolean).join(" · ") : "—"],
         ["EMG rate", m.connected ? `${r.emg_hz ?? "?"} Hz EMG · ${r.aux_hz ?? "?"} Hz AUX · ${c.rate_mode === "native" ? "sensors' own rate" : "fixed, resampled"}` : "—"],
-        ["Files", `${c.file_name || "emg"}.csv${c.save_aux !== false ? " + _aux" : ""}${c.save_timing !== false ? " + _timing" : ""} · ${c.columns === "all" ? "all 16 slots" : "active sensors"}`],
+        ["Files", `${c.file_name || "emg"}.csv + .xlsx${c.save_aux !== false ? " + _aux" : ""}${c.save_timing !== false ? " + _timing" : ""} · ${c.columns === "all" ? "all 16 slots" : "active sensors"}`],
       ];
       const sens = paired.length ? `<table class="kvt mono"><tr><th>Sensor</th><th>Mode</th><th>Native rates</th><th>State</th></tr>` + paired.map((x) =>
         `<tr><td>${x.slot} · ${esc(names[x.slot] || `S${x.slot}`)}</td><td>${esc(x.mode ?? "")}${modes.has(String(x.mode)) ? ` · ${esc(modes.get(String(x.mode)))}` : ""}</td>` +
@@ -1122,7 +1122,23 @@
     const j = await tryApi("/api/gopro/video", { values });
     if (j) { for (const sel of $("gpVideo").querySelectorAll("select")) delete sel.dataset.dirty; toast("Applying camera settings…"); }
   };
-  $("btnGpRescan").onclick = async () => { if (await tryApi("/api/gopro/action", { action: "connect" })) toast("Looking for cameras on USB…"); };
+  $("btnGpRescan").onclick = async () => { if (await tryApi("/api/gopro/action", { action: "connect" }))
+    toast(S.gopro && S.gopro.link === "WiFi" ? "Connecting to the cameras over WiFi…" : "Looking for cameras on USB…"); };
+  for (const b of $("gpLink").querySelectorAll("button"))
+    b.onclick = () => tryApi("/api/gopro", { transport: b.dataset.t });
+  $("btnGpSetup").onclick = async () => {
+    const ssid = $("gpSsid").value.trim();
+    if (!ssid) { toast("Give the WiFi network name (SSID)", true); $("gpSsid").focus(); return; }
+    delete $("gpSsid").dataset.srv;
+    const j = await tryApi("/api/gopro/wifi", { action: "setup", ssid, password: $("gpPass").value, renew: $("gpRenew").checked });
+    if (j) { $("gpPass").value = ""; $("gpRenew").checked = false; toast("Looking for cameras over Bluetooth…"); }
+  };
+  $("gpAuto").addEventListener("change", () => tryApi("/api/gopro", { auto: $("gpAuto").checked }));
+  $("btnGpHotspot").onclick = () => tryApi("/api/gopro/wifi", { action: "hotspot" });
+  $("gpSetupList").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-forget]");
+    if (b) tryApi("/api/gopro/wifi", { action: "forget", name: b.dataset.forget });
+  });
   $("btnGpDisconnect").onclick = async () => { if (await tryApi("/api/gopro/action", { action: "disconnect" })) toast("Disconnecting cameras…"); };
   for (const id of ["gpEnabled", "gpDownload", "gpRequire"])
     $(id).addEventListener("change", () => tryApi("/api/gopro", { enabled: $("gpEnabled").checked,
@@ -1137,7 +1153,45 @@
       if (document.activeElement !== $(id)) $(id).checked = !!cfg[k];
       $(id).disabled = lock;
     }
-    $("btnGpRescan").disabled = lock || !cfg.enabled || !!g.action;
+    const wifi = cfg.transport === "cohn", co = cfg.cohn || { ssid: "", cams: [] }, job = g.setup;
+    for (const b of $("gpLink").querySelectorAll("button")) { b.classList.toggle("on", b.dataset.t === (cfg.transport || "usb")); b.disabled = lock || !!(job && job.running); }
+    $("gpWifi").hidden = !wifi;
+    $("gpUsbNote").hidden = wifi;
+    setTxt("gpHint", wifi ? `WiFi (COHN)${co.ssid ? " · " + co.ssid : ""}` : "USB-C · GoPro Connect");
+    if (wifi) {
+      const running = !!(job && job.running);
+      const ss = $("gpSsid");                       // follow the saved network unless the user is typing another one
+      if (document.activeElement !== ss && (!ss.value || ss.value === ss.dataset.srv)) { ss.value = co.ssid || ""; ss.dataset.srv = co.ssid || ""; }
+      $("gpPass").placeholder = co.has_password && ss.value === co.ssid ? "saved" : "";
+      if (document.activeElement !== $("gpAuto")) $("gpAuto").checked = !!cfg.auto;
+      $("gpAuto").disabled = lock;
+      const h = g.hotspot;
+      let ht, hc = "";
+      if (!h) ht = "checking this PC's mobile hotspot…";
+      else if (!h.available) ht = "not available" + (h.error ? ": " + h.error : "");
+      else {
+        ht = `'${h.ssid}' · ${h.state === "On" ? "on" : h.state === "Off" ? "off" : h.state}`
+          + (h.state === "On" && h.clients != null ? ` · ${h.clients} device${h.clients === 1 ? "" : "s"}` : "")
+          + (h.timeout === false ? " · stays on" : h.timeout ? " · power saving on" : "")
+          + (co.source === "manual" ? " · not used (network typed by hand)" : "") + (h.error ? " · " + h.error : "");
+        hc = h.state === "On" && !h.error ? "ok" : "warn";
+      }
+      $("gpHotspot").className = "camrow " + hc;
+      setTxt("gpHotspotText", ht);
+      $("btnGpHotspot").style.display = h && h.available && co.source === "manual" ? "" : "none";
+      $("btnGpHotspot").disabled = lock || running;
+      $("btnGpSetup").disabled = lock || running;
+      setTxt("btnGpSetup", running ? (job.auto ? "Connecting…" : "Setting up…") : "Set up cameras");
+      const jobRows = job ? Object.entries(job.cams || {}).map(([n, r]) =>
+        `<div class="camrow ${r.state === "done" ? "ok" : r.state === "error" ? "bad" : "busy"}"><i></i><b>${esc(n)}</b><span>${esc(r.text || r.state)}</span></div>`).join("")
+        + `<div class="camrow ${job.error ? "bad" : job.running ? "busy" : ""}"><i></i><span>${esc(job.error || job.phase)}</span></div>` : "";
+      const saved = (co.cams || []).map((c) => `<div class="camrow" title="${esc((c.serial ? "serial " + c.serial + " · " : "") + "set up " + c.when)}"><i></i><b>${esc(c.name)}</b>` +
+        `<span>${esc(c.ssid || "")}${(c.mhz_all || []).length > 1 ? " · 2.4 + 5 GHz, camera picks" : c.mhz ? " · " + (c.mhz >= 4900 ? "5 GHz" : "2.4 GHz") : ""}</span><span class="mono">${esc(c.ip)}</span>` +
+        `<button class="btn small ghost" data-forget="${esc(c.name)}" ${lock || running ? "disabled" : ""} title="Remove this camera's WiFi setup from this PC (the camera is not changed)">Forget</button></div>`).join("");
+      const html = jobRows + (saved ? `<div class="camnote">Set up on this PC:</div>` + saved : `<div class="camnote">No camera set up for WiFi yet.</div>`);
+      if ($("gpSetupList").dataset.h !== html) { $("gpSetupList").dataset.h = html; $("gpSetupList").innerHTML = html; }
+    }
+    $("btnGpRescan").disabled = lock || !cfg.enabled || !!g.action || (wifi && !(co.cams || []).length);
     $("btnGpDisconnect").disabled = lock || !!g.action || (!g.connected && !cams.length);
     setTxt("btnGpRescan", g.action === "connect" ? "Connecting…" : g.connected ? "Rescan" : "Connect");
     // video settings: one select per setting; per-camera current values under it
@@ -1187,7 +1241,8 @@
     let html;
     if (!cfg.enabled) html = `<span class="camnote">Video off (Settings → GoPro cameras)</span>`;
     else if (!g.connected && !cams.length) html = `<span class="camnote warn">Cameras not connected: Settings → GoPro cameras → Connect</span>`;
-    else if (!cams.length) html = `<span class="camnote warn">No GoPro found over USB: plug in each camera by USB-C and set USB Connection → GoPro Connect</span>`;
+    else if (!cams.length) html = wifi ? `<span class="camnote warn">No camera set up for WiFi: Settings → GoPro cameras → Set up cameras</span>`
+      : `<span class="camnote warn">No GoPro found over USB: plug in each camera by USB-C and set USB Connection → GoPro Connect</span>`;
     else html = cams.map((c) => { const x = cell(c);
       return `<span class="cam ${x.cls}" title="${esc(x.tip)}"><i></i><b>${esc(c.name)}</b><span>${esc(x.state)}</span><span class="mono">bat ${x.bat}</span><span class="mono">SD ${x.sd}</span></span>`; }).join("");
     const strip = $("camStrip");
@@ -1203,11 +1258,11 @@
       .map((x) => `${x.name} ${x.battery != null && x.battery < 20 ? "battery " + x.battery + "%" : "SD " + x.sd_free_gb + " GB"}`);
     const recN = on.filter((x) => x.encoding).length;
     const bats = on.map((x) => x.battery).filter((x) => x != null), sds = on.map((x) => x.sd_free_gb).filter((x) => x != null);
-    const info = ["USB", bats.length ? `min battery ${Math.min(...bats)}%` : "", sds.length ? `SD ≥${Math.min(...sds).toFixed(0)} GB` : ""].filter(Boolean).join(" · ");
+    const info = [wifi ? "WiFi" : "USB", bats.length ? `min battery ${Math.min(...bats)}%` : "", sds.length ? `SD ≥${Math.min(...sds).toFixed(0)} GB` : ""].filter(Boolean).join(" · ");
     if (!cfg.enabled) tile("stCam", "", "Off", "trials without video");
-    else if (g.action) tile("stCam", "warn", g.action === "disconnect" ? "Disconnecting…" : "Connecting…", "USB");
+    else if (g.action) tile("stCam", "warn", g.action === "disconnect" ? "Disconnecting…" : "Connecting…", wifi ? "WiFi" : "USB");
     else if (!g.connected) tile("stCam", "warn", "Not connected", "Settings → GoPro cameras → Connect");
-    else if (!cams.length) tile("stCam", "bad", "None found", "plug in USB-C (GoPro Connect)");
+    else if (!cams.length) tile("stCam", "bad", "None found", wifi ? "set up the cameras for WiFi" : "plug in USB-C (GoPro Connect)");
     else if (off.length) tile("stCam", "bad", `${on.length} / ${cams.length} on`, `offline: ${off.join(", ")}`);
     else if (recN) tile("stCam", "ok live", `${recN} REC`, info);
     else if (low.length) tile("stCam", "warn", `${on.length} connected`, low.join(" · "));
@@ -1753,22 +1808,33 @@
         still_max_deg: +dev.toFixed(2), gyro_rms_dps: null, angle_to_ref_deg: +(2 * Math.acos(Math.min(1, Math.abs(rel[0]))) * D).toFixed(2),
         tilt_to_ref_deg: +angDeg(upInSensor(q), upInSensor(qr)).toFixed(2), heading_to_ref_deg: +rpy(off)[2].toFixed(2), q_world_offset: off.map((v) => +v.toFixed(6)) };
     }
-    out.ok = ns.every((n) => out.imus[n].still_max_deg < 1.5 && out.imus[n].tilt_to_ref_deg < 3);
+    // Only a jig that moved fails the capture. The pods are taken as placed well (user, 2026-12-12: "when jig calibrating,
+    // assume I've placed them all well"): tilt vs ref is recorded as information and removed by the offset. Until then
+    // tilt >= 3 deg failed it; S2 read 5.5-6.9 deg in every slot (2026-12-11), the BNO08x game rotation vector alone may
+    // differ by 1.5 deg per chip (BNO080 datasheet, Figure 6-12, static non-heading error).
+    out.ok = ns.every((n) => out.imus[n].still_max_deg < 1.5);
+    out.ok_rule = "every IMU moved < 1.5 deg during the capture (tilt vs ref not checked: pods taken as placed well)";
     renderJig(out);
     const w = who();
-    if (await tryApi("/api/info", { ...w, kind: "jig_alignment", data: out })) {
+    // the raw samples go to data/<date>/<subject>/jig_captures/ (server strips them from jig_alignment.json)
+    const samples = Object.fromEntries(ns.map((n) => [n, c.samples[n].map((q) => q.map((v) => +v.toFixed(6)))]));
+    if (await tryApi("/api/info", { ...w, kind: "jig_alignment", data: { ...out, samples } })) {
       JIG = out;                                    // the next still hold uses this alignment
       setJigOff();                                  // and the IMU cards show the boards in the aligned frame from now on
       toast(`Jig alignment saved (${ns.length} IMUs) · data/${dateId(w.date)}/${w.subject}/jig_alignment.json`, !out.ok);
       markFlow("cal-jig", true);
     }
   }
+  // A capture saved before 2026-12-12 may have ok=false for tilt alone: judged again by the moved rule only.
+  function jigOk(o) {
+    return !!o && (o.imus && Object.keys(o.imus).length ? Object.values(o.imus).every((r) => r.still_max_deg == null || r.still_max_deg < 1.5) : !!o.ok);
+  }
   let JIG_O = null;
   function jigPill(o) {
     JIG_O = o || null;
     const p = $("jigPill"), lost = !!o && CAL_JIGLOST.length > 0, redo = lost && (S && S.spine_cal_jig_lost || {}).stage === "in_cal";
-    p.textContent = !o ? "NOT DONE" : lost ? `${redo ? "REDO · " : ""}${CAL_JIGLOST.join(", ")} RESTARTED` : o.ok ? "OK " + new Date(o.when).toTimeString().slice(0, 5) : "CHECK";
-    p.className = "pill " + (!o ? "" : redo ? "bad" : lost ? "warn" : o.ok ? "ok" : "warn");
+    p.textContent = !o ? "NOT DONE" : lost ? `${redo ? "REDO · " : ""}${CAL_JIGLOST.join(", ")} RESTARTED` : jigOk(o) ? "OK " + new Date(o.when).toTimeString().slice(0, 5) : "CHECK";
+    p.className = "pill " + (!o ? "" : redo ? "bad" : lost ? "warn" : jigOk(o) ? "ok" : "warn");
   }
   function renderJig(o) {
     jigPill(o);
@@ -1776,20 +1842,20 @@
     const rows = Object.entries(o.imus || {}).map(([n, r]) => `<tr><td><b>${esc(n)}</b>${n === o.reference ? ' <span class="hint">ref</span>' : ""}</td>` +
       `<td class="mono">${r.q_mean.map((v) => v.toFixed(4)).join(", ")}</td>` +
       `<td class="mono">${r.roll_deg.toFixed(1)} / ${r.pitch_deg.toFixed(1)} / ${r.yaw_deg.toFixed(1)}</td>` +
-      `<td class="mono ${lvl(r.tilt_to_ref_deg, 2, 5)}">${r.tilt_to_ref_deg.toFixed(2)}°</td>` +
+      `<td class="mono">${r.tilt_to_ref_deg.toFixed(2)}°</td>` +
       `<td class="mono">${r.heading_to_ref_deg.toFixed(1)}°</td>` +
       `<td class="mono ${lvl(r.still_max_deg, 0.5, 1.5)}">${r.still_max_deg.toFixed(2)}°</td></tr>`).join("");
     $("jigRes").innerHTML = `<table><thead><tr><th>IMU</th><th>q mean (w, x, y, z)</th><th>roll / pitch / yaw</th>` +
-      `<th title="Angle between the two IMUs' gravity directions: should be ~0 in the jig">tilt vs ref</th>` +
+      `<th title="Angle between the two IMUs' gravity directions in the jig. Information only: the pods are taken as placed well and the jig offset removes it">tilt vs ref</th>` +
       `<th title="Heading offset of this IMU's world frame (game RV: set at IMU start)">heading vs ref</th>` +
       `<th title="Largest deviation from the mean during the capture">moved</th></tr></thead><tbody>${rows}</tbody></table>` +
       `<p class="cap">${new Date(o.when).toLocaleString()} · game rotation vector · ${o.seconds} s` +
-      (o.ok ? "" : ' · <span class="warn">tilt ≥ 3° or the jig moved: check the boards sit flat, capture again</span>') + "</p>";
+      (jigOk(o) ? "" : ' · <span class="warn">the jig moved during the capture (≥ 1.5°): keep it still and capture again</span>') + "</p>";
   }
 
   // ---------------- 3b / 3c · still hold and forward bend (same maths as the Spine view) ----------------
   // cal = {q0: {imu: quaternion}, B: body axes quaternion, map: {segment: imu}, when, height_cm}; the server keeps it
-  let CAL = null, calSecs = LS.get("calSecs", 10);
+  let CAL = null, POSTURE = null, calSecs = LS.get("calSecs", 10);
   for (const b of $("calSecs").querySelectorAll("button")) {
     b.classList.toggle("on", +b.dataset.s === calSecs);
     b.onclick = () => { calSecs = +b.dataset.s; LS.set("calSecs", calSecs); for (const x of $("calSecs").querySelectorAll("button")) x.classList.toggle("on", x === b); };
@@ -1813,20 +1879,20 @@
     const w = who();
     const j = await api("/api/spine_cal/select", { date: w.date, subject: w.subject }).catch(() => null);
     if (!j) return;
-    CAL = j.cal || {}; CAL_STALE = j.stale || [];
+    CAL = j.cal || {}; CAL_STALE = j.stale || []; POSTURE = j.posture_set || null;
     renderCal(); loadCalSources();
   }
   async function readSpineCal() {                   // the active calibration, without changing whose it is
     const j = await api("/api/spine_cal").catch(() => null);
     if (!j) return;
-    CAL = j.cal || {}; CAL_STALE = j.stale || [];
+    CAL = j.cal || {}; CAL_STALE = j.stale || []; POSTURE = j.posture_set || null;
     renderCal();
   }
   async function saveSpineCal(patch) {
     const base = (await api("/api/spine_cal").catch(() => ({ cal: {} }))).cal || {};
     const j = await tryApi("/api/spine_cal", { ...base, ...patch });
     if (j) {
-      CAL = j.cal; renderCal();
+      CAL = j.cal; POSTURE = j.posture_set || POSTURE; renderCal();
       if (fr.contentWindow && fr.dataset.on === "1") fr.contentWindow.postMessage({ type: "spinecal", cal: CAL }, location.origin);
     }
   }
@@ -1857,10 +1923,40 @@
       : "No jig alignment was used: the IMUs' headings are not aligned (do 3a first, then the still hold).";
     $("calAlign").className = "cap " + (c.q0 && !c.align ? "warn" : "");
     markFlow("cal-still", still); markFlow("cal-bend", bend);
+    renderPosture();
     const h = $("spineHint");
     h.textContent = stale ? "jig alignment lost: IMU restarted" : CAL_STALE.length ? "IMU restarted: 3 s still stand"
       : bend ? "calibrated" : still ? "forward bend missing" : "not calibrated";
     h.className = "hint " + (bend && !CAL_STALE.length ? "" : "warn");
+  }
+  // Individual posture (host/posture_set.py, user 2026-12-11): the kept jig + still hold + forward bend set and the
+  // standing posture from it. The table always has its rows ("–" until a set is kept), so nothing moves when it fills.
+  const POSTURE_ROWS = [["T1", "T7"], ["T7", "T12"], ["T12", "L3"], ["L3", "L5"], ["L5", "S2"]];
+  function renderPosture() {
+    const el = $("postureCard");
+    if (!el) return;
+    const ps = POSTURE || {}, cur = ps.current, cand = ps.candidate, po = (cur && cur.posture) || {};
+    const short = (rel) => (rel || "").split("/").pop().replace(/^.*?_(\w+_trial\d+)$/, "$1");
+    const f = (v) => (typeof v === "number" ? (v >= 0 ? "" : "−") + Math.abs(v).toFixed(1) + "°" : "–");
+    $("posturePill").textContent = cur ? "KEPT " + new Date(cur.kept).toTimeString().slice(0, 5) : "NONE";
+    $("posturePill").className = "pill " + (cur ? "ok" : "");
+    $("postureSrc").textContent = cur ? `Jig ${cur.jig_when ? new Date(cur.jig_when).toTimeString().slice(0, 5) : "?"} · still hold ${short(cur.still)} · forward bend ${short(cur.bend)}` +
+      ` · saved in ${cur.static_dir || "static"}/`
+      : "No set kept yet: jig alignment, then still hold and forward bend with no IMU restart in between.";
+    const pr = Object.fromEntries((po.pairs || []).map((r) => [r.up + "-" + r.lo, r]));
+    $("postureRows").innerHTML = POSTURE_ROWS.map(([u, l]) => { const r = pr[u + "-" + l] || {};
+      return `<tr><td><b>${u}–${l}</b></td><td class="mono">${f(r.flex_deg)}</td><td class="mono">${f(r.lat_deg)}</td><td class="mono">${f(r.axial_deg)}</td></tr>`; }).join("") +
+      `<tr><td><b>Kyphosis</b> <span class="hint">T1–T12</span></td><td class="mono">${f(po.kyphosis_deg)}</td><td></td><td></td></tr>` +
+      `<tr><td><b>Lordosis</b> <span class="hint">T12–S2</span></td><td class="mono">${f(po.lordosis_deg)}</td><td></td><td></td></tr>`;
+    // the newest attempt, when it is not the kept one: why it was not kept (one line, always there)
+    // the newest attempt, when it is not the kept one: why it is not used (one line, always there)
+    const fails = cand && !cand.valid ? (cand.checks || []).filter((c) => !c.ok).map((c) => c.text) : [];
+    const newer = cand && !cand.is_kept;
+    const what = cand ? `Newest still hold ${short(cand.still)}${cand.bend ? " / bend " + short(cand.bend) : ""}` : "";
+    const n = $("postureCand");
+    n.textContent = !newer ? "\u00a0" : fails.length ? `${what} not kept: ${fails.join("; ")}.`
+      : cur ? `${what} also passed, not used: the first complete set stays.` : "\u00a0";
+    n.className = "cap " + (newer && fails.length && !(fails.length === 1 && !cand.bend) ? "warn" : "");
   }
   // 3b / 3c from saved recordings (the default): the participant's Static and flexion trials
   async function loadCalSources() {
@@ -1886,7 +1982,7 @@
       out.innerHTML = `<span class="warn">${esc(rel.split("/").pop())} was saved but not used: ${esc(j.failed)}</span>`;
       return;
     }
-    CAL = j.cal; CAL_STALE = j.stale || []; renderCal();
+    CAL = j.cal; CAL_STALE = j.stale || []; POSTURE = j.posture_set || POSTURE; renderCal();
     if (fr.contentWindow && fr.dataset.on === "1") fr.contentWindow.postMessage({ type: "spinecal", cal: CAL }, location.origin);
     const r = j.result;
     out.innerHTML = kind === "still"
@@ -2028,7 +2124,7 @@
     const j = await api("/api/spine_cal/rezero_now", {}).catch((e) => ({ failed: e.message }));
     rezeroBusy = false;
     if (j.failed) { toast("Heading not restored: " + j.failed, true); renderHeading(); return; }
-    CAL = j.cal; CAL_STALE = j.stale || []; renderCal();
+    CAL = j.cal; CAL_STALE = j.stale || []; POSTURE = j.posture_set || POSTURE; renderCal();
     if (fr.contentWindow && fr.dataset.on === "1") fr.contentWindow.postMessage({ type: "spinecal", cal: CAL }, location.origin);
     renderHeading(); renderRecRezero();
   }

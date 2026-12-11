@@ -773,7 +773,7 @@ body[data-route="record"] .recmain .rzrow { grid-column: 1 / -1; }
 .camstrip:empty { display: none; }
 .cam, .camrow { display: inline-flex; align-items: center; gap: 8px; padding: 5px 10px; border-radius: 8px;
   background: var(--surface-2); font-size: 12px; color: var(--text-3); min-width: 0; }
-.cam b, .camrow b { color: var(--text); font-weight: 600; }
+.cam b, .camrow b { color: var(--text); font-weight: 600; white-space: nowrap; }
 .cam i, .camrow i { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); flex: none; }
 .cam.ok i, .camrow.ok i { background: var(--ok); }
 .cam.busy i, .camrow.busy i, .cam.warn i, .camrow.warn i { background: var(--warn); }
@@ -851,7 +851,7 @@ body.recording #setupGroup, body.recording #filesPanel { opacity: .4; pointer-ev
 .camstrip:empty { display: none; }
 .cam, .camrow { display: inline-flex; align-items: center; gap: 8px; padding: 5px 10px; border-radius: 8px;
   background: var(--surface-2); font-size: 12px; color: var(--text-3); min-width: 0; }
-.cam b, .camrow b { color: var(--text); font-weight: 600; }
+.cam b, .camrow b { color: var(--text); font-weight: 600; white-space: nowrap; }
 .cam i, .camrow i { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); flex: none; }
 .cam.ok i, .camrow.ok i { background: var(--ok); }
 .cam.busy i, .camrow.busy i, .cam.warn i, .camrow.warn i { background: var(--warn); }
@@ -1068,3 +1068,7 @@ body.imu-off #imuCard .switch:has(input:disabled) { opacity: .5; }
 .pod .podhead .metric.magm b { white-space: nowrap; }
 .pod .podhead .metric.magm { flex: 0 0 100%; flex-direction: row-reverse; justify-content: flex-start; align-items: baseline; gap: 8px; margin-left: 0; }
 .pod .podhead .metric.magm[hidden] { display: none; }
+
+/* WiFi password of the GoPro setup: a text field drawn as dots, not type=password, so password managers (Chrome,
+   1Password) do not treat the card as a login form and pop up over it (user, 2026-12-11) */
+input.masked { -webkit-text-security: disc; text-security: disc; }

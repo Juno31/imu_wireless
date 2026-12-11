@@ -37,8 +37,11 @@ from gopro import GoProRig                # noqa: E402
 from delsys import Trigno                  # noqa: E402
 import mvc                                # noqa: E402
 import participants                       # noqa: E402
+import posture_set                        # noqa: E402
 import recorder                           # noqa: E402
 import video_h264                         # noqa: E402
+import video_aligned                      # noqa: E402
+import session_sync                       # noqa: E402
 
 APP_VERSION = "1.0.0"
 STATIC = os.path.join(HERE, "static")
@@ -187,6 +190,17 @@ class App:
         # every download, so the copy is ready when the trial is opened.
         self.h264 = video_h264.Converter(lambda level, text, src="video": self.log(level, text, src))
         self.gopro.on_copied = self._video_copied
+        # Review: "Save aligned videos" = every camera cut to the same span of the IMU recording (video_aligned.py)
+        self.aligner = video_aligned.Aligner(lambda level, text, src="video": self.log(level, text, src))
+        # Data review: "Sync session" after the experiment = SD copies, camera videos, aligned videos (session_sync.py)
+        self.sync = session_sync.SessionSync(self)
+        # the WiFi setup adds cameras (certificate, credentials, address) by itself: keep them in settings.json
+        self.gopro.on_cfg = lambda c: None if getattr(self, "sim_gopro", False) else save_settings({"gopro": c})
+        # GoPros on this PC's Windows mobile hotspot (hotspot.py): its name and key become the cameras' network, and
+        # the GUI keeps it on (2026-12-11: it had switched itself off and the cameras no longer saw it)
+        if sys.platform == "win32":
+            import hotspot
+            self.gopro.hotspot = hotspot
         # Delsys Trigno EMG through the Trigno SDK (delsys.py): started after the GoPros and before the IMUs, stopped
         # after the IMUs. Settings in settings.json "delsys" (Settings drawer).
         self.emg = Trigno(lambda level, text, src="emg": self.log(level, text, src), s.get("delsys"))
@@ -274,6 +288,8 @@ class App:
             return
         if self.state in ("recording", "starting", "stopping") or (self.rec is not None and not self.rec.closed):
             raise RuntimeError("stop the recording first")
+        if self.sync.running:                     # its downloads and the video encoder would take WiFi and CPU
+            raise RuntimeError("the session data sync is running: wait for it to finish or cancel it in Data review")
         if self.dump or (self.sd_batch and self.sd_batch["running"]):
             raise RuntimeError("an SD download is running; wait for it to finish" +
                                (" or cancel it in Data review" if self.sd_batch and self.sd_batch["running"] else ""))
@@ -1220,6 +1236,8 @@ class App:
             raise RuntimeError("already recording")
         if self.mvc.active:
             raise RuntimeError("an MVC / RVC trial is running (step 5): wait for it to finish")
+        if self.sync.running:                     # its downloads and the video encoder would take WiFi and CPU
+            raise RuntimeError("the session data sync is running: wait for it to finish or cancel it in Data review")
         if self.dump or (self.sd_batch and self.sd_batch["running"]):
             raise RuntimeError("an SD download is running; wait for it to finish" +
                                (" or cancel it in Data review" if self.sd_batch and self.sd_batch["running"] else ""))
@@ -1574,6 +1592,7 @@ class App:
                     self.last_summary["emg_samples"] = r["samples"]
                     self.last_summary["emg_t0_window_ms"] = r["sync"]["emg_t0_window_ms"]
                     self.last_summary["emg_files"] = [f for f in r["files"].values() if f]
+                    self._emg_xlsx(rec.dir, r["files"].get("emg"))
                     if self.emg.stop_trigger:
                         rec.event("emg_stop_trigger", "the Trigno base stopped on its stop trigger", after_close=True)
             except Exception as e:  # noqa: BLE001
@@ -1597,6 +1616,26 @@ class App:
         if summ["missing"] and rec.sd_file and self.settings["auto_fill"] and self.board_reachable():
             threading.Thread(target=self._auto_fill, args=(rec.rel,), daemon=True).start()
         return {"ok": True, "summary": self.last_summary}
+
+    def _emg_xlsx(self, folder, name):
+        """Write <emg>.xlsx (the EMG with a "Raw EMG Signals" chart, emg_xlsx.py) next to the EMG CSV, off the
+        caller's thread, so Stop is not held up (0.2-0.3 s for 30 000-53 000 samples, measured 2026-12-11 in the
+        cloud container on recordings of S999). Never raises: a failure is a line in the log."""
+        if not name:
+            return
+
+        def run():
+            try:
+                import emg_xlsx
+                r = emg_xlsx.write(os.path.join(folder, name))
+                rel = os.path.relpath(folder, self.data_dir).replace(os.sep, "/")
+                if r.get("ok"):
+                    self.log("info", f"saved {rel}/{r['file']}: EMG with the Raw EMG Signals chart ({r['rows']} samples)", "emg")
+                else:
+                    self.log("warn", f"no {os.path.splitext(name)[0]}.xlsx for {rel}: {r.get('skipped')}", "emg")
+            except Exception as e:  # noqa: BLE001
+                self.log("warn", f"EMG Excel copy failed: {e}", "emg")
+        threading.Thread(target=run, daemon=True, name="emg-xlsx").start()
 
     def _mag_compare(self, folder, quiet=False):
         """Write mag_compare.json into a trial folder (mag_compare.py), off the caller's thread."""
@@ -2032,7 +2071,7 @@ class App:
                 "linktest": self.linktest.snapshot(),
                 "rate_hz": round(rate, 2), "pods": pods,
                 "expected_hz": round(1e6 / int(self.info.get("frame_us") or 10000), 1), "rec": rec, "dump": dump,
-                "last_dump": getattr(self, "last_dump", None), "sd_batch": self._sd_batch_state(), "stop_pending": self.stop_pending,
+                "last_dump": getattr(self, "last_dump", None), "sd_batch": self._sd_batch_state(), "session_sync": self.sync.snapshot(), "stop_pending": self.stop_pending,
                 "last_summary": self.last_summary, "data_dir": self.data_dir, "settings": self.settings,
                 "spine_cal_rev": self.spine_cal_rev, "spine_cal_stale": self.cal_stale(), "spine_cal_who": self.cal_who,
                 "spine_cal_jig_lost": self.cal_jig_lost(),
@@ -2147,6 +2186,7 @@ class App:
         d = recorder.subject_dir(self.data_dir, self.cal_who.get("date"), self.cal_who.get("subject")) if self.cal_who else None
         return {"ok": True, "rev": self.spine_cal_rev, "cal": self.spine_cal, "who": self.cal_who,
                 "jig_alignment": recorder.read_json(os.path.join(d, "jig_alignment.json")) if d else None,
+                "posture_set": posture_set.summary(posture_set.read(d)) if d else None,
                 "stale": self.cal_stale(), "jig_lost": self.cal_jig_lost()}
 
     @staticmethod
@@ -2220,7 +2260,31 @@ class App:
             os.makedirs(os.path.dirname(p), exist_ok=True)
             recorder.write_json(p, body)
         recorder.write_json(os.path.join(self.data_dir, "spine_cal_last.json"), body)
+        self._posture_set_update(body)
         return dict(self.cal_info(), cal=body)
+
+    def _posture_set_update(self, cal):
+        """Keep the participant's valid jig + still hold + forward bend set and the standing posture from it
+        (posture_set.py, user 2026-12-11). Never raises: a failure is a line in the log."""
+        try:
+            d = recorder.subject_dir(self.data_dir, self.cal_who.get("date"), self.cal_who.get("subject")) if self.cal_who else None
+            if not d:
+                return
+
+            def folder_of(rel):
+                try:
+                    return self._folder(rel)
+                except FileNotFoundError:
+                    return None
+            before = ((posture_set.read(d) or {}).get("current") or {}).get("kept")
+            doc = posture_set.update(d, cal, self._jig_file(), folder_of)
+            cur = (doc or {}).get("current") or {}
+            if cur.get("kept") and cur.get("kept") != before:
+                po = cur.get("posture") or {}
+                self.log("ok", f"calibration set kept for the standing posture, copied to {cur.get('static_dir')}/: "
+                               f"kyphosis {po.get('kyphosis_deg')} deg, lordosis {po.get('lordosis_deg')} deg")
+        except Exception as e:  # noqa: BLE001
+            self.log("warn", f"posture set not updated: {e}")
 
     def cal_from_recording(self, kind, rel):
         """Still hold (kind "still", from a Static trial) or body axes ("bend", from a flexion trial) taken from a
@@ -2776,6 +2840,8 @@ class App:
         rec = self.rec if self.rec is not None and not self.rec.closed else None
         fixed = []
         for root, _dirs, files in os.walk(d):
+            if root == d:                               # the kept calibration set's copies stay as they were saved
+                _dirs[:] = [x for x in _dirs if not x.startswith(posture_set.STATIC_DIR)]
             if "spine_cal.json" not in files or root == d:
                 continue
             p = os.path.join(root, "spine_cal.json")
@@ -3098,8 +3164,25 @@ class Handler(BaseHTTPRequestHandler):
                 if not getattr(APP, "sim_gopro", False):
                     save_settings({"gopro": c})
                 APP.log("info", "GoPro: " + ("on" if c["enabled"] else "off") + (", download after stop" if c["download"]
-                        else ", keep on SD card") + (", required" if c["require"] else ""), "user")
-                return self._json({"ok": True, "cfg": c})
+                        else ", keep on SD card") + (", required" if c["require"] else "")
+                        + (", over WiFi" if c["transport"] == "cohn" else ", over USB"), "user")
+                return self._json({"ok": True, "cfg": APP.gopro.public_cfg()})
+            if path == "/api/gopro/wifi":              # WiFi (COHN): "setup" every camera found over Bluetooth, or
+                if APP.state in ("recording", "starting", "stopping"):   # "forget" one camera's setup on this PC
+                    raise RuntimeError("stop the recording first")
+                if b.get("action") == "forget":
+                    APP.gopro.on_cfg(APP.gopro.cohn_forget(b.get("name")))
+                    return self._json({"ok": True})
+                if b.get("action") == "hotspot":       # the cameras' network follows this PC's hotspot again
+                    APP.gopro.on_cfg(APP.gopro.set_cfg({"cohn": {"source": "hotspot"}}))
+                    APP.log("info", "GoPro WiFi network: follow this PC's mobile hotspot", "user")
+                    return self._json({"ok": True})
+                if b.get("action") != "setup":
+                    raise ValueError("unknown action")
+                APP.gopro.cohn_setup(b.get("ssid"), b.get("password"), bool(b.get("renew")))
+                APP.gopro.on_cfg(APP.gopro.cfg)        # the network name
+                APP.log("info", f"GoPro WiFi setup for '{APP.gopro.cfg['cohn']['ssid']}'", "user")
+                return self._json({"ok": True})
             if path == "/api/emg":                     # Settings drawer: Record EMG / Require / SDK host / sensor names
                 if APP.state in ("recording", "starting", "stopping"):
                     raise RuntimeError("stop the recording first")
@@ -3121,6 +3204,8 @@ class Handler(BaseHTTPRequestHandler):
                             f"({'fixed, resampled' if c['rate_mode'] == 'fixed' else 'native'})", "emg")
                 return self._json({"ok": True, "cfg": c})
             if path == "/api/mvc/start":               # step 5: one cued EMG-only repetition
+                if APP.sync.running:
+                    raise RuntimeError("the session data sync is running: wait for it to finish or cancel it in Data review")
                 return self._json(APP.mvc.start(b))
             if path == "/api/mvc/stop":                # manual rep: stop and keep
                 return self._json(APP.mvc.stop())
@@ -3189,6 +3274,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/gopro/action":            # "connect" / "disconnect" / "settings"
                 if APP.state in ("recording", "starting", "stopping"):
                     raise RuntimeError("stop the recording first")
+                if APP.sync.running and b.get("action") != "connect":
+                    raise RuntimeError("the session data sync is copying videos: wait for it or cancel it in Data review")
                 APP.gopro.request(str(b.get("action", "")))
                 return self._json({"ok": True})
             if path == "/api/gopro/fetch":             # Review: copy a trial's video from the camera's SD card
@@ -3208,6 +3295,17 @@ class Handler(BaseHTTPRequestHandler):
                                 "when": time.strftime("%Y-%m-%d %H:%M:%S")}
                 recorder.write_json(os.path.join(d, "sync.json"), cur)
                 return self._json({"ok": True})
+            if path == "/api/video/aligned":           # Review: aligned copies of the trial's videos (video/aligned/)
+                folder = APP._folder(b.get("rel"))
+                if b.get("action") == "start":
+                    import review_data
+                    d = review_data.load(folder, APP.data_dir)
+                    if not d.get("video") or not d["video"].get("cams"):
+                        raise ValueError("no camera video in this recording")
+                    t = (d.get("imu") or {}).get("t") or []
+                    return self._json({"ok": True, "job": APP.aligner.start(
+                        folder, {"cams": d["video"]["cams"], "imu_end_s": t[-1] if len(t) else None})})
+                return self._json({"ok": True, "job": APP.aligner.state(folder)})
             if path == "/api/video/h264":              # Review: the browser cannot decode a video; make H.264 copies
                 return self._json({"ok": True, "files": APP.video_h264(b.get("rel"), b.get("files"))})
             if path == "/api/gopro/video":             # resolution / frame rate / lens / HyperSmooth for all cameras
@@ -3217,6 +3315,10 @@ class Handler(BaseHTTPRequestHandler):
                 if not getattr(APP, "sim_gopro", False):
                     save_settings({"gopro": c})
                 return self._json({"ok": True})
+            if path == "/api/session_sync":            # after the experiment: SD copies, videos, aligned videos
+                return self._json(APP.sync.start(b.get("date"), b.get("subject")))
+            if path == "/api/session_sync/cancel":
+                return self._json(APP.sync.cancel())
             if path == "/api/fetch_sd_all":            # every SD copy of one session (date + subject)
                 return self._json(APP.fetch_sd_all(b.get("date"), b.get("subject")))
             if path == "/api/fetch_sd_all/cancel":
@@ -3254,6 +3356,14 @@ class Handler(BaseHTTPRequestHandler):
                 os.makedirs(d, exist_ok=True)
                 data = dict(b.get("data") or {}, saved=time.strftime("%Y-%m-%d %H:%M:%S"))
                 if kind == "jig_alignment":
+                    # Every capture is kept with its raw samples in jig_captures/ (posture_set.py: the jig "recording");
+                    # jig_alignment.json (copied into every trial) gets the averages only.
+                    samples = data.pop("samples", None)
+                    if samples:
+                        cap = os.path.join(d, "jig_captures", "jig_" + time.strftime("%Y%m%d_%H%M%S") + ".json")
+                        os.makedirs(os.path.dirname(cap), exist_ok=True)
+                        data["capture_file"] = os.path.relpath(cap, d).replace(os.sep, "/")
+                        recorder.write_json(cap, dict(data, samples=samples))
                     recorder.write_json(os.path.join(d, kind + ".json"), data)
                     APP.log("ok", f"saved {kind}.json for {os.path.relpath(d, APP.data_dir)}")
                     return self._json({"ok": True})
@@ -3313,8 +3423,13 @@ def main():
     ap.add_argument("--sim-jig", action="store_true", help="simulator: IMUs sit in a jig; with extras on it rests on its 6 faces")
     ap.add_argument("--sim-gopro", type=int, default=0, metavar="N",
                     help="also N simulated GoPros (sim_gopro.py) instead of cameras on USB")
+    ap.add_argument("--sim-gopro-wifi", action="store_true",
+                    help="the simulated GoPros are WiFi (COHN) cameras, not set up yet: Settings > GoPro cameras > "
+                         "Set up cameras, any network name, password 'simwifi'")
     ap.add_argument("--sim-gopro-mp4", default="", metavar="FILE", help="simulated GoPros record this MP4 (player tests)")
     ap.add_argument("--sim-delsys", action="store_true", help="also a simulated Trigno SDK server (sim_delsys.py)")
+    ap.add_argument("--sim-emg-sensors", type=int, default=4, metavar="N",
+                    help="simulated Trigno base: sensors paired in slots 1..N (default 4)")
     ap.add_argument("--sim-dongle", action="store_true", help="simulator: look like the USB dongle (ESP-NOW link)")
     ap.add_argument("--sim-fault", default="", help="simulator faults, e.g. imu:T7,busB,rx (see sim_board.py)")
     a = ap.parse_args()
@@ -3329,17 +3444,25 @@ def main():
     if a.sim_gopro:                                  # not saved: the real cameras' settings stay as they were
         import sim_gopro
         APP.sim_gopro = True
-        addrs = []
+        addrs, sims = [], []
         for _ in range(a.sim_gopro):
-            cam, addr, _srv = sim_gopro.start_background()
+            cam, addr, _srv = sim_gopro.start_background(cohn=a.sim_gopro_wifi)
             cam.mp4 = os.path.abspath(a.sim_gopro_mp4) if a.sim_gopro_mp4 else None
             addrs.append(addr)
-        APP.gopro.cfg.update(enabled=True, manual_ips=addrs)
-        APP.gopro.request("connect")
+            sims.append((cam, addr))
+        if a.sim_gopro_wifi:                         # the real cameras' WiFi setup is neither shown nor changed
+            APP.gopro.cfg.update(enabled=True, transport="cohn", auto=True,
+                                 cohn={"ssid": "", "cams": {}, "password": "", "source": ""})
+            APP.gopro.cohn_ble = sim_gopro.SimBle(sims)
+            import hotspot                           # a simulated hotspot: off, key "simwifi" like the sim cameras
+            APP.gopro.hotspot = hotspot.SimHotspot()
+        else:
+            APP.gopro.cfg.update(enabled=True, transport="usb", manual_ips=addrs)
+            APP.gopro.request("connect")
     if a.sim_delsys:                                 # not saved: the real SDK host setting stays as it was
         import sim_delsys
         APP.sim_delsys = True
-        sim = sim_delsys.start_background()
+        sim = sim_delsys.start_background(paired=tuple(range(1, max(1, min(16, a.sim_emg_sensors)) + 1)))
         APP.emg.ports = sim.ports
         APP.emg.cfg.update(enabled=True, host="127.0.0.1")
         import random
@@ -3362,6 +3485,9 @@ def main():
             print(e)
     elif APP.emg.cfg.get("enabled"):                 # Record EMG on: connect (and start the TCU) with the GUI
         APP.emg_autoconnect()
+    g = APP.gopro.cfg                                # GoPros over WiFi, "Connect automatically" on: connect with the GUI
+    if g.get("enabled") and g.get("transport") == "cohn" and g.get("auto"):   # (user, 2026-12-11)
+        APP.gopro.request("connect")
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
     srv.daemon_threads = True
     print(f"IMU Wireless {APP_VERSION}: {url}  (data: {APP.data_dir})")

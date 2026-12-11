@@ -415,6 +415,18 @@
         </details>
       </section>
       </div>
+      <section class="card stepcard postcard" id="postureCard">
+        <h2>Individual posture <span class="hint">&nbsp;from the kept set: jig + still hold + forward bend</span><span class="pill" id="posturePill">NONE</span></h2>
+        <p class="cap" id="postureSrc"></p>
+        <div class="restable"><table><thead><tr><th>Upper – lower</th>
+          <th title="Flexion of the upper sensor relative to the lower one, + = forward, in the lower segment's body axes; 0 = parallel as in the jig">flexion</th>
+          <th title="+ = to the left">lateral bend</th><th title="+ = to the left; includes any turn of a housing on the skin">axial rotation</th></tr></thead>
+          <tbody id="postureRows"></tbody></table></div>
+        <p class="cap" id="postureCand">&nbsp;</p>
+        <p class="cap">Standing posture of the still hold, angles between the sensor housings (not vertebrae). Kept only when the jig passed,
+          no IMU restarted between the jig and the still hold or during the recordings, and the bend had ≤ 25° twist. The first complete set
+          is kept and copied to data/&lt;date&gt;/&lt;subject&gt;/static/ (both recordings, jig capture, posture); later attempts never replace it.</p>
+      </section>
       <div class="slot" data-slot="imu"></div>
     </section>
     <section class="calgroup" aria-label="EMG calibration">
@@ -460,7 +472,7 @@
           <div class="takepath mono" id="takePath" title="Where the next trial is saved"></div>
           <p class="cap mono" id="stSdLine"></p>
           <div class="rzrow imu-only" id="recRezero"><span class="cap rzmsg" id="recRezeroMsg"></span></div>
-          <div class="camstrip" id="camStrip" title="GoPro cameras over USB: started before and stopped after each trial (Settings → GoPro cameras)"></div>
+          <div class="camstrip" id="camStrip" title="GoPro cameras (USB or WiFi): started before and stopped after each trial (Settings → GoPro cameras)"></div>
         </div>
       </div>
     </section>
@@ -613,6 +625,9 @@
   <section class="card" id="goproCard">
     <h2>GoPro cameras <span class="hint" id="gpHint">USB-C · GoPro Connect</span></h2>
     <div class="row">
+      <span class="seg" id="gpLink" role="group" aria-label="How the GUI reaches the cameras" title="USB cable: each camera on a USB-C cable to this PC. WiFi (COHN): the cameras join one WiFi network (a router) and are reached through it; set up once below, over Bluetooth"><button data-t="usb">USB cable</button><button data-t="cohn">WiFi (COHN)</button></span>
+    </div>
+    <div class="row">
       <label class="switch"><input type="checkbox" id="gpEnabled"><span></span> Record video</label>
       <label class="switch" title="Copy each trial's video into &lt;trial&gt;/video/ after Stop (off: the videos stay on the SD cards)"><input type="checkbox" id="gpDownload"><span></span> Download after stop</label>
     </div>
@@ -620,10 +635,32 @@
       <label class="switch" title="Refuse to start the recording if any camera fails to start"><input type="checkbox" id="gpRequire"><span></span> Require all cameras</label>
     </div>
     <div class="row">
-      <button class="btn small" id="btnGpRescan" title="Look for cameras on USB and connect (cameras are not connected until you press this)">Connect</button>
+      <button class="btn small" id="btnGpRescan" title="Connect the cameras: on USB, every camera on a cable; on WiFi, the cameras set up below (nothing connects until you press this)">Connect</button>
       <button class="btn small ghost" id="btnGpDisconnect" title="Disconnect every camera">Disconnect</button>
     </div>
     <div class="camlist" id="gpList"></div>
+    <div id="gpWifi" hidden>
+      <h3 class="gpsub">WiFi setup <span class="hint">once per camera and network · over Bluetooth</span></h3>
+      <div class="grid2">
+        <label class="f-host" title="Name (SSID) of the WiFi network the cameras join. Use a 5 GHz network: the IMU radio uses 2.4 GHz">Network<input id="gpSsid" class="mono" type="text" name="gp-wifi-network" autocomplete="off" spellcheck="false" placeholder="SSID" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></label>
+        <label class="f-host" title="Sent to the cameras over Bluetooth and saved on this PC (settings.json) once a camera joined with it; empty = the saved key">WiFi key<input id="gpPass" class="mono masked" type="text" name="gp-wifi-key" autocomplete="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></label>
+      </div>
+      <div class="camrow" id="gpHotspot" style="margin: 8px 0"><i></i><b>Hotspot</b><span id="gpHotspotText">—</span><button class="btn small ghost" id="btnGpHotspot" style="display: none; margin-left: auto" title="Use this PC's Windows mobile hotspot as the cameras' network again (name and key read from Windows)">Use hotspot</button></div>
+      <div class="row wrap">
+        <label class="switch" title="With the GUI's start and every minute while a set-up camera does not answer: look for cameras over Bluetooth and join each one that is not reachable over WiFi to the saved network (never during a recording)"><input type="checkbox" id="gpAuto"><span></span> Connect automatically</label>
+      </div>
+      <div class="row wrap">
+        <button class="btn small" id="btnGpSetup" title="Find every switched-on camera over Bluetooth, join it to this network and keep its certificate and credentials on this PC">Set up cameras</button>
+        <label class="switch" title="Make new certificates on the cameras (only when a camera's certificate is lost or broken; its old one stops working)"><input type="checkbox" id="gpRenew"><span></span> New certificates</label>
+      </div>
+      <div class="camlist" id="gpSetupList"></div>
+      <p class="note">Before the setup: cameras on and near this PC; a camera that was never connected to this PC in
+        pairing mode (Connections → Connect Device → Quik App). The cameras remember the network after a restart, so
+        the setup is needed again only for a new network or a new camera. Over WiFi the cameras run on their batteries.
+        With this PC's mobile hotspot the GUI takes the network name and key from Windows, keeps the hotspot on
+        (Windows' power saving would turn it off 5 min after the last device) and, with Connect automatically,
+        joins cameras over Bluetooth by itself.</p>
+    </div>
     <h3 class="gpsub">Video settings <span class="hint">same on all cameras · kept and re-applied when a camera connects</span></h3>
     <div class="grid2" id="gpVideo"></div>
     <div class="row">
@@ -631,7 +668,7 @@
       <button class="btn small ghost" id="btnGpRead" title="Read the current settings from the cameras">Read from cameras</button>
     </div>
     <p class="note" id="gpVideoNote"></p>
-    <p class="note">On each camera: Preferences → Connections → USB Connection → GoPro Connect, and Auto Power Down → Never
+    <p class="note" id="gpUsbNote">On each camera: Preferences → Connections → USB Connection → GoPro Connect, and Auto Power Down → Never
       (a camera cannot be woken over USB). The cameras start before the IMUs and stop after them; events.csv has each
       camera's start / stop times with the IMU frame. Not in six-face jig trials.</p>
   </section>

@@ -163,12 +163,22 @@ most drastic. Wiring: second drawing in `hardware/wiring.html`.
 **XIAO ESP32-S3:** Boards Manager **esp32 by Espressif** (tested 3.3.5), board *XIAO_ESP32S3*, *USB CDC On Boot: Enabled*.
 
 1. Copy `firmware/esp32_wifi_bridge/wifi_config.example.h` to `wifi_config.h` (same folder) and enter your WiFi name and
-   password. `wifi_config.h` is not committed.
+   password. `wifi_config.h` is not committed. Bridge **1.3** takes up to three networks (`WIFI_SSID` / `WIFI_PASS`,
+   `WIFI_SSID2` / `WIFI_PASS2`, `WIFI_SSID3` / `WIFI_PASS3`), for example the lab router and the laptop's hotspot.
 2. Upload `firmware/esp32_wifi_bridge/esp32_wifi_bridge.ino`.
 
-Without `wifi_config.h`, or when that network is not found within 15 s, the bridge makes its **own network**
-`IMU-WIFI-xxxx` (password `imu12345`). Join it from the PC and connect to **192.168.4.1**. This works anywhere and
-needs no router.
+At start the bridge scans once and joins the first listed network that is on the air (15 s to join each). When none
+is heard or joined, or without `wifi_config.h`, it makes its **own network** `IMU-WIFI-xxxx` (password `imu12345`).
+Join it from the PC and connect to **192.168.4.1**. This works anywhere and needs no router. The choice is made only
+at start: a network that comes up later (the hotspot switched on after the body module) is used after a bridge
+restart (board card, or power off and on). Hidden networks are not found by the scan.
+
+**Laptop hotspot.** The PC's Windows mobile hotspot works as one of the listed networks (Settings → Network &
+internet → Mobile hotspot, **Band 2.4 GHz**: the ESP32-S3 has no 5 GHz radio). The PC stays on its own WiFi for the
+internet, and the bridge and the GoPros (WiFi / COHN) are on the hotspot together. The hotspot gives addresses in
+192.168.137.x; the bridge's address shows in the GUI's list of bridges (UDP 3334 broadcast) and in Windows under
+Mobile hotspot → Devices. With the bridge on the hotspot the ESP-NOW radio is on the hotspot's channel, which Windows
+chooses; the dongle finds it by its channel scan.
 
 With arduino-cli:
 ```
@@ -253,9 +263,10 @@ jig (`host/spinecal.py`, `server.py` *heading check*, `tests/test_rezero.py`):
 A second XIAO (ESP32-C3) on a USB port of the PC talks to the bridge over ESP-NOW, Espressif's direct radio protocol
 on the 2.4 GHz WiFi channels. Neither board joins a network, and the PC's WiFi is not involved.
 
-1. Bridge: upload `firmware/esp32_wifi_bridge` **1.2** to the XIAO ESP32-S3 (same sketch as for WiFi; nothing to set).
+1. Bridge: upload `firmware/esp32_wifi_bridge` **1.2 or later** to the XIAO ESP32-S3 (same sketch as for WiFi; nothing to set).
    Leave `wifi_config.h` out, so the bridge makes its own network on `AP_CHANNEL` (6) and the radio stays on that
-   channel. (With `wifi_config.h` it follows the router's channel, and loses the dongle while it looks for the router.)
+   channel. (With `wifi_config.h` it follows the router's or the hotspot's channel, and loses the dongle while it looks
+   for that network again after losing it.)
 2. Dongle: board *XIAO_ESP32C3*, *USB CDC On Boot: Enabled* (the default), upload `firmware/esp32_espnow_dongle`:
    ```
    arduino-cli compile --upload -p COM7 --fqbn esp32:esp32:XIAO_ESP32C3 firmware/esp32_espnow_dongle
@@ -282,6 +293,9 @@ What is different from WiFi:
   than over WiFi. A faster rate (*Radio rate* in the GUI, kept in the dongle, used by both ends) shortens every packet
   on the air at the cost of range. Which rate suits the lab is what the link test is for.
 - Not encrypted and not authenticated, like the TCP port: any dongle in range can connect to a bridge.
+- **WiFi and dongle at once:** the bridge sends to the link the GUI last sent a command on. A dongle that is plugged in
+  but not opened in the GUI no longer takes the data from a WiFi connection (bridge 1.3; with 1.2 it did, every few
+  seconds, which the GUI showed as *no data for 4 s* and a reconnect).
 - If the radio link drops, the dongle stays connected to the PC, the GUI shows *No radio*, the board keeps recording
   to SD, and the dongle reconnects by itself.
 

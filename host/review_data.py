@@ -144,13 +144,55 @@ def _imu(folder):
 
 
 def _video_brief(d):
-    """None (no GoPro in this trial) or {cams, mp4} for the recordings list."""
-    vj = _json(os.path.join(d, "video", "video.json"))
+    """None (no GoPro in this trial) or {cams, mp4, missing, aligned} for the recordings list (video_status)."""
+    st = video_status(d)
+    if st is None:
+        return None
+    mp4 = [f for f in os.listdir(os.path.join(d, "video")) if f.lower().endswith(".mp4")]
+    return {"cams": len(st["cams"]), "mp4": len(mp4), "missing": st["missing"], "aligned": st["aligned"]}
+
+
+def _cam_files(name, names):
+    return sorted(f for f in names if re.search(rf"_{re.escape(name)}(_ch\d\d)?\.mp4$", f, re.I))
+
+
+def video_status(d):
+    """Which of the trial's camera videos are in <trial>/video/, and whether the aligned copies are up to date.
+    None (no GoPro in this trial) or {cams: names that recorded, have: names whose video is complete in the folder,
+    missing: the others, aligned: "done" | "stale" | "none"}. A camera's video is complete when every file that
+    video.json lists for it (all chapters) is in the folder; without such a list (trials from before the SD paths
+    were noted, or a failed download), when any file of it is there. aligned "stale": video/aligned/aligned.json
+    is older than a source video or an offset (sync.json, sync_tap.json), or misses a camera, or a file is gone."""
+    vd = os.path.join(d, "video")
+    vj = _json(os.path.join(vd, "video.json"))
     if not vj:
         return None
-    cams = [n for n, r in (vj.get("start") or {}).items() if r.get("ok")]
-    mp4 = [f for f in os.listdir(os.path.join(d, "video")) if f.lower().endswith(".mp4")]
-    return {"cams": len(cams), "mp4": len(mp4)}
+    cams = sorted(n for n, r in (vj.get("start") or {}).items() if r.get("ok"))
+    try:
+        names = os.listdir(vd)
+    except OSError:
+        names = []
+    have, src = [], []
+    for n in cams:
+        listed = (vj.get("files") or {}).get(n)
+        files = [x.get("file") for x in listed if x.get("file")] if isinstance(listed, list) else []
+        if files:
+            ok = all(f in names for f in files)
+        else:
+            files = _cam_files(n, names)
+            ok = bool(files)
+        if ok:
+            have.append(n)
+            src += [os.path.join(vd, f) for f in files]
+    aligned = "none"
+    a = _json(os.path.join(vd, "aligned", "aligned.json"))
+    if a and isinstance(a.get("cams"), dict):
+        t = os.path.getmtime(os.path.join(vd, "aligned", "aligned.json"))
+        newer = [p for p in src + [os.path.join(vd, "sync.json"), os.path.join(vd, "sync_tap.json")]
+                 if os.path.isfile(p) and os.path.getmtime(p) > t]
+        gone = [c for c in a["cams"].values() if not os.path.isfile(os.path.join(vd, "aligned", str(c.get("file"))))]
+        aligned = "stale" if newer or gone or sorted(a["cams"]) != have else "done"
+    return {"cams": cams, "have": have, "missing": [n for n in cams if n not in have], "aligned": aligned}
 
 
 def _imu_path(folder):
@@ -202,6 +244,25 @@ def _video(folder, rel, events):
     manual = _json(os.path.join(vd, "sync.json")) or {}
     tap = _json(os.path.join(vd, "sync_tap.json")) or {}
     have = sorted(f for f in os.listdir(vd) if f.lower().endswith(".mp4"))
+    tcs = vj.get("timecode") or {}
+    pc_a = []                                          # IMU time = PC time - a (read once, only when needed)
+
+    def tc_page(name):
+        """(page time of the first frame, text) from the video's timecode and the camera clock (gopro.py), or None."""
+        t = tcs.get(name) or {}
+        if not t.get("ok") or t.get("error") or t.get("t0_unix") is None:
+            return None
+        if not pc_a:
+            pc_a.append(_pc_to_imu(folder)[0])
+        txt = f"camera timecode + camera clock, ±{t.get('bound_ms', 0):.0f} ms"
+        if pc_a[0] is not None:
+            return t["t0_unix"] - pc_a[0], txt
+        ev = {e["type"]: e["t"] for e in events if e["detail"].split(" ")[0] == name}
+        r = (vj.get("start") or {}).get(name) or {}
+        if ev.get("gopro_start_sent") is None or not r.get("t_send_unix"):
+            return None
+        return ev["gopro_start_sent"] + t["t0_unix"] - r["t_send_unix"], txt + " (through the start event)"
+
     cams = []
     for name, r in sorted((vj.get("start") or {}).items()):
         if not r.get("ok"):
@@ -219,6 +280,8 @@ def _video(folder, rel, events):
             off, src = manual[name]["offset_s"], "set by hand in Review"
         elif tap.get("cam") == name and tap.get("offset_s") is not None:
             off, src = tap["offset_s"], f"sync tap on {tap.get('imu')} ({tap.get('error_ms')} ms outside the timestamp window)"
+        elif tc_page(name) is not None:
+            off, src = tc_page(name)
         elif window:
             off, src = (lo + hi) / 2, f"timestamps: start request .. encoding seen, ±{1000 * (hi - lo) / 2:.0f} ms"
         else:

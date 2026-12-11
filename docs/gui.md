@@ -40,6 +40,17 @@ A live drawing of the body module (`static/connections.js`): Teensy, bridge, bot
 each part OK or with the fault found (`@scan` / `@pod` lines of the firmware), a *Check first* list, and a reset
 button on each problem. Cards on the same page: **Hardware reset**, **IMU restarts** (per IMU: restarts, heading kept
 or lost, I2C errors; the log is `data/imu_restart_log.csv`) and the **USB dongle**.
+**Cameras in the drawing** (2026-12-11): while video is on (Settings → GoPro cameras), the GoPros are drawn top right,
+from the PC: over **USB** one cable per camera; over **WiFi (COHN)** the PC goes to a box for the WiFi network (its name
+from the camera setup; a router or the PC's hotspot) and from there to each camera. Each camera box shows the GUI's
+name (cam1, cam2, …), over WiFi also the camera's own name (e.g. GoPro 8587), its address, the band it was set up on
+(2.4 / 5 GHz) and the battery; its state is READY, REC, COPYING, a warning for battery below 20 % or SD below 5 GB
+(the limits of the Cameras card in the top bar, lab thresholds), OFFLINE, or NOT FOUND (set up for WiFi on this PC but
+never answered). Not connected yet: one *Check first* entry with *Connect cameras*. A **Cameras** card joins the
+status cards, and *ALL CONNECTED* needs every camera ready. With video off the branch is drawn dimmed (OFF) and is
+not checked. Checked in a browser on the simulator (`--sim-gopro 3`, with and without `--sim-gopro-wifi`), not yet
+with the real cameras.
+
 
 **Linked, but the Teensy sends nothing:** the bridge counts the packets it gets from the Teensy (`@bridge … rx=`).
 When that count stands still for 3 s while the link to the bridge is up, the *Board* tile shows *Teensy silent* with
@@ -114,6 +125,55 @@ calibration, vertical = gravity, left-right = the forward-bend axis. The letters
 still hold, snapped to the nearest anatomical direction. The frame does not follow the body, and its heading comes
 from the jig alignment, not from north.
 
+### Jig alignment: tilt vs ref
+
+The jig capture (3a) fails only when the jig moved during it (an IMU more than 1.5° from its mean; lab threshold).
+*Tilt vs ref* (the angle between an IMU's gravity direction and the reference IMU's) is shown as information and does
+not fail the capture: the pods are taken as placed well (user, 2026-12-12), and the jig offset removes whatever tilt
+they have. Until then 3° failed it. The game rotation vector alone may be off by 1.5° in tilt per chip (BNO080 / BNO08x
+datasheet, Figure 6-12, static non-heading error), so two chips can differ by about 3° when both lie flat; S2 read
+5.5–6.9° in every jig slot (2026-12-11), so its offset moves with the pod (chip or board-in-housing), and the jig
+alignment is what corrects it. Any tilt error present at the capture is part of the offset, and so of the posture.
+
+### Individual posture (kept calibration set)
+
+The joint angles of a trial are zero in the still hold, so they do not contain the participant's own standing posture.
+That posture is the still hold itself, measured in the jig-aligned frame: the jig makes the sensor frames parallel,
+the still hold records how far apart they are on the back, and the forward bend gives the body's left-right axis to
+express it in. Step 3 therefore keeps **one valid set** per participant (date / subject folder) and shows the posture
+from it in the *Individual posture* card under the three IMU calibration cards (`host/posture_set.py`, 2026-12-11).
+
+A set (jig capture + still hold + forward bend) is kept when the jig did not move during its capture (every IMU within 1.5° of its mean; tilt vs ref is not checked, see below), every IMU's heading
+in the still hold comes straight from that jig capture (no IMU restarted between the jig and the still hold, so no
+standing-posture, forward-bend, magnetometer or re-zero heading), no IMU restarted during the still-hold or bend
+recording (`events.csv`), and the bend had at most 25° of twist (the card's existing warning limit; lab threshold,
+no source). The **first** set that passes is kept and copied complete into `static/`; a newer set never replaces it
+(user, 2026-12-12), and neither does a failed attempt or a still hold without its bend yet. The card's last line
+says why the newest attempt was not kept, or that it also passed but is not used. A heading re-zero after the still hold
+does not affect the kept set (the still hold was taken before it).
+
+Angles: for each adjacent pair (T1–T7 … L5–S2) the upper sensor relative to the lower one, rel = conj(q0<sub>lo</sub>)·q0<sub>up</sub>
+of the jig-aligned still-hold quaternions, in the lower segment's body axes, intrinsic X-Y-Z: flexion + forward,
+lateral bend + left, axial rotation + left; 0 = parallel as in the jig. Kyphosis (T1 relative to T12) and lordosis
+(T12 relative to S2, sign turned) are the same definitions as `kyphosis_deg` / `lordosis_deg` in
+`spine_kinematics.csv`, at the still hold. Relative angles of back-mounted IMUs for kyphosis and lordosis: Paloschi
+et al. 2021, *Sensors* 21:6610, doi 10.3390/s21196610 (T3 / T12 / S1, RMSE ≤ 5.6° against motion capture); Kim et al.
+2024, *J Clin Med* 13:2728, doi 10.3390/jcm13092728 (T12 / S2). The pair rows use the same method for every pair. They are angles
+between the sensor housings on the skin, not between vertebrae, and assume every pod sits on the back the same way
+round as in the jig: a housing turned on the skin adds to the lateral / axial values one to one.
+
+Files in `data/<date>/<subject>/` (recordings and `spine_cal.json` are not changed):
+
+| File | Content |
+|---|---|
+| `static/` | the kept set, complete: copies of the still-hold and forward-bend trial folders, `jig_capture.json` (the jig capture's raw samples), `jig_alignment.json` (the jig values used), `calibration_set.json` (the set, its checks and the posture) and `static_posture.csv` (one row per pair: flexion, lateral bend, axial rotation; kyphosis / lordosis; degrees). Never overwritten; a heading re-zero does not touch the copies |
+| `posture_set.json` | `current` = the kept set (same content as `static/calibration_set.json`); `candidate` = the newest still hold / bend and its checks; `later_valid` = later sets that also passed (noted, not used) |
+| `jig_captures/jig_<time>.json` | every jig capture with its raw quaternion samples per IMU (the jig "recording"); `jig_alignment.json` keeps the averages only and names its capture in `capture_file` |
+
+Checked with `tests/test_posture_set.py` (synthetic postures, parity with `spine_export.py`, the keep / not-keep rules)
+and in a browser on the simulator (2026-12-11). **Not checked on a participant or against a reference system;** the
+simulator's jig and body orientations do not match, so its posture values mean nothing.
+
 ### What a recording contains
 
 `data/<date>/<subject>/<subject>_<task>_trialNN/`
@@ -127,9 +187,12 @@ from the jig alignment, not from north.
 | `imu_filled.csv` | `imu.csv` with every missing frame taken from the SD copy (`src` = `link` or `sd`) |
 | `spine_cal.json`, `session_record.json` | calibration and the session + participant information at the time of recording. `session_record.json` = `{"session": {...}, "participant": {...}}`, one record saved by step 2 in the subject folder and copied into every trial. Folders from before 2026-12-04 have `session_info.json` and `participant.json` instead; the GUI reads both forms (`recorder.read_record`). |
 | `spine_kinematics.csv` · `spine_kinematics.json` | written by itself when a task recording stops (`host/spine_export.py`; not for the calibration recordings), one row per frame of `imu_filled.csv` (or `imu.csv`): **sensor-to-sensor orientations** of adjacent IMUs (`rel_<up>_<lo>_qw..qz` = conj(q<sub>lo</sub>)·q<sub>up</sub> of the jig-aligned quaternions: the upper sensor in the lower sensor's frame, identity when parallel as in the jig), the **joint rotations** since the still hold in the body frame (`<joint>_<up>_<lo>_qw..qz`) and their **joint angles** (`…_flex_deg`, `…_lat_deg`, `…_axial_deg`: intrinsic X-Y-Z, + = forward / left / left, 0 in the still hold), `kyphosis_deg`, `lordosis_deg` (`…_delta_deg` without a jig alignment). Same maths and calibration as the Review page (jig offsets, and the new offset from the restart on for an IMU that restarted mid-trial); cells are empty where an IMU of the pair was not running. The `.json` lists every column with its unit, sign and frame, and the calibration used. Rewritten when the gaps are filled from the SD copy, a heading re-zero or a heading from the forward bend (jig alignment lost) changes the trial's `spine_cal.json`; made on first opening in Data review for older recordings, or `python host/spine_export.py <trial folder>`. `tests/test_spine_export.py` checks it against the page's JavaScript. |
-| `video/` | with GoPros on: `<trial>_cam1.mp4` (`_cam1_ch01.mp4`, … for long videos split into chapters on the card), and `video.json`: each camera's model, serial, video settings, PC times of the start request / answer / first "encoding" state and of the stop, and the files (copied, or still on the card with their SD path). `sync_tap.json` from `tools/gopro_sync.py`, `sync.json` = offsets set by hand in Review |
-| `<emg>.csv` · `<emg>_aux.csv` · `<emg>_timing.csv` · `emg.json` | with Delsys EMG on (`<emg>` = the file name set in Settings, default `emg`): EMG of the active sensors, or all 16 slots (`sample, t_s`, `<name>_emg`, 2000 Hz), the 9 AUX channels of each sensor active at Start (`<name>_aux1..9`, 148.148 Hz; optional), the PC arrival time of every data block (optional), and `emg.json` (always this name): base, sensors, rates, sample counts, START / STOP times, the sync window and `files` (the names used). `emg_sync_tap.json` from `tools/emg_sync.py` |
+| `video/` | with GoPros on: `<trial>_cam1.mp4` (`_cam1_ch01.mp4`, … for long videos split into chapters on the card), and `video.json`: each camera's model, serial, video settings, PC times of the start request / answer / first "encoding" state and of the stop, the camera clock measured before the start (`clock`) and after the stop (`clock_after`), the video start from the timecode (`timecode`), and the files (copied, or still on the card with their SD path). `sync_tap.json` from `tools/gopro_sync.py`, `sync.json` = offsets set by hand in Review, `aligned/` = the aligned copies (*Save aligned videos*) |
+| `<emg>.csv` · `<emg>.xlsx` · `<emg>_aux.csv` · `<emg>_timing.csv` · `emg.json` | with Delsys EMG on (`<emg>` = the file name set in Settings, default `emg`): EMG of the active sensors, or all 16 slots (`sample, t_s`, `<name>_emg`, 2000 Hz), the 9 AUX channels of each sensor active at Start (`<name>_aux1..9`, 148.148 Hz; optional), the PC arrival time of every data block (optional), and `emg.json` (always this name): base, sensors, rates, sample counts, START / STOP times, the sync window and `files` (the names used). `<emg>.xlsx` is an Excel copy of `<emg>.csv`, written just after Stop: one worksheet named like the file (cut to Excel's 31 characters) with the same rows, and beside them an XY scatter chart with straight lines and no markers, "Raw EMG Signals", one line per EMG column against `t_s`. The CSV stays the file the tools read; a recording longer than a worksheet holds (1,048,575 samples, 524 s at 2000 Hz) gets no copy, and the log says so. For recordings made before: `python host/emg_xlsx.py data` (keeps existing copies; `--force` rewrites them). `emg_sync_tap.json` from `tools/emg_sync.py` |
 | `imu_corrected.csv` · `imu_corrected.json` | optional, from `python host/sensor_correction.py <recording>`: every source column unchanged plus per IMU `ax_c … gz_c` (accelerometer / gyroscope corrected with the newest valid six-face jig calibration); the JSON names the calibration file (path, SHA-256) and the parameters used. The accelerometer is corrected only where a leave-one-face-out check shows the correction helps; the quaternions are not corrected. |
+
+Next to the trial folders, `data/<date>/<subject>/sync_report.json` is the result of the last *Sync session* (per
+recording: SD copy, each camera's video, aligned copies, complete or not, and why).
 
 ### Data quality alarm
 
@@ -215,9 +278,11 @@ heading is good enough to use: steel and electronics bend the field indoors, by 
 - Over the USB dongle the bridge sends the `M` packets on its reliable channel (they can arrive after their frame; the
   PC matches by frame number). The SD copy holds every sample; the comparison reads it when it was fetched.
 
-### GoPro cameras (USB)
+### GoPro cameras (USB or WiFi)
 
-`host/gopro.py` is the IMU DAQ GUI's module (`host/gopro.py` in Juno31/imu-daq), USB only here. HERO9 Black and
+`host/gopro.py` is the IMU DAQ GUI's module (`host/gopro.py` in Juno31/imu-daq); here it reaches the cameras over
+the USB cable or over WiFi (*Settings → GoPro cameras*, *USB cable* / *WiFi (COHN)*; WiFi: see
+[GoPro cameras over WiFi](#gopro-cameras-over-wifi-cohn) below). Everything else in this section holds for both. HERO9 Black and
 newer (Open GoPro; written for the HERO13 Black; used with three cameras on 2026-12-07, when a start refused with HTTP 500 led to the retry in `gopro.py`; tested against the simulator `host/sim_gopro.py`). On each camera: *Preferences → Connections → USB Connection → GoPro
 Connect*, and *Auto Power Down → Never*: over USB a camera cannot be switched on or woken up. Each camera on USB-C is
 its own network adapter; the camera is at `172.2X.1YZ.51:8080` (X Y Z = last three digits of its serial number) and is
@@ -234,7 +299,8 @@ found from the PC's own address on that network, no setup. Press *Connect* in Se
 - **What the timestamps can and cannot do:** the first video frame lies between the start request and the first
   *encoding* state (~0.3 s apart on the simulator; measure your camera with `tools/gopro_sync.py --summary data`).
   GoPro does not publish where in that window recording begins, and the camera clock (file times) has 1 s steps.
-  For frame-accurate alignment tap one IMU sharply where the camera sees it, right after Start, and run
+  The GUI places the first frame more closely from the video's **timecode** and the measured camera clock (see
+  [Video start from the camera timecode](#video-start-from-the-camera-timecode) below). For frame-accurate alignment tap one IMU sharply where the camera sees it, right after Start, and run
   `python tools/gopro_sync.py <trial folder> --imu L5 --video-tap <s>`: it finds the tap in that IMU's accelerometer
   (±10 ms at 50 Hz) and writes `video/sync_tap.json` with the offset (video time + offset = IMU time) and how far the
   timestamps alone were from it.
@@ -251,7 +317,8 @@ found from the PC's own address on that network, no setup. Press *Connect* in Se
 - **Review video player** (`/review`, card *Video*): every camera of the trial side by side in one row, each in step with the IMU cursor (play, pause,
   step, speed, drag). Each camera has its own offset; the controls act on the camera picked in *Offset of* or clicked. The offset (IMU time at video time 0, in s) comes from, in
   this order: `video/sync.json` (set by hand here: *−1 frame* / *+1 frame* / type it, *Save offset*; *Reset* removes
-  it), `video/sync_tap.json` (`tools/gopro_sync.py`), else the middle of the timestamp window. A HERO12 / HERO13
+  it), `video/sync_tap.json` (`tools/gopro_sync.py`), the camera timecode (`video.json` `timecode`, when its
+  check passed), else the middle of the timestamp window. The card names the source used. A HERO12 / HERO13
   records HEVC (H.265) only. The player never gives the browser a HEVC file (a browser plays it only through a
   hardware decoder in its graphics process, the part that fails first); it plays an **H.264 copy**
   (`host/video_h264.py`): `video/h264/<same name>.mp4`, picture only, the same frames and frame times as the camera's
@@ -260,8 +327,134 @@ found from the PC's own address on that network, no setup. Press *Connect* in Se
   opened; the tile shows the progress. The camera's file stays untouched (use it for analysis and
   `tools/gopro_sync.py`). ffmpeg: `IMU_FFMPEG`, an `ffmpeg` on the PATH, or the Python package `imageio-ffmpeg` (in
   `requirements.txt`; installed with pip on first use when missing, which needs internet once).
+- **Aligned videos** (Review, *Save aligned videos*; `host/video_aligned.py`, added 2026-12-11): the cameras start
+  and stop at different moments, so their files differ in length and frame N is a different moment in each. The
+  button writes `video/aligned/<trial>_<cam>_aligned.mp4`: every camera cut to the span covered by the IMU recording
+  and by all cameras, the same number of frames in every file, frame k at IMU time `t0_imu_s + k / fps` (Review's
+  time axis). Each camera's first frame is the one nearest that grid (within half a frame, 4.2 ms at 119.88 fps), on
+  top of the uncertainty of the offset used (its source is written per camera). `video/aligned/aligned.json` gives
+  `t0_imu_s`, `fps`, `frames` and per camera `first_frame` (index in the camera's own file), `offset_s`,
+  `offset_src`, `residual_ms`. Made with the offsets current when the button is pressed: press it again after
+  changing an offset. Re-encoded (libx264, CRF 18, audio kept as AAC), so it is for viewing and frame counting; for
+  pixel analysis use the camera's file from `first_frame` on. The camera's files are not changed.
+  `tests/test_video_aligned.py` checks the frame-for-frame match on synthetic videos. Not yet run on a real trial.
 - **Without a camera:** `start.bat --sim --sim-gopro 2` adds two simulated cameras (`host/sim_gopro.py`);
-  `--sim-gopro-mp4 FILE` makes them record a real MP4 (to try the player).
+  `--sim-gopro-mp4 FILE` makes them record a real MP4 (to try the player); `--sim-gopro-wifi` makes them WiFi cameras
+  that are not set up yet (any network name, password `simwifi`) with a simulated hotspot `SIM-HOTSPOT` (off at
+  start, key `simwifi`), so the automatic connect runs by itself.
+
+#### GoPro cameras over WiFi (COHN)
+
+Added 2026-12-11 because the cameras kept dropping off the USB dock. Open GoPro *Camera on the Home Network* (COHN):
+the cameras join one WiFi network (a router) as stations and the GUI sends them the same HTTP commands as over USB,
+through the router, over HTTPS. COHN is offered for HERO12 Black and HERO13 Black (Open GoPro HTTP specification,
+`x-supported-cameras` of the COHN operations; GoPro's documentation read 2026-12-11, repository gopro/OpenGoPro).
+First run on the real cameras 2026-12-11 (lab PC, three HERO13 Black, firmware H24.01.02.10.00, router on WPA2-Personal
+with one name on 2.4 and 5 GHz): all three set up over Bluetooth in 15 to 17 s each (one camera already on the
+network: 3 s), each joined at 5745 MHz (the only frequency it saw under that name; setting 178 Wireless Band read 1
+= 5 GHz), and a 3 s test recording with download worked. Measured then: one request over HTTPS 140 to 210 ms
+(keep-alive, 10 tries), start answered 483 to 495 ms, encoding seen 711 to 1194 ms (one trial, three cameras).
+Over USB the same cameras gave, over 46 earlier trials (`tools/gopro_sync.py --summary`), start answered median
+430 ms and encoding seen median 609 to 719 ms. Not yet measured: long recordings, download speed of large files,
+range, a router restart.
+
+- **Setup, once per camera and network**, in *Settings → GoPro cameras → WiFi (COHN)*: network name and password,
+  *Set up cameras*. The GUI finds every switched-on camera over Bluetooth (`host/gopro_cohn.py`, needs the Python
+  package `bleak`, in `requirements.txt`), sets its clock, joins it to the network, has it make its certificate and
+  reads the certificate, the user name / password and the camera's address. A camera that was never connected to
+  this PC must be in pairing mode first (*Connections → Connect Device → Quik App*). Bluetooth is needed because
+  joining a network exists only as a Bluetooth operation in Open GoPro (BLE specification, *Access Points*); the
+  certificate steps would also work over USB. The WiFi key is saved in `host/settings.json` (`gopro.cohn.password`,
+  since 2026-12-11 at the user's request; never shown on the page, the key field then reads *saved* and may be left
+  empty) once a camera joined with it; `host/settings.json` also keeps, per camera, its address, certificate and credentials (`gopro.cohn.cams`; never shown on
+  the page). *Forget* removes a camera's entry on this PC. *New certificates* makes the cameras replace theirs.
+- **After the setup:** the camera keeps the setup over restarts ("the camera will remember and apply the COHN
+  configuration on future boots", HTTP specification, *COHN*); press *Connect* as with USB. Each request goes to
+  `https://<address>/...` with HTTP Basic credentials; the connection is accepted only with that camera's own root
+  certificate (the camera is its own certificate authority, BLE specification *COHN*). The host name is not
+  compared, because the certificate holds the address the camera had when it was made.
+- **The address can change:** the router (or the hotspot) assigns it. With *Connect automatically* the GUI reads it
+  again over Bluetooth by itself (next point); otherwise run *Set up cameras* again (a camera already on the network
+  keeps its certificate; only the address is read again), or give the cameras fixed addresses in the router.
+- **This PC's mobile hotspot** (added 2026-12-11; the lab laptop's Windows *Mobile hotspot* instead of a router):
+  `host/hotspot.py` / `hotspot.ps1` read the hotspot through the Windows API (WinRT
+  `NetworkOperatorTetheringManager`, Microsoft Learn) with Windows PowerShell, no extra Python package. At the GUI's
+  start, when no network was typed by hand, the hotspot's name and key become the cameras' network and are saved
+  (key `00000000`, the lab key, when Windows does not give it). While *Record video* and WiFi are on, the GUI checks
+  the hotspot every 30 s (lab choice), turns it on when it is off and switches off its *Power saving*, because
+  Windows otherwise turns the hotspot off 5 min after the last device leaves (Microsoft Learn,
+  `EnableNoConnectionsTimeout`; seen 2026-12-11: a camera's network scan no longer listed the hotspot). That
+  Windows setting stays off after the GUI closes (*Settings → Network & internet → Mobile hotspot → Power saving*
+  turns it back on). The row *Hotspot* in the WiFi setup shows name, state and devices. A network typed by hand
+  (*Set up cameras* with another name) is kept and the hotspot is then left alone; *Use hotspot* goes back.
+- **Connect automatically** (on by default): with WiFi and *Record video* on, the GUI connects the cameras when it
+  starts, and every minute (lab choice) while a set-up camera does not answer, and every 10 min otherwise, looks for
+  cameras over Bluetooth and joins each one it cannot reach over WiFi (new address, never set up, or not on the
+  network) to the saved network with the saved key, as *Set up cameras* does. Cameras that answer over WiFi get no
+  Bluetooth call; nothing runs during a recording, after *Disconnect*, or without a saved key. A failure is logged
+  once per new reason; a camera that "does not see the network" is tried again after 5 min (lab choice), not every
+  minute. A camera that does not answer at its saved address is first looked up by its MAC in this PC's neighbour
+  table (`arp -a`; on the Windows hotspot every client is listed), so a new address from the hotspot is found
+  without Bluetooth (seen 2026-12-11: two cameras rejoined JUNO31 at new addresses while Bluetooth to them failed). Tested on the simulator (`tests/test_gopro_hotspot.py`); not yet on the real cameras and
+  the lab laptop's hotspot.
+- **5 GHz:** the IMU link (ESP32 WiFi / ESP-NOW) uses 2.4 GHz, so use a network on 5 GHz for the cameras where
+  possible (a hotspot set to 2.4 GHz so the bridge can join it puts both on one band; not measured). The
+  HERO13 Black has a *Wireless Band* setting (id 178, 2.4 / 5 GHz; HTTP specification); whether it governs station
+  mode is not stated by GoPro, so the setup shows the frequency of the network the camera joined (from its scan,
+  `signal_frequency_mhz`). Check it reads about 5,000 to 5,900 MHz. Not verified on a camera.
+- **What differs from USB:** the cameras run on their batteries (no USB power); a refused start (HTTP 500) is not
+  retried with the wired-USB reset; `video.json` start rows carry `"link": "WiFi"`. Downloads go through the router
+  and are slower than USB (not measured); *Download after stop* off and *Fetch video* later is the safer choice for
+  long trials. Start-time spread between cameras: GoPro's FAQ gives "20 - 500 ms" best case for several cameras on a
+  network; the `gopro_start_*` rows in `events.csv` and the sync tap stay the way to align the video.
+- **Still to check on the real cameras:** start latency over many trials (`tools/gopro_sync.py --summary`), download
+  speed of full-length videos, range, behaviour after a router restart (address change).
+- **Bluetooth scan:** without a service filter. On the lab PC a scan filtered for the GoPro service found no camera
+  while an unfiltered scan of the same length found it (2026-12-11), and a camera advertises only now and then when
+  it is idle: if the setup finds fewer cameras than are on, press it again.
+
+#### Video start from the camera timecode
+
+Added 2026-12-11 (asked for as "GoPro timecode sync"). What GoPro offers: the Quik app's timecode sync and the GoPro
+Labs *precise time* QR code set the camera clock from a code the camera reads through its lens; the millisecond QR
+code is a GoPro Labs firmware feature (GoPro Labs documentation, gopro.github.io/labs), and the stock firmware's
+`set_date_time` (Open GoPro HTTP specification) takes whole seconds. The lab cameras run stock firmware, so the GUI
+does not set the clock more finely; it **measures** it instead and uses the timecode track every HERO13 MP4 carries.
+
+- **Camera clock:** `GET /gopro/camera/get_date_time` (whole seconds) read back to back on one kept-open
+  connection for 6 s; each change of the camera's second narrows camera clock − PC clock
+  (`gopro.clock_from_reads`). Measured after every connect, again every 5 min while idle (lab choice), and right
+  after every stop (next to the download). Over WiFi on 2026-12-11: fastest read 45 to 55 ms, result ±26 to 41 ms in
+  4 to 8 s. On 2026-12-11 the three clocks were 0.18 to 0.70 s behind the PC (whole seconds set at a random moment); that is what
+  is measured, not corrected.
+- **Timecode:** the HERO13 writes a timecode track (ffmpeg: `timecode : HH:MM:SS:FF`). Measured on the three lab
+  cameras (2026-12-11, firmware H24.01.02.10.00, 119.88 fps): it is the camera clock's time of day at the first frame,
+  counted at 120 frames per timecode second while the video runs at 119.88 fps, so seconds = frames / 119.88. The
+  same rule is assumed for other frame rates (not measured).
+- **Result:** `video.json` `timecode` per camera: the timecode, frame rate, first frame on the PC clock (`t0_unix`),
+  how long after the start request (`after_send_ms`), the clock measurement used (before the start or after the stop,
+  the tighter one; `bound_ms`) and, with both, how far the clock moved during the trial (`clock_change_ms`; more than the two bounds + 20 ms,
+  lab threshold: not used). A first
+  frame more than 0.1 s before the start request or 0.5 s after *encoding seen* is not used (lab thresholds). Review then puts the
+  video at `t0_unix` − (PC time − IMU time of the fastest-arriving IMU frame).
+- **Measured on the real cameras (2026-12-11, three HERO13 Black over WiFi, two trials, three PC beeps each, beep
+  onsets found in each camera's audio):** "beep heard − beep sent" on the camera clock was constant per camera within
+  about ±3 ms across beeps and trials, and the differences between cameras matched the measured clock offsets within
+  about 6 ms. So **camera to camera** the timecode with the measured clock agrees within about 6 ms. **Camera to
+  PC / IMU** it is as good as the clock measurement (±26 to 41 ms); the audio could not test that part, because the
+  PC's sound output delay (about 290 ms in that test, the same on all cameras) is not known separately.
+- **Test recordings in the GUI the same evening (three HERO13 on the lab PC's Windows mobile hotspot, clocks
+  measured once afterwards, start beep 1320 Hz and stop beep 440 Hz found in each camera's audio):** in the trial
+  recorded 2 min before the clock measurement the beep heard by the three cameras, placed by timecode + clock, agreed
+  within 2.3 ms (start) and 2.7 ms (stop); in one 8 min earlier within 27 ms (start beep). In five trials 20 min
+  earlier they were up to 0.66 s apart: the camera clocks had moved since (cause not found). That is why the GUI
+  measures the clock before every start and after every stop instead of once per session, and writes
+  `clock_change_ms`.
+- **For a tighter tie to the IMU:** the sync tap (`tools/gopro_sync.py`) stays the reference. Not built yet: finding
+  the GUI's start / stop beep in each camera's audio automatically, which would need the sound output delay of the
+  PC measured once.
+- Not verified: other frame rates and resolutions, chapters (only the first file's timecode is used), camera clock
+  drift over long sessions (`clock_change_ms` will show it), the USB link (same requests, not run on a camera).
 
 ### Delsys EMG (Trigno SDK)
 
@@ -273,7 +466,9 @@ external start / stop is the hardware Trigger Module). Used with the lab's Trign
 
 - **Setup:** close EMGworks (the guide does not say whether both can use the base at once), start the Trigno Control
   Utility (installed with EMGworks, or standalone from the SDK page), pair the sensors there, then Settings → Delsys EMG
-  → *Record EMG* and *Connect*. The SDK host is `127.0.0.1` when the base is on this PC.
+  → *Record EMG* and *Connect*. The SDK host is `127.0.0.1` when the base is on this PC. The field takes an IP
+  address or a computer name and refuses anything else with a message (a slip like `127.0.0.1s` was saved once and
+  made Connect fail with "getaddrinfo failed").
 - **Rates:** on Connect the GUI sets `ENDIAN LITTLE`, `BACKWARDS COMPATIBILITY ON`, `UPSAMPLE ON` (the guide's fixed
   2000 Hz EMG / 148.148 Hz AUX on the data ports). `MAX SAMPLES EMG? / FRAME INTERVAL?` gives the sensors' native
   rate instead (1925.9 Hz for the lab's sensor; 0 with none paired), so it is saved only as `rates.native`. Checked on
@@ -305,22 +500,54 @@ external start / stop is the hardware Trigger Module). Used with the lab's Trign
   warning and an `emg_start_error` event (no half EMG files), unless *Require EMG* is on (then it does not start).
   A stop trigger from a Trigger Module is noted (`emg_stop_trigger`).
 - **Without a base station:** `start.bat --sim --sim-delsys` adds a simulated Trigno SDK server (it copies the real
-  TCU 3.5.9 reply framing and START / STOP delays). **With one, but no IMU board:** `python tools/emg_hwcheck.py`
+  TCU 3.5.9 reply framing and START / STOP delays; four sensors are paired, `--sim-emg-sensors 6` pairs six). **With one, but no IMU board:** `python tools/emg_hwcheck.py`
   records a few trials and checks them (whole samples, rates, file rows, sync window, per-sensor levels).
+
+### After the experiment: Sync session
+
+In *Data review* each session (date · participant) in the recordings list has one button, **Sync session · n**
+(`host/session_sync.py`, added 2026-12-11; n = recordings of the session that are not complete on the PC). It runs
+three steps, one after the other:
+
+1. **SD copies:** the Teensy's SD file of every board recording that has no copy in its folder yet, checked and used
+   to fill the gaps (the whole-session SD fetch, see *When the WiFi drops*).
+2. **Camera videos:** every GoPro video of the session that is still only on a camera's card (Download after stop
+   off, a download that failed, a camera that was out of reach after Stop). Trials one after the other, the cameras
+   of a trial at the same time. A download that fails is tried once more.
+3. **Aligned videos:** the aligned copies of every trial whose videos are all on the PC (*Save aligned videos*, see
+   *GoPro cameras*); made again when an offset was changed in Review or a video was copied after the last alignment.
+
+What is already on the PC is skipped, so the button can be pressed again at any time, for example after a camera
+was out of reach: a second run on a complete session downloads and encodes nothing and ends within seconds. A step
+that cannot run (no board connected, a camera not connected) is reported and the next step still runs. While it
+runs the button shows the step and becomes *Cancel*; the box under the session head shows what is being copied or
+encoded. At the end the box keeps its two lines when everything is complete, and adds a line for every recording
+that is not, with the reason (SD copy missing, a camera's video missing, not aligned). The button turns into
+**Synced · n** when every recording is complete. The same result is saved as `data/<date>/<subject>/sync_report.json`.
+Nothing can be recorded while a sync runs (its downloads and the video encoder would take WiFi and CPU from the
+recording), and a sync does not start while recording. EMG needs no sync: it is saved on the PC during the recording.
+
+Download speed measured on the lab PC on 2026-12-11 (three HERO13 on the laptop's Windows mobile hotspot, 5 GHz,
+WiFi / COHN, files of 173 to 293 MB): one camera alone 8.7 to 9.0 MB/s, three at once 6.5 to 7.6 MB/s each, 15.5 MB/s
+together. One of seven large downloads broke off half way (153 of 293 MB), which is why a failed download is tried
+again. The aligned copies are encoded on the PC (x264, CRF 18); that time was not measured on the lab PC yet.
+`tests/test_session_sync.py` (S1 to S8: all steps, a second run does nothing, no board, one camera missing,
+recording guard, cancel and resume, broken download retried, stale aligned copies) runs on the simulators.
+**Not yet run with the real board and cameras.**
 
 ### When the WiFi drops
 
 - **The SD card always has every frame.** When frames go missing on the link, the GUI fetches the SD file after
   *Stop* and fills the gaps (option in ⚙ Settings → IMU recording, on by default; or *Fetch SD* per recording).
-- **All SD copies of a session at once.** In *Data review*, each session (date · participant) in the recordings list has
-  **Fetch all SD · n**: it downloads the SD file of every board recording of that session that has no copy in its folder
-  yet (task trials, calibration holds, jig recordings), oldest first, one after the other, and skips the ones already
-  there. The button shows the progress and becomes *Cancel*; a recording cannot start while it runs. Each copy is
+- **All SD copies of a session at once.** In *Data review*, the first step of **Sync session · n** (see *After the
+  experiment*; until 2026-12-11 its own button *Fetch all SD*) downloads the SD file of every board recording of that
+  session that has no copy in its folder yet (task trials, calibration holds, jig recordings), oldest first, one after
+  the other, and skips the ones already there. A recording cannot start while it runs. Each copy is
   checked against the frames that arrived over the link (`summary.json` → `sd_check`: common frames, time stamp and
   quaternion mismatches, frames missing in the SD file itself) before the gaps are filled. A file that holds another
   recording under the same number (card cleared or swapped since) is not used: it is kept as `wrong_sd_TRIALnnn.CSV`
-  and reported. The result under the session head lists fetched / already here / failed, frames filled and still
-  missing, and the reason for every failure. No firmware change (uses `#Fnnn`, firmware 2.3 or newer).
+  and reported. The result under the session head lists every recording whose SD copy is still
+  missing, with the reason. No firmware change (uses `#Fnnn`, firmware 2.3 or newer).
   `tests/test_sd_fetch_all.py`.
   *Fetch SD* works for any recording whose file is still on the card, not only the newest: the PC asks for the file
   by its number (`#F007` → `TRIAL007.CSV`, the name in `summary.json`). This needs firmware 2.3 (`@info … fetch=1`).
@@ -329,7 +556,7 @@ external start / stop is the hardware Trigger Module). Used with the lab's Trign
   fetched; the GUI then says to flash 2.3 or to copy the file from the card.
   In the *Data review* list, *Fetch SD copy* stands under every recording that has missing frames and no SD copy yet.
   A recording without missing frames shows it only after its card was clicked (the button then stays for that card
-  until the page is reloaded); *Fetch all SD* still includes it.
+  until the page is reloaded); *Sync session* still includes it.
 - **A recording keeps going if the link is lost.** The GUI reconnects by itself. If *Stop* is pressed while the
   link is down, the PC files are closed and the board is told to stop as soon as the link is back.
 - No SD card: recordings are saved on the PC only (the GUI warns).

@@ -205,6 +205,29 @@ TCU_WAIT_S = 45.0                                        # launch -> command por
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 
 
+def host_problem(host):
+    """Why `host` cannot be the Trigno SDK host ("" when it can): an IPv4 / IPv6 address or a computer name.
+    2026-12-11: the setting held "127.0.0.1s" (a typing slip), saved without a word; Connect then failed with
+    "getaddrinfo failed", which did not point at the setting. Text that starts like an IPv4 address must be one."""
+    import ipaddress
+    import re
+    h = str(host or "").strip()
+    if not h:
+        return "the Trigno SDK host is empty: use 127.0.0.1 for this PC"
+    try:
+        ipaddress.ip_address(h)
+        return ""
+    except ValueError:
+        pass
+    if re.match(r"^\d+\.\d+", h) or ":" in h:
+        return f"the Trigno SDK host '{h}' is not a valid IP address: use 127.0.0.1 for this PC"
+    # computer / DNS name: labels of letters, digits and '-' (RFC 1123 section 2.1), at most 253 characters
+    if len(h) > 253 or not all(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", x)
+                               for x in h.rstrip(".").split(".")):
+        return f"the Trigno SDK host '{h}' is not an IP address or computer name: use 127.0.0.1 for this PC"
+    return ""
+
+
 def emgworks_running():
     """True when EMGworks (EW4App.exe) runs on this PC (Windows only; None when unknown)."""
     if os.name != "nt":
@@ -352,6 +375,10 @@ class Trigno:
             self._end_stream()
         self.disconnect()
         host = self.cfg.get("host") or "127.0.0.1"
+        bad = host_problem(host)
+        if bad:                                          # e.g. a slip saved before set_cfg checked it
+            self.error = bad + " (Settings, Delsys EMG)"
+            raise RuntimeError(self.error)
         local = host.lower() in LOCAL_HOSTS
         self.tcu_hung = False
         if restart:
@@ -983,8 +1010,9 @@ class Trigno:
                 self.cfg[k] = bool(cfg[k])
         if "host" in cfg:
             h = str(cfg["host"]).strip()
-            if not h or any(ch.isspace() for ch in h):
-                raise ValueError("Trigno SDK host: an address like 127.0.0.1")
+            bad = host_problem(h)
+            if bad:
+                raise ValueError(bad[0].upper() + bad[1:])
             self.cfg["host"] = h
         if "file_name" in cfg:
             fn = str(cfg["file_name"]).strip() or "emg"

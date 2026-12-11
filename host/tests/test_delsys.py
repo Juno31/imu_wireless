@@ -175,8 +175,11 @@ class EmgWithRecordings(unittest.TestCase):
         self.app.emg.set_cfg({"file_name": "{trial}_EMG", "save_aux": False, "save_timing": False, "columns": "all"})
         d, r = self.record(secs=0.3)
         name = os.path.basename(d)
+        end = time.time() + 10                           # the Excel copy (emg_xlsx.py) is written after Stop
+        while not os.path.isfile(os.path.join(d, f"{name}_EMG.xlsx")) and time.time() < end:
+            time.sleep(0.05)
         self.assertEqual(sorted(f for f in os.listdir(d) if "EMG" in f or f.startswith("emg")),
-                         sorted([f"{name}_EMG.csv", "emg.json"]))
+                         sorted([f"{name}_EMG.csv", f"{name}_EMG.xlsx", "emg.json"]))
         meta = json.load(open(os.path.join(d, "emg.json")))
         self.assertEqual(meta["files"], {"emg": f"{name}_EMG.csv", "aux": None, "timing": None})
         self.assertEqual(meta["samples"]["aux"], self.sim.k_aux, "AUX still counted when not saved")
@@ -319,6 +322,20 @@ class EmgWithRecordings(unittest.TestCase):
         self.assertEqual(self.app.emg.cfg["names"], {"1": "ESL"})
         with self.assertRaises(ValueError):
             self.app.emg.set_cfg({"host": "bad host"})
+
+    def test_host_is_checked(self):
+        # 2026-12-11: "127.0.0.1s" was saved and Connect failed with "getaddrinfo failed"
+        for bad in ("127.0.0.1s", "127.0.0.256", "1.2.3", "", "lab pc", "lab_pc", "-lab", "::1x", "a..b"):
+            with self.assertRaises(ValueError, msg=bad):
+                self.app.emg.set_cfg({"host": bad})
+        for good in ("127.0.0.1", " 127.0.0.1 ", "localhost", "::1", "192.168.0.20", "LAB-PC", "lab-pc.local"):
+            self.app.emg.set_cfg({"host": good})
+            self.assertEqual(self.app.emg.cfg["host"], good.strip())
+        self.app.emg.cfg["host"] = "127.0.0.1s"          # a slip saved by an older version
+        with self.assertRaises(RuntimeError):
+            self.app.emg.connect()
+        self.assertIn("not a valid IP address", self.app.emg.error)
+        self.app.emg.cfg["host"] = "127.0.0.1"
 
 
 def free_base_port():
