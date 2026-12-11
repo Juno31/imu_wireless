@@ -70,7 +70,8 @@
   const angDeg = (a, b) => Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]))) * D;
 
   // ---------------- toasts (IMU DAQ style) ----------------
-  function toast(text, bad) {
+  let qaSeen = null;                                // newest data-quality alarm already shown (S.quality_alarm.n)
+  function toast(text, bad, ms) {
     if (bad === "ok") bad = false;
     const el = document.createElement("div");
     el.className = "tst" + (bad ? " bad" : "");
@@ -78,7 +79,8 @@
     el.querySelector(".tm").textContent = text;
     el.querySelector(".tx").onclick = () => el.remove();
     $("toasts").appendChild(el);
-    setTimeout(() => el.remove(), bad ? 8000 : 4000);
+    setTimeout(() => el.remove(), ms || (bad ? 8000 : 4000));
+    return el;
   }
   async function api(path, body) {
     const r = await fetch(path, body === undefined ? { cache: "no-store" } :
@@ -856,6 +858,13 @@
     const jl = ((S.spine_cal_jig_lost || {}).imus || []).join();
     if (jl !== CAL_JIGLOST.join()) { CAL_JIGLOST = jl ? jl.split(",") : []; renderCal(); }
     renderAutoRezero(S.rezero || {});
+    // data-quality alarm (2026-12-12, user: "give me an alarm at the GUI, goes down after 3 s"): server _quality_alarm
+    const qa = S.quality_alarm || {};
+    if (qaSeen === null) qaSeen = qa.n || 0;              // not the ones from before this page was opened
+    else if ((qa.n || 0) !== qaSeen) {
+      qaSeen = qa.n || 0;
+      if (qa.text) { const el = toast(qa.text, true, 3000); el.classList.add("quality"); }
+    }
     renderHeading();
     renderRecRezero();
     const html = bn.map(([c, t, x]) => `<div class="banner ${c}">${esc(t)}${x ? `<button class="btn small" data-b="${esc(x)}">${esc(x)}</button>` : ""}</div>`).join("");

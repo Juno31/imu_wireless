@@ -131,6 +131,24 @@ from the jig alignment, not from north.
 | `<emg>.csv` · `<emg>_aux.csv` · `<emg>_timing.csv` · `emg.json` | with Delsys EMG on (`<emg>` = the file name set in Settings, default `emg`): EMG of the active sensors, or all 16 slots (`sample, t_s`, `<name>_emg`, 2000 Hz), the 9 AUX channels of each sensor active at Start (`<name>_aux1..9`, 148.148 Hz; optional), the PC arrival time of every data block (optional), and `emg.json` (always this name): base, sensors, rates, sample counts, START / STOP times, the sync window and `files` (the names used). `emg_sync_tap.json` from `tools/emg_sync.py` |
 | `imu_corrected.csv` · `imu_corrected.json` | optional, from `python host/sensor_correction.py <recording>`: every source column unchanged plus per IMU `ax_c … gz_c` (accelerometer / gyroscope corrected with the newest valid six-face jig calibration); the JSON names the calibration file (path, SHA-256) and the parameters used. The accelerometer is corrected only where a leave-one-face-out check shows the correction helps; the quaternions are not corrected. |
 
+### Data quality alarm
+
+A task trial (not the step 3 calibrations) is checked against these rules, and a red alarm shows for 3 s when one is
+broken (added 2026-12-12 at the user's request for research-grade data; `server.py` *data-quality alarm*,
+`tests/test_quality.py`):
+
+- **At the start:** an IMU in use has no valid heading: it restarted and was not restored, lost its jig alignment, or
+  its heading came from the standing posture, the forward bend or the magnetometer bridge (none of these three is
+  validated against a reference yet). There is also an alarm when the participant has no spine calibration.
+- **During the trial:** an IMU restarted (heading lost: re-record), or an IMU sent no data (`<IMU>_ok` = 0) in any
+  frame. Every missing frame counts; a short dropout with the heading kept still leaves frames empty.
+- **At Stop:** one alarm lists everything that was found.
+
+Frames lost on the radio are not counted: the SD copy fills them. The result is saved in `summary.json` as
+`quality` (`research_grade` true / false, `issues`, `missing_frames` per IMU, `restarted`) and each alarm as a
+`quality` row in `events.csv`; the recorded data is not changed. These rules are the lab's own choice of "research
+grade" (complete data, a heading from the jig or a still-stand re-zero), not a published standard.
+
 ### Settings (⚙ in the top bar, key `S`)
 
 A drawer on the right, as in the IMU DAQ GUI. It opens from every step and from Data review (the same button and key

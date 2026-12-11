@@ -177,6 +177,7 @@ class App:
         self.last_q_pc = {}                    # imu -> PC time of its last frame with ok=1
         self.mag_bridge = {}                   # imu -> pending bridge (restart seen, window after not complete)
         self.mag_bridge_last = {}              # imu -> last result (for the GUI and the log)
+        self.quality_alarm = {"n": 0, "text": "", "t": None}   # newest data-quality alarm (GUI shows it for 3 s)
         # GoPros on the USB cable (gopro.py, the IMU DAQ GUI's module): started before and stopped after every trial
         # (not six-face jig trials). Their settings live in settings.json "gopro" (Settings drawer).
         self.gopro = GoProRig(lambda level, text, src="gopro": self.log(level, text, src), s.get("gopro"))
@@ -968,6 +969,10 @@ class App:
               "up_s": self.stat.get("up_s", ""), "rssi": self.dongle.get("rssi", "") if self.link.kind == "dongle" else "",
               "phase": phase}
         self.restart_log.append(ev)
+        q = getattr(rec, "quality", None) if rec else None
+        if q is not None and kind == "imu_restart" and target in self.used and target not in q["restarted"]:
+            q["restarted"].append(target)
+            self._quality_alarm(rec, f"{target} restarted during this trial: heading lost, re-record")
         try:
             path = os.path.join(self.data_dir, "imu_restart_log.csv")
             if os.path.exists(path):                     # an older column set: keep that file, start a new one
@@ -1189,6 +1194,13 @@ class App:
             r = self.rec
             if r is not None and not r.closed and r.started and r.imu and self._rec_takes(r, f["frame"], pc):
                 r.frame(f, t, pc, x)
+                q = getattr(r, "quality", None)
+                if q is not None:
+                    for k, nm in enumerate(self.used[:n]):
+                        if not f["ok"][k]:
+                            q["missing"][nm] = q["missing"].get(nm, 0) + 1
+                            if q["missing"][nm] == 1:
+                                self._quality_alarm(r, f"{nm}: no data in this trial from {pc - r.t0:.1f} s (IMU not answering)")
 
     # ---------------- recording ----------------
     def start(self, body):
@@ -1263,6 +1275,11 @@ class App:
                 self.log("warn", note)
         if self.spine_cal and imu:
             recorder.write_json(os.path.join(rec.dir, "spine_cal.json"), self.spine_cal)
+        rec.quality = None
+        if imu and body.get("task") not in IMU_CAL_TASKS:
+            rec.quality = {"missing": {}, "restarted": [], "start": self._quality_at_start(used)}
+            if rec.quality["start"]:
+                self._quality_alarm(rec, "; ".join(rec.quality["start"]))
         rec.gopro = None
         if self.gopro.cfg.get("enabled") and body.get("video", True) and body.get("task") != "jigcal":
             with self.lock:
@@ -1533,6 +1550,15 @@ class App:
         else:
             self.stop_pending = True
             extra["stop_note"] = "stopped while the link was down; the board stops when it is back"
+        q = getattr(rec, "quality", None)
+        if q is not None:
+            issues = list(q["start"]) + [f"{n} restarted during the trial (heading lost)" for n in q["restarted"]] \
+                + [f"{n} without data for {v} frame(s)" for n, v in sorted(q["missing"].items())]
+            extra["quality"] = {"research_grade": not issues, "issues": issues,
+                                "missing_frames": dict(q["missing"]), "restarted": list(q["restarted"]),
+                                "rules": "docs/gui.md, Data quality alarm"}
+            if issues:
+                self._quality_alarm(rec, "Not research grade, re-record: " + "; ".join(issues), during=False)
         with self.lock:
             extra["link_drops"] = self.link_drops
             summ = rec.close(extra)
@@ -2012,6 +2038,7 @@ class App:
                 "spine_cal_rev": self.spine_cal_rev, "spine_cal_stale": self.cal_stale(), "spine_cal_who": self.cal_who,
                 "spine_cal_jig_lost": self.cal_jig_lost(),
                 "rezero": self.rezero_live,
+                "quality_alarm": self.quality_alarm,
                 "mag_bridge": {"pending": sorted(self.mag_bridge),
                                "last": {n: {k: v.get(k) for k in ("ok", "why", "jump_deg", "when")} for n, v in self.mag_bridge_last.items()}},
                 "extras": self.extras_on, "gopro": self.gopro.snapshot(), "emg": self.emg.snapshot(),
@@ -2372,6 +2399,51 @@ class App:
                  f"heading re-zeroed for {', '.join(done)} from {source}: " + ", ".join(f"{n} {res['imus'][n]['heading_deg']:+.1f} deg" for n in done)
                  + f"; tilt mismatch {res['tilt_mismatch_deg']:.1f} deg; {len(fixed)} trial(s) updated")
         return dict(out, result=res)
+
+    # ---------------- data-quality alarm (user, 2026-12-12) ----------------
+    # "To collect research grade data, if you think the recorded data doesn't meet research grade precision, give me an
+    # alarm in the GUI (goes down after 3 s)." A task trial (not the step 3 calibrations) is flagged when an IMU in use:
+    #   - had no valid heading when the trial started: restarted and not restored (cal_stale), jig alignment lost
+    #     (cal_jig_lost), or its heading taken from the standing posture (heading_standing, not yet replaced by the
+    #     forward bend), from the forward bend (heading_bend: on juno's data 3-6 deg, mixed against the standing
+    #     yaw, not validated), or from the magnetometer bridge since the still hold (rezero with rel "magnetometer":
+    #     not validated against a reference, 2026-12-11 replay 3-5 deg with a 16 deg worst case);
+    #   - restarted during the trial (heading lost from there on);
+    #   - sent no data (ok = 0) in any frame of the trial: that frame is missing for every angle of that IMU.
+    # Frames lost on the radio are not flagged: the SD copy fills them. The alarm is a 3 s banner; summary.json
+    # gets "quality" {research_grade, issues}, events.csv a "quality" row. Recorded data is not changed.
+    def _quality_at_start(self, used):
+        c = self.spine_cal or {}
+        out = []
+        if not c.get("q0"):
+            return ["no spine calibration for this participant"]
+        st = [n for n in self.cal_stale() if n in used]
+        jl = [n for n in (self.cal_jig_lost().get("imus") or []) if n in used]
+        hs = [n for n in (c.get("heading_standing") or []) if n in used and n not in st and n not in jl]
+        mb = sorted({n for r in (c.get("rezero") or []) if r.get("rel") == "magnetometer" for n in (r.get("imus") or {})
+                     if n in used and n not in st and n not in jl and (self._ts((c.get("align_when_imu") or {}).get(n)) or 0)
+                     <= (self._ts(r.get("when")) or 0) + 1})
+        if st:
+            out.append(f"{', '.join(st)} restarted and the heading is not restored")
+        if jl:
+            out.append(f"{', '.join(jl)} lost the jig alignment")
+        if hs:
+            out.append(f"{', '.join(hs)} heading from the standing posture (do the forward bend)")
+        hb = [n for n in (c.get("heading_bend") or {}) if n in used and n not in st and n not in jl and n not in hs]
+        if hb:
+            out.append(f"{', '.join(hb)} heading from the forward bend (not validated)")
+        if mb:
+            out.append(f"{', '.join(mb)} heading from the magnetometer bridge (not validated)")
+        return out
+
+    def _quality_alarm(self, rec, text, during=True):
+        with self.lock:
+            self.quality_alarm = {"n": self.quality_alarm["n"] + 1, "text": text, "t": time.time()}
+        try:
+            rec.event("quality", text, after_close=not during)
+        except TypeError:
+            rec.event("quality", text)
+        self.log("warn", ("data quality: " if during else "") + text)
 
     # ---------------- magnetometer bridge: heading jump of a restarted IMU (magbridge.py) ----------------
     # User, 2026-12-11 ("procede" on: automatic first estimate after each restart from the magnetometer, the 3 s
