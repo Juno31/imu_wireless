@@ -788,7 +788,7 @@
         ["Trigno SDK", m.connected ? `${c.host || "127.0.0.1"} · ${m.version || ""}` : m.error || "not connected"],
         ["Base", m.connected ? [m.base.serial, m.base.firmware].filter(Boolean).join(" · ") : "—"],
         ["EMG rate", m.connected ? `${r.emg_hz ?? "?"} Hz EMG · ${r.aux_hz ?? "?"} Hz AUX · ${c.rate_mode === "native" ? "sensors' own rate" : "fixed, resampled"}` : "—"],
-        ["Files", `${c.file_name || "emg"}.csv${c.save_aux !== false ? " + _aux" : ""}${c.save_timing !== false ? " + _timing" : ""} · ${c.columns === "all" ? "all 16 slots" : "active sensors"}`],
+        ["Files", `${c.file_name || "emg"}.csv + .xlsx${c.save_aux !== false ? " + _aux" : ""}${c.save_timing !== false ? " + _timing" : ""} · ${c.columns === "all" ? "all 16 slots" : "active sensors"}`],
       ];
       const sens = paired.length ? `<table class="kvt mono"><tr><th>Sensor</th><th>Mode</th><th>Native rates</th><th>State</th></tr>` + paired.map((x) =>
         `<tr><td>${x.slot} · ${esc(names[x.slot] || `S${x.slot}`)}</td><td>${esc(x.mode ?? "")}${modes.has(String(x.mode)) ? ` · ${esc(modes.get(String(x.mode)))}` : ""}</td>` +

@@ -1551,6 +1551,7 @@ class App:
                     self.last_summary["emg_samples"] = r["samples"]
                     self.last_summary["emg_t0_window_ms"] = r["sync"]["emg_t0_window_ms"]
                     self.last_summary["emg_files"] = [f for f in r["files"].values() if f]
+                    self._emg_xlsx(rec.dir, r["files"].get("emg"))
                     if self.emg.stop_trigger:
                         rec.event("emg_stop_trigger", "the Trigno base stopped on its stop trigger", after_close=True)
             except Exception as e:  # noqa: BLE001
@@ -1574,6 +1575,26 @@ class App:
         if summ["missing"] and rec.sd_file and self.settings["auto_fill"] and self.board_reachable():
             threading.Thread(target=self._auto_fill, args=(rec.rel,), daemon=True).start()
         return {"ok": True, "summary": self.last_summary}
+
+    def _emg_xlsx(self, folder, name):
+        """Write <emg>.xlsx (the EMG with a "Raw EMG Signals" chart, emg_xlsx.py) next to the EMG CSV, off the
+        caller's thread, so Stop is not held up (0.2-0.3 s for 30 000-53 000 samples, measured 2026-12-11 in the
+        cloud container on recordings of S999). Never raises: a failure is a line in the log."""
+        if not name:
+            return
+
+        def run():
+            try:
+                import emg_xlsx
+                r = emg_xlsx.write(os.path.join(folder, name))
+                rel = os.path.relpath(folder, self.data_dir).replace(os.sep, "/")
+                if r.get("ok"):
+                    self.log("info", f"saved {rel}/{r['file']}: EMG with the Raw EMG Signals chart ({r['rows']} samples)", "emg")
+                else:
+                    self.log("warn", f"no {os.path.splitext(name)[0]}.xlsx for {rel}: {r.get('skipped')}", "emg")
+            except Exception as e:  # noqa: BLE001
+                self.log("warn", f"EMG Excel copy failed: {e}", "emg")
+        threading.Thread(target=run, daemon=True, name="emg-xlsx").start()
 
     def _mag_compare(self, folder, quiet=False):
         """Write mag_compare.json into a trial folder (mag_compare.py), off the caller's thread."""
