@@ -181,7 +181,7 @@ class C1_BluetoothBytes(unittest.TestCase):
         notes = []
         r = run(gc.Session(cam, notes.append).provision("LabCams", "secret"))
         self.assertEqual(r, {"cert": CERT, "username": "gopro", "password": "pw-1234", "ip": "192.168.50.21",
-                             "mac": "0657471a2b3c", "ssid": "LabCams", "mhz": 5180})
+                             "mac": "0657471a2b3c", "ssid": "LabCams", "mhz": 5180, "mhz_all": [5180]})
         self.assertIsNotNone(cam.clock)
         acts = cam.actions()
         self.assertIn((0x02, 0x05), acts)          # new network: RequestConnectNew
@@ -201,6 +201,11 @@ class C1_BluetoothBytes(unittest.TestCase):
         run(gc.Session(cam2).provision("LabCams", "", renew=True))
         acts = cam2.actions()
         self.assertLess(acts.index((0xF1, 0x66)), acts.index((0xF1, 0x67)))
+
+    def test_one_name_on_both_bands(self):
+        cam = BleCamera(networks=[("Lab", 2427, 0x01), ("Lab", 5745, 0x01)])
+        r = run(gc.Session(cam).provision("Lab", "secret"))
+        self.assertEqual((r["mhz"], r["mhz_all"]), (5745, [2427, 5745]))
 
     def test_setup_known_network_and_failures(self):
         cam = BleCamera(networks=[("LabCams", 5745, 0x03)])       # authenticated + configured

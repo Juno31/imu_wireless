@@ -1147,7 +1147,7 @@
         `<div class="camrow ${r.state === "done" ? "ok" : r.state === "error" ? "bad" : "busy"}"><i></i><b>${esc(n)}</b><span>${esc(r.text || r.state)}</span></div>`).join("")
         + `<div class="camrow ${job.error ? "bad" : job.running ? "busy" : ""}"><i></i><span>${esc(job.error || job.phase)}</span></div>` : "";
       const saved = (co.cams || []).map((c) => `<div class="camrow" title="${esc((c.serial ? "serial " + c.serial + " · " : "") + "set up " + c.when)}"><i></i><b>${esc(c.name)}</b>` +
-        `<span>${esc(c.ssid || "")}${c.mhz ? " · " + (c.mhz >= 4900 ? "5 GHz" : "2.4 GHz") : ""}</span><span class="mono">${esc(c.ip)}</span>` +
+        `<span>${esc(c.ssid || "")}${(c.mhz_all || []).length > 1 ? " · 2.4 + 5 GHz, camera picks" : c.mhz ? " · " + (c.mhz >= 4900 ? "5 GHz" : "2.4 GHz") : ""}</span><span class="mono">${esc(c.ip)}</span>` +
         `<button class="btn small ghost" data-forget="${esc(c.name)}" ${lock || running ? "disabled" : ""} title="Remove this camera's WiFi setup from this PC (the camera is not changed)">Forget</button></div>`).join("");
       const html = jobRows + (saved ? `<div class="camnote">Set up on this PC:</div>` + saved : `<div class="camnote">No camera set up for WiFi yet.</div>`);
       if ($("gpSetupList").dataset.h !== html) { $("gpSetupList").dataset.h = html; $("gpSetupList").innerHTML = html; }
