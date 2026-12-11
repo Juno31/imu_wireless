@@ -40,6 +40,17 @@ A live drawing of the body module (`static/connections.js`): Teensy, bridge, bot
 each part OK or with the fault found (`@scan` / `@pod` lines of the firmware), a *Check first* list, and a reset
 button on each problem. Cards on the same page: **Hardware reset**, **IMU restarts** (per IMU: restarts, heading kept
 or lost, I2C errors; the log is `data/imu_restart_log.csv`) and the **USB dongle**.
+**Cameras in the drawing** (2026-12-11): while video is on (Settings → GoPro cameras), the GoPros are drawn top right,
+from the PC: over **USB** one cable per camera; over **WiFi (COHN)** the PC goes to a box for the WiFi network (its name
+from the camera setup; a router or the PC's hotspot) and from there to each camera. Each camera box shows the GUI's
+name (cam1, cam2, …), over WiFi also the camera's own name (e.g. GoPro 8587), its address, the band it was set up on
+(2.4 / 5 GHz) and the battery; its state is READY, REC, COPYING, a warning for battery below 20 % or SD below 5 GB
+(the limits of the Cameras card in the top bar, lab thresholds), OFFLINE, or NOT FOUND (set up for WiFi on this PC but
+never answered). Not connected yet: one *Check first* entry with *Connect cameras*. A **Cameras** card joins the
+status cards, and *ALL CONNECTED* needs every camera ready. With video off the branch is drawn dimmed (OFF) and is
+not checked. Checked in a browser on the simulator (`--sim-gopro 3`, with and without `--sim-gopro-wifi`), not yet
+with the real cameras.
+
 
 **Linked, but the Teensy sends nothing:** the bridge counts the packets it gets from the Teensy (`@bridge … rx=`).
 When that count stands still for 3 s while the link to the bridge is up, the *Board* tile shows *Teensy silent* with
