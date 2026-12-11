@@ -317,6 +317,9 @@ found from the PC's own address on that network, no setup. Press *Connect* in Se
   `offset_src`, `residual_ms`. Made with the offsets current when the button is pressed: press it again after
   changing an offset. Re-encoded (libx264, CRF 18, audio kept as AAC), so it is for viewing and frame counting; for
   pixel analysis use the camera's file from `first_frame` on. The camera's files are not changed.
+  When an aligned file is open elsewhere (a video player, Video pose reading it), Windows does not let the new copy
+  replace it; the save waits up to 30 s for it to be closed, then says which file is held and keeps the old one
+  (seen 2026-12-12 as "[WinError 5] Access denied").
   `tests/test_video_aligned.py` checks the frame-for-frame match on synthetic videos. Not yet run on a real trial.
 - **Without a camera:** `start.bat --sim --sim-gopro 2` adds two simulated cameras (`host/sim_gopro.py`);
   `--sim-gopro-mp4 FILE` makes them record a real MP4 (to try the player); `--sim-gopro-wifi` makes them WiFi cameras
