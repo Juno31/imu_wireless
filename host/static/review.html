@@ -107,8 +107,10 @@
               <button class="btn small" id="rvVidSave" title="Keep this offset for this recording (video/sync.json)">Save offset</button>
               <button class="btn small ghost" id="rvVidReset" title="Back to the sync tap / timestamp offset">Reset</button>
               <button class="btn small" id="rvVidFetch" title="Copy this trial's video from the camera's SD card over USB"><i class="ic ic-download" aria-hidden="true"></i>Fetch video</button>
+              <button class="btn small" id="rvVidAlign" title="Save every camera's video cut to the same span of the IMU recording: same number of frames, frame k = the same moment in every file (video/aligned/). The camera's files stay as they are.">Save aligned videos</button>
             </div>
             <p class="cap" id="rvVidSrc"></p>
+            <p class="cap" id="rvVidAligned"></p>
           </section>
           <section class="card rv-plotcard" id="rvImuCard">
             <div class="fileshead"><h2>IMU</h2><span class="hint" id="rvImuHint"></span><div class="spacer"></div>

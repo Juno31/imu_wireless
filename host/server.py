@@ -38,6 +38,7 @@ import mvc                                # noqa: E402
 import participants                       # noqa: E402
 import recorder                           # noqa: E402
 import video_h264                         # noqa: E402
+import video_aligned                      # noqa: E402
 
 APP_VERSION = "1.0.0"
 STATIC = os.path.join(HERE, "static")
@@ -179,6 +180,8 @@ class App:
         # every download, so the copy is ready when the trial is opened.
         self.h264 = video_h264.Converter(lambda level, text, src="video": self.log(level, text, src))
         self.gopro.on_copied = self._video_copied
+        # Review: "Save aligned videos" = every camera cut to the same span of the IMU recording (video_aligned.py)
+        self.aligner = video_aligned.Aligner(lambda level, text, src="video": self.log(level, text, src))
         # the WiFi setup adds cameras (certificate, credentials, address) by itself: keep them in settings.json
         self.gopro.on_cfg = lambda c: None if getattr(self, "sim_gopro", False) else save_settings({"gopro": c})
         # Delsys Trigno EMG through the Trigno SDK (delsys.py): started after the GoPros and before the IMUs, stopped
@@ -2921,6 +2924,17 @@ class Handler(BaseHTTPRequestHandler):
                                 "when": time.strftime("%Y-%m-%d %H:%M:%S")}
                 recorder.write_json(os.path.join(d, "sync.json"), cur)
                 return self._json({"ok": True})
+            if path == "/api/video/aligned":           # Review: aligned copies of the trial's videos (video/aligned/)
+                folder = APP._folder(b.get("rel"))
+                if b.get("action") == "start":
+                    import review_data
+                    d = review_data.load(folder, APP.data_dir)
+                    if not d.get("video") or not d["video"].get("cams"):
+                        raise ValueError("no camera video in this recording")
+                    t = (d.get("imu") or {}).get("t") or []
+                    return self._json({"ok": True, "job": APP.aligner.start(
+                        folder, {"cams": d["video"]["cams"], "imu_end_s": t[-1] if len(t) else None})})
+                return self._json({"ok": True, "job": APP.aligner.state(folder)})
             if path == "/api/video/h264":              # Review: the browser cannot decode a video; make H.264 copies
                 return self._json({"ok": True, "files": APP.video_h264(b.get("rel"), b.get("files"))})
             if path == "/api/gopro/video":             # resolution / frame rate / lens / HyperSmooth for all cameras
