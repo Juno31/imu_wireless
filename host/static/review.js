@@ -41,6 +41,7 @@ function sessTitle(s) {
   if (s.task) return `${tk ? tk.name : s.task_name || s.task} · trial ${String(s.trial_n).padStart(2, "0")}`;
   return [s.subject, s.trial].filter(Boolean).join(" · ") || s.name;
 }
+const SD_SHOWN = new Set();   // recordings whose card was clicked: their Fetch SD copy button shows even without missing frames
 function renderList() {
   const box = $("rvSessions"), q = $("rvSearch").value.trim().toLowerCase(), showCal = $("rvShowCal").checked;
   const list = SESS.filter((s) => (showCal || (s.task !== "static_cal" && s.task !== "jigcal")) &&
@@ -70,10 +71,14 @@ function renderList() {
       : s.no_imu ? `${(s.started || "").slice(11, 16)} · ${s.duration_s ?? 0} s · ${s.samples ? `${s.samples.toLocaleString()} EMG samples` : "video"}`
       : `${(s.started || "").slice(11, 16)} · ${s.duration_s ?? 0} s · ${(s.frames ?? 0).toLocaleString()} frames` + (s.missing ? ` · ${s.missing} missing` : "");
     el.title = s.rel || s.name;
-    el.onclick = () => openRec(s.rel);
+    el.onclick = () => { if (!SD_SHOWN.has(s.rel)) { SD_SHOWN.add(s.rel); renderList(); } openRec(s.rel); };
     box.appendChild(el);
-    // the Teensy's SD copy (same frames, nothing lost on the link): fetch it when it is not in the folder yet
-    if (s.sd_file && s.rel && !(s.files || []).some((f) => f.name.startsWith("sd_"))) {
+    // the Teensy's SD copy (same frames, nothing lost on the link): fetch it when it is not in the folder yet.
+    // A recording without missing frames gains nothing from it in normal use, so its button shows only after the
+    // card was clicked (user, 2026-12-11: "when there is no packet loss, show fetch SD copy only when clicked").
+    // A clicked card keeps its button while the page is open, so clicking a card further down does not pull the
+    // cards above up by a button's height under the pointer.
+    if (s.sd_file && s.rel && !(s.files || []).some((f) => f.name.startsWith("sd_")) && (s.missing || SD_SHOWN.has(s.rel) || (D && D.meta.rel === s.rel))) {
       const b = document.createElement("button");
       b.className = "btn small ghost rv-fetch";
       b.title = `Download ${s.sd_file} from the Teensy's SD card into this recording's folder` + (s.missing ? " and fill the missing frames" : "");
