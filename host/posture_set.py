@@ -9,8 +9,9 @@ body's left-right axis to express it in).
 Files in data/<date>/<subject>/ (none of them changes imu.csv or spine_cal.json):
   posture_set.json      "current": the kept set (jig values, still hold q0 + alignment, forward bend B, the checks, the
                         posture); "candidate": the newest still hold / bend and why it is or is not kept;
-                        "replaced": earlier kept sets (rule 4: old values kept when something is replaced)
-  static_posture.csv    the kept set's posture, one row per angle (written with each new kept set)
+                        "later_valid": later sets that also passed (noted, not used)
+  static/               the kept set, complete: the still-hold and forward-bend trial folders (copies), jig_capture.json
+                        (raw jig samples), jig_alignment.json (jig values used), calibration_set.json, static_posture.csv
   jig_captures/jig_<time>.json   every jig capture with its raw quaternion samples (server.py, /api/info jig_alignment)
 
 A set is kept ("valid") when all of these hold, else the earlier kept set stays and the candidate says what failed:
@@ -20,7 +21,8 @@ A set is kept ("valid") when all of these hold, else the earlier kept set stays 
   still_no_restart / bend_no_restart   no IMU restarted (new heading) during the still-hold / forward-bend recording
   bend_done       a forward bend with this still hold (bend_from_recording: peak >= 15 deg)
   bend_twist      twist in the bend <= 25 deg (the GUI's existing warning limit; lab threshold, no literature source)
-The newest set that passes replaces the kept one. An attempt that fails, or a still hold without a bend yet, does not.
+The FIRST set that passes is kept and copied to static/; a newer set never replaces it (user, 2026-12-12), nor does an
+attempt that fails or a still hold without a bend yet.
 
 Posture (each adjacent pair of IMUs, upper relative to lower): rel = conj(q0_lo) * q0_up of the jig-aligned still-hold
 quaternions, expressed in the lower segment's body axes (M = conj(q0_lo) * B, R = conj(M) * rel * M), intrinsic X-Y-Z
@@ -42,7 +44,7 @@ import numpy as np
 
 import spine_export as se
 
-FILE, CSV_FILE = "posture_set.json", "static_posture.csv"
+FILE, CSV_FILE, STATIC_DIR = "posture_set.json", "static_posture.csv", "static"
 FORMAT = 1
 BEND_TWIST_MAX_DEG = 25.0         # app.js shows "use a straighter trial" above this (lab threshold, no source)
 ALIGN_TOL = 1e-4                  # align equal to the jig's q_world_offset (6-decimal file values)
@@ -176,7 +178,7 @@ def update(subject_dir, cal, jig, folder_of, now=None):
     if not subject_dir or not cal or not cal.get("q0"):
         return read(subject_dir)
     p = os.path.join(subject_dir, FILE)
-    doc = _read(p) or {"format": FORMAT, "current": None, "candidate": None, "replaced": []}
+    doc = _read(p) or {"format": FORMAT, "current": None, "candidate": None, "later_valid": []}
     cand = doc.get("candidate") or {}
     src = cal.get("source") or {}
     old_still = cand.get("still") or {}
@@ -198,24 +200,58 @@ def update(subject_dir, cal, jig, folder_of, now=None):
     cand["valid"] = all(c["ok"] for c in cand["checks"])
     cand["posture"] = posture(still["q0"], bend["B"], cal.get("map")) if bend else None
     cur = doc.get("current") or {}
-    same_as_cur = cur and (cur.get("still") or {}).get("rel") == still.get("rel") and (cur.get("bend") or {}).get("rel") == (bend or {}).get("rel") \
+    same_as_cur = bool(cur) and (cur.get("still") or {}).get("rel") == still.get("rel") and (cur.get("bend") or {}).get("rel") == (bend or {}).get("rel") \
         and _same_q((cur.get("bend") or {}).get("B"), (bend or {}).get("B"))
     changed = False
-    if cand["valid"] and not same_as_cur:
-        if cur:
-            doc["replaced"] = list(doc.get("replaced") or []) + [dict(cur, replaced=_iso(now))]
+    if cand["valid"] and not cur:
+        # the FIRST complete set is kept; a newer one never replaces it (user, 2026-12-12 00:17 KST: "newer one should
+        # not replace older one. one complete set of data should be saved in 'static' folder")
         doc["current"] = dict(cand, kept=_iso(now))
         changed = True
+    elif cand["valid"] and not same_as_cur:
+        later = list(doc.get("later_valid") or [])
+        if not any((x.get("still") or {}).get("rel") == still.get("rel") and (x.get("bend") or {}).get("rel") == bend["rel"] for x in later):
+            doc["later_valid"] = later + [dict(cand, noted=_iso(now))]
+    cand["is_kept"] = same_as_cur or changed
     doc["candidate"] = cand
     doc["format"] = FORMAT
-    doc["note"] = ("current = the kept calibration set (jig + still hold + forward bend that passed every check) and the "
-                   "participant's standing posture from it; candidate = the newest still hold / bend and its checks; "
-                   "replaced = earlier kept sets. See host/posture_set.py for the definitions.")
+    doc["note"] = ("current = the kept calibration set (the first jig + still hold + forward bend of this participant folder that "
+                   "passed every check), copied complete into static/, and the participant's standing posture from it; "
+                   "candidate = the newest still hold / bend and its checks; later_valid = later sets that also passed "
+                   "(not used). See host/posture_set.py for the definitions.")
     os.makedirs(subject_dir, exist_ok=True)
-    _write(p, doc)
     if changed:
-        write_csv(subject_dir, doc["current"])
+        doc["current"]["static_dir"] = save_static(subject_dir, doc["current"], folder_of)
+    _write(p, doc)
     return doc
+
+
+def save_static(subject_dir, cur, folder_of):
+    """Copy the kept set complete into <subject>/static/: the still-hold and bend recordings (whole trial folders),
+    the jig capture (raw samples when the GUI saved them) and the jig values used, the set and the posture.
+    Never overwrites: an existing static/ folder (from another kept set) is left as it is and the copy goes to
+    static_<time>/."""
+    import shutil
+    dst = os.path.join(subject_dir, STATIC_DIR)
+    if os.path.exists(dst):
+        dst = os.path.join(subject_dir, STATIC_DIR + "_" + time.strftime("%Y%m%d_%H%M%S"))
+    os.makedirs(dst)
+    st, bd = cur["still"], cur["bend"]
+    for rel in (st.get("rel"), bd.get("rel")):
+        f = folder_of(rel) if rel else None
+        if f and os.path.isdir(f):
+            shutil.copytree(f, os.path.join(dst, os.path.basename(f)))
+    jig = st.get("jig") or {}
+    cap = os.path.join(subject_dir, jig["capture_file"]) if jig.get("capture_file") else None
+    if cap and os.path.isfile(cap):
+        shutil.copy2(cap, os.path.join(dst, "jig_capture.json"))
+    _write(os.path.join(dst, "jig_alignment.json"), dict(jig, note="jig values of the kept set (copied from posture_set.json)"))
+    _write(os.path.join(dst, "calibration_set.json"), dict(cur, note=(
+        "the kept calibration set: jig (jig_alignment.json, jig_capture.json = raw samples when saved), still hold and "
+        "forward bend (the trial folders here, copies of the originals in the participant folder), checks and posture "
+        "(also static_posture.csv). Definitions: host/posture_set.py")))
+    write_csv(dst, cur)
+    return os.path.basename(dst)
 
 
 def _q0_same(a, b):
@@ -261,4 +297,10 @@ def summary(doc):
         st, bd = x.get("still") or {}, x.get("bend") or {}
         return {"valid": x.get("valid"), "kept": x.get("kept"), "jig_when": (st.get("jig") or {}).get("when"),
                 "still": st.get("rel"), "bend": bd.get("rel"), "checks": x.get("checks"), "posture": x.get("posture")}
-    return {"current": s(doc.get("current")), "candidate": s(doc.get("candidate")), "replaced": len(doc.get("replaced") or [])}
+    cand = s(doc.get("candidate"))
+    if cand:
+        cand["is_kept"] = bool((doc.get("candidate") or {}).get("is_kept"))
+    cur = s(doc.get("current"))
+    if cur:
+        cur["static_dir"] = (doc.get("current") or {}).get("static_dir")
+    return {"current": cur, "candidate": cand, "later_valid": len(doc.get("later_valid") or [])}
