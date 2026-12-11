@@ -180,10 +180,15 @@ def timecode_start(tod_s, offset_s, t_ref):
     return min((base + k * 86400.0 for k in (-1, 0, 1)), key=lambda t: abs(t - t_ref))
 
 
-# Lab threshold, no source: a timecode start more than this outside [start request, encoding seen] is not used
-# (a wrong clock measurement or a timecode rule that does not hold for that camera / frame rate).
-TC_WINDOW_MARGIN_S = 0.5
+# Lab thresholds, no source: a timecode start earlier than the start request by more than TC_EARLY_S (a first frame
+# cannot come before the request; the margin covers the clock measurement's bound) or later than "encoding seen" by
+# more than TC_LATE_S is not used (a clock that moved since it was measured, or a timecode rule that does not hold
+# for that camera / frame rate). On 2026-12-11 the first frame came 0.56 to 1.36 s after the request and before
+# "encoding seen" in every WiFi trial with a valid clock (three HERO13 on the lab PC's Windows mobile hotspot).
+TC_EARLY_S = 0.1
+TC_LATE_S = 0.5
 CLOCK_SECS = 6.0          # length of one clock measurement (2026-12-11: 4 to 8 s gave +-26 to 41 ms over WiFi)
+CLOCK_MOVE_S = 0.02      # lab threshold: before / after measurements further apart than their bounds + this = moved
 CLOCK_EVERY_S = 300.0     # lab choice: measure again while idle after this long (clock drift not measured)
 
 
@@ -671,13 +676,19 @@ class GoProRig:
             c = min(clocks, key=lambda x: x["bound_s"])
             t0 = timecode_start(out["tod_s"], c["offset_s"], r["t_send_unix"])
             hi = r.get("t_encoding_unix") or r.get("t_ack_unix") or r["t_send_unix"]
-            ok = r["t_send_unix"] - TC_WINDOW_MARGIN_S <= t0 <= hi + TC_WINDOW_MARGIN_S
+            ok = r["t_send_unix"] - TC_EARLY_S <= t0 <= hi + TC_LATE_S
             out.update(t0_unix=round(t0, 4), after_send_ms=round(1e3 * (t0 - r["t_send_unix"]), 1),
                        offset_ms=round(1e3 * c["offset_s"], 1), bound_ms=round(1e3 * c["bound_s"], 1),
                        clock="before start" if c is before else "after stop", ok=ok)
+            moved = False
             if before and after:          # how far the camera clock moved during the trial
-                out["clock_change_ms"] = round(1e3 * (after["offset_s"] - before["offset_s"]), 1)
-            if not ok:
+                ch = after["offset_s"] - before["offset_s"]
+                out["clock_change_ms"] = round(1e3 * ch, 1)
+                moved = abs(ch) > before["bound_s"] + after["bound_s"] + CLOCK_MOVE_S
+            if moved:                     # which of the two held at the start is unknown
+                out["ok"] = False
+                out["error"] = f"the camera clock moved {out['clock_change_ms']:+.0f} ms during the trial: not used"
+            elif not ok:
                 out["error"] = (f"timecode start {out['after_send_ms']:+.0f} ms from the start request, outside the "
                                 "start timestamps: not used")
         self._write(session_dir, {"timecode": {name: out}})

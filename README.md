@@ -684,8 +684,9 @@ does not set the clock more finely; it **measures** it instead and uses the time
   same rule is assumed for other frame rates (not measured).
 - **Result:** `video.json` `timecode` per camera: the timecode, frame rate, first frame on the PC clock (`t0_unix`),
   how long after the start request (`after_send_ms`), the clock measurement used (before the start or after the stop,
-  the tighter one; `bound_ms`) and, with both, how far the clock moved during the trial (`clock_change_ms`). A first
-  frame more than 0.5 s outside [start request, encoding seen] is not used (lab threshold). Review then puts the
+  the tighter one; `bound_ms`) and, with both, how far the clock moved during the trial (`clock_change_ms`; more than the two bounds + 20 ms,
+  lab threshold: not used). A first
+  frame more than 0.1 s before the start request or 0.5 s after *encoding seen* is not used (lab thresholds). Review then puts the
   video at `t0_unix` − (PC time − IMU time of the fastest-arriving IMU frame).
 - **Measured on the real cameras (2026-12-11, three HERO13 Black over WiFi, two trials, three PC beeps each, beep
   onsets found in each camera's audio):** "beep heard − beep sent" on the camera clock was constant per camera within
@@ -693,6 +694,13 @@ does not set the clock more finely; it **measures** it instead and uses the time
   about 6 ms. So **camera to camera** the timecode with the measured clock agrees within about 6 ms. **Camera to
   PC / IMU** it is as good as the clock measurement (±26 to 41 ms); the audio could not test that part, because the
   PC's sound output delay (about 290 ms in that test, the same on all cameras) is not known separately.
+- **Test recordings in the GUI the same evening (three HERO13 on the lab PC's Windows mobile hotspot, clocks
+  measured once afterwards, start beep 1320 Hz and stop beep 440 Hz found in each camera's audio):** in the trial
+  recorded 2 min before the clock measurement the beep heard by the three cameras, placed by timecode + clock, agreed
+  within 2.3 ms (start) and 2.7 ms (stop); in one 8 min earlier within 27 ms (start beep). In five trials 20 min
+  earlier they were up to 0.66 s apart: the camera clocks had moved since (cause not found). That is why the GUI
+  measures the clock before every start and after every stop instead of once per session, and writes
+  `clock_change_ms`.
 - **For a tighter tie to the IMU:** the sync tap (`tools/gopro_sync.py`) stays the reference. Not built yet: finding
   the GUI's start / stop beep in each camera's audio automatically, which would need the sound output delay of the
   PC measured once.

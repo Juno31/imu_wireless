@@ -9,6 +9,7 @@ Pass criteria, set before the code:
   T4  GoPro.clock_offset against the simulated camera: within its bound of the simulated offset
   T5  end to end (needs ffmpeg): a recording with a simulated camera that writes a timecode gives video.json
       "timecode" ok, with the first frame within 10 ms of the simulated first frame (PC clock)
+  T5b a camera clock that moves between the measurement before the start and the one after the stop is not used
   T6  Review: timecode comes after a hand-set offset and a sync tap, before the start timestamps
 """
 import json
@@ -150,6 +151,21 @@ class TimecodeWithRecordings(unittest.TestCase):
         os.remove(os.path.join(d, "video", "sync_tap.json"))
         self.assertAlmostEqual(review_data.load(d, self.app.data_dir)["video"]["cams"][0]["offset_s"],
                                tc["t0_unix"] - a, places=3)
+
+    def test_t5_clock_moved_during_trial_is_not_used(self):
+        if not video_h264.find_ffmpeg():
+            self.skipTest("ffmpeg not found")
+        self.connect(1, tc_fps=120000 / 1001)
+        cam = self.cams[0]
+        g = self.app.gopro.online()[0]
+        self.assertTrue(wait_for(lambda: g.clock is not None, 10))
+        d, r = self.record(before_stop=lambda: setattr(cam, "clock_s", cam.clock_s + 0.3))
+        p = os.path.join(d, "video", "video.json")
+        self.assertTrue(wait_for(lambda: "cam1" in (vjson(p).get("timecode") or {}), 30))
+        tc = vjson(p)["timecode"]["cam1"]
+        self.assertFalse(tc.get("ok"), tc)
+        self.assertIn("moved", tc.get("error", ""))
+        self.assertAlmostEqual(tc["clock_change_ms"], 300, delta=60)
 
     def test_t6_bad_timecode_falls_back_to_timestamps(self):
         import review_data
