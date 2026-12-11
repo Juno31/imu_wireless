@@ -67,6 +67,9 @@ class Sim:
         # The simulated lab bends the field: each IMU's magnetic heading is off by a constant (mag_off) plus a part that
         # grows with the forward bend (mag_bend, largest at the pelvis: it comes closest to the "steel" in the floor)
         self.mag_us = 0
+        # heading of each IMU's game rotation vector after its restarts (lose(..., jump_deg=)); the rotation vector
+        # (with magnetometer) does not take it: it points at magnetic north whatever the start-up (2026-12-11)
+        self.restart_jump = [0.0] * len(NAMES)
         self.ms_hold = None
         self.mag_off = [0.5, -0.8, 1.0, -1.5, 2.0, 3.0]
         self.mag_bend = [0.0, 0.5, 1.0, 3.0, 6.0, 10.0]
@@ -156,7 +159,7 @@ class Sim:
         self.state[i], self.ok[i] = st, 1 if st == "ok" else 0
         self.say(f"@pod {n} bus={'A' if i < 3 else 'B'} ch={i % 3} addr={'4A' if st in ('ok', 'nostart', 'lost') else '-'} state={st}")
 
-    def lose(self, i, why="i2c", kept=True, reset_by=None, down_ms=60, extra=""):
+    def lose(self, i, why="i2c", kept=True, reset_by=None, down_ms=60, extra="", jump_deg=0.0):
         """Test hook: IMU i is lost while running and comes back, as firmware 2.4 reports it. kept=True: it was found
         again without a reset (same heading). Else reset_by self / host / unknown. Firmware 2.3 ("fw23"): plain
         'state=lost', then 'state=ok', and the IMU was reset."""
@@ -172,6 +175,8 @@ class Sim:
                 back = f"@pod {n} bus={bus} ch={ch} addr=4A state=ok kept={int(kept)} reset={rb} down_ms={down_ms}" + extra
 
             def ok():
+                if not kept:
+                    self.restart_jump[i] += jump_deg       # the reset gave the game rotation vector a new heading
                 self.state[i], self.ok[i] = "ok", 1
                 self.say(back)
             self.later(down_ms / 1000.0, ok)
@@ -447,7 +452,9 @@ class Sim:
                 self.send("F", struct.pack("<IIBBB", old_frame, t_us, 0x3F, 0x3F, len(NAMES))
                           + struct.pack(f"<{4 * len(NAMES)}h", *([16384, 0, 0, 0] * len(NAMES)))
                           + struct.pack(f"<{len(NAMES)}i", *([1000] * len(NAMES))))
-        q = self.quats(t_us / 1e6)
+        q = qtrue = self.quats(t_us / 1e6)
+        if any(self.restart_jump):
+            q = [qmul(qaxis([0, 0, 1], self.restart_jump[i]), qq) if self.restart_jump[i] else qq for i, qq in enumerate(q)]
         ages = [random.randint(300, 7000) for _ in NAMES]
         okb = sum(b << i for i, b in enumerate(self.ok))
         frb = sum(1 << i for i in range(len(NAMES)) if self.ok[i] and not (self.stall[i] and random.random() < 0.5))
@@ -475,7 +482,7 @@ class Sim:
         ms, mnew = None, 0
         if self.mag_us:
             if self.ms_hold is None or self.frame % max(1, self.mag_us // FRAME_US) == 0:
-                self.ms_hold, mnew = [self.mag_sample(i, qq) for i, qq in enumerate(q)], okb
+                self.ms_hold, mnew = [self.mag_sample(i, qq) for i, qq in enumerate(qtrue)], okb
             ms = self.ms_hold
             mp = struct.pack("<IBBB", self.frame, len(NAMES), mnew, mnew)
             c16 = lambda v: max(-32768, min(32767, round(v)))

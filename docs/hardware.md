@@ -192,6 +192,30 @@ jig (`host/spinecal.py`, `server.py` *heading check*, `tests/test_rezero.py`):
   posture* applies it anyway, with a warning. Both limits are lab thresholds without a literature source: a tilt
   about one horizontal axis leaves the heading exact, a tilt about two axes costs at most 1.0° of heading at 15°
   (test H1 in `tests/test_rezero.py`).
+- **Magnetometer bridge (2026-12-11, `host/magbridge.py`, `tests/test_mag_bridge.py`):** with *Settings → IMU
+  recording → Magnetometer comparison* on (firmware 2.5 or newer, 10 Hz is enough), the GUI measures the heading jump
+  of a restarted IMU itself and no stand is needed. The rotation vector (with magnetometer) keeps pointing at magnetic
+  north through a restart, so the jump is δ before minus δ after (δ = rotation vector heading minus game rotation
+  vector heading): mean of 1.5 s before the IMU was lost against 2 s starting 2 s after it is back (the rotation vector
+  is still settling by 2 to 4° in the first seconds). Restarts of the same IMU before that window is complete count
+  as one. The bar says *Measuring the heading jump with the magnetometer* for about 5 s, then *Heading restored*.
+  The jump is refused, and the 3 s still stand applies as before, when the magnetometer accuracy is below 2 of 3, δ
+  moves more than 3° (SD) in a window, the BNO085's own heading-error estimate is above 20°, there are fewer than
+  5 samples in a window, or the last sample before the restart is more than 30 s old. All of these are lab
+  thresholds from the analysis below, not literature values. An IMU restarted after the still hold gets its offset
+  through the same path as a stand (`spine_cal.json` `rezero[]` with `rel` "magnetometer" and the old offset in
+  `align_before`); an IMU restarted between the jig alignment and the still hold gets its `q_world_offset` and
+  `q_mean` in `jig_alignment.json` turned by the jump (old values in `before_mag_bridge`, `heading_valid_from`), so
+  the jig alignment stays valid for it and the still hold needs no standing-posture fallback. Not used when the
+  IMU's heading was already lost before the restart. Why only across the restart: on juno's recordings δ of IMUs
+  that did not restart moved 2 to 6° from trial to trial and 28 to 43° over a 28 min session (261210 S019), so the
+  magnetometer is not a heading source by itself. Replay on juno's recordings (`tools/mag_bridge_report.py`, 261207
+  S018 + 261210 S019, 135 restarts in 74 bursts): 42 bridged, 14 refused by the gates, 18 not checkable because
+  the recording ended first; against the change of the relative heading to the adjacent IMU (28 bridges whose
+  neighbour did not restart) |difference| median 3.2°, 75th percentile 4.8°, worst 15.8°. That comparison is an
+  upper bound, since it also contains the segments' own movement during the gap. Before the heading-error gate the
+  worst cases were 34 to 55° (S018 T1, BNO085 estimate 52 to 59°). Not yet checked against a reference system or a
+  valid jig alignment, and not yet run live on the real board.
 - **What is kept:** the jig alignment, the still hold and the forward bend. A trial that was running when the IMU
   restarted keeps the old offset before the restart and gets `align_after_restart` in its `spine_cal.json`; Review
   uses the new offset from that moment on.
