@@ -112,14 +112,29 @@
               <button class="btn small ghost" id="rvVidReset" title="Back to the sync tap / timestamp offset">Reset</button>
               <button class="btn small" id="rvVidFetch" title="Copy this trial's video from the camera's SD card over USB"><i class="ic ic-download" aria-hidden="true"></i>Fetch video</button>
               <button class="btn small" id="rvVidAlign" title="Save every camera's video cut to the same span of the IMU recording: same number of frames, frame k = the same moment in every file (video/aligned/). The camera's files stay as they are.">Save aligned videos</button>
+              <button class="btn small" id="rvVidPose" title="Find the participant's body keypoints (shoulders, hips, knees, …) in every aligned video with a pose model (RTMPose, on this PC). Saved in video/pose/; the videos and the IMU data are not changed.">Video pose</button>
+              <button class="btn small hidden" id="rvVid3d" title="Only the 3D step (triangulation and trunk angles) on the saved keypoints, with the camera calibration recorded since">3D angles</button>
+              <button class="btn small ghost" id="rvVidCal" title="This recording shows the ChArUco board (A1, 115 mm squares): first held 1 to 2 m in front of each camera, then flat on the floor in view of every camera for at least 2 s. Finds each camera's lens and placement; saved in video/camcal/ and, when its checks pass, used by every later recording. Normally made by itself after a recording in the Camera calibration tab; this button redoes it.">Camera calibration</button>
+              <label class="rv-check hidden" id="rvVidSkelL" title="Draw the keypoints found by Video pose over the videos"><input type="checkbox" id="rvVidSkel" checked> Skeleton</label>
             </div>
             <p class="cap" id="rvVidSrc"></p>
             <p class="cap" id="rvVidAligned"></p>
+            <div class="rv-prog hidden" id="rvVidAlignedBar"></div>
+            <p class="cap" id="rvVidPoseMsg"></p>
+            <div class="rv-prog hidden" id="rvVidPoseBar"></div>
+            <p class="cap" id="rvVidCalMsg"></p>
           </section>
           <section class="card rv-plotcard" id="rvImuCard">
             <div class="fileshead"><h2>IMU</h2><span class="hint" id="rvImuHint"></span><div class="spacer"></div>
               <div class="seg" id="rvImuMode"><button data-v="ang" class="on">Angles</button><button data-v="acc">Acc</button><button data-v="gyr">Gyro</button></div></div>
             <div class="rv-tracks" id="rvImuTracks"></div>
+          </section>
+          <section class="card rv-plotcard hidden" id="rvP3dCard"><!-- shown when Video pose made 3D trunk angles (video/pose/*_trunk_angles.csv) -->
+            <div class="fileshead"><h2>Video trunk angles vs IMU</h2><span class="hint" id="rvP3dHint"></span><div class="spacer"></div>
+              <div class="seg" id="rvP3dSeg"><button data-v="rel" class="on">Thorax–pelvis</button><button data-v="thorax">Thorax</button><button data-v="pelvis">Pelvis</button></div></div>
+            <div class="rv-tracks" id="rvP3dTracks"></div>
+            <div class="rv-magtables"><table class="rv-magt" id="rvP3dTable"></table></div>
+            <p class="cap" id="rvP3dNote"></p>
           </section>
           <section class="card rv-plotcard hidden" id="rvEmgCard"><!-- shown when the trial has Delsys EMG (emg.json) -->
             <div class="fileshead"><h2>EMG</h2><span class="hint" id="rvEmgHint"></span><div class="spacer"></div>

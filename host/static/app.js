@@ -17,7 +17,8 @@
   const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
   let S = null;                                   // last server status
   let names = [];                                 // IMU names (board order)
-  const VIEWS = ["connect", "session", "cal", "record", "mvc"];   // "participant" was merged into "session"   // "sensorcal" hidden (flownav.js)
+  const VIEWS = ["connect", "session", "cal", "record", "mvc"];
+  let calSub = "sensor";                            // step 3 subtab: "camera" or "sensor" (set from LS below, before route())   // "participant" was merged into "session"   // "sensorcal" hidden (flownav.js)
   let ROUTE = "connect";
   // Settings > IMU recording > Record IMU off: trials record EMG / video only. The board is then not connected, and
   // every part that only serves the IMU set is hidden (body.imu-off, app.css .imu-only / .imuoff-only).
@@ -94,7 +95,8 @@
   // ---------------- routes, slots, folds ----------------
   function route() {
     let r = location.hash.slice(1);
-    if (r.startsWith("cal-")) r = "cal";
+    if (r === "camcal" || r === "cal-camera") { calSub = "camera"; r = "cal"; }
+    else if (r.startsWith("cal-")) { calSub = "sensor"; r = "cal"; }
     if (r === "participant") {                     // merged into step 2: show its part of the page
       r = "session";
       setTimeout(() => { const el = $("participant"); if (el) el.scrollIntoView({ block: "start" }); }, 0);
@@ -115,7 +117,7 @@
     setTimeout(() => window.dispatchEvent(new Event("resize")), 0);   // canvases: each page sizes the traces its own way
     if (r === "connect") pollBoards();
     if (r === "record") refreshTrial();
-    if (r === "cal") jigRefOptions();
+    if (r === "cal") { jigRefOptions(); showCalSub(); }
     spineApply();
     sizeCanvases();
     window.scrollTo(0, 0);
@@ -361,7 +363,7 @@
     $("ppFoot").textContent = `Select a participant to record them: it sets the Subject ID and fills the form below. ` +
       `Next free ID: ${PP.next_id} · ${PP.file}`;
   }
-  const taskName = (k) => (k === "jigcal" ? "Six-face jig calibration" : k === "static" ? "Static (quiet standing)" : k === "calstill" ? "Calibration · still hold" : k === "calbend" ? "Calibration · forward bend" : k === "calrezero" ? "Calibration · heading re-zero" : (TASKS.find((t) => t.key === k) || {}).name || k);
+  const taskName = (k) => (k === "jigcal" ? "Six-face jig calibration" : k === "static" ? "Static (quiet standing)" : k === "calstill" ? "Calibration · still hold" : k === "calbend" ? "Calibration · forward bend" : k === "calrezero" ? "Calibration · heading re-zero" : k === "camcal" ? "Camera calibration" : (TASKS.find((t) => t.key === k) || {}).name || k);
   $("ppSearch").addEventListener("input", renderParticipants);
   $("btnPpRefresh").onclick = loadParticipants;
   $("btnPpExcel").onclick = () => tryApi("/api/open_participants", {});
@@ -2033,6 +2035,89 @@
     if (j) toast(kind === "still" ? `Recording ${j.name}: stand still for ${calSecs} s`
       : `Recording ${j.name}: bend forward slowly and come back up, then Stop (B)`);
   }
+  // ---------------- Camera calibration (own tab; user, 2026-12-12: "We don't have to do this for each participant.
+  // Make 3D reconstruction use the calibration result recorded latest before the recording.") ----------------
+  // Records video only (task "camcal"); after Stop the server copies the videos, aligns them and calibrates by itself
+  // (server.py _camcal_when_copied, video_pose.py). The card polls /api/camcal while this tab is open.
+  // Calibration subtabs (user, 2026-12-12): Camera (once per camera placement) and Sensor (per participant)
+  calSub = LS.get("calSub", calSub);
+  const CAL_HINT = { camera: "once per camera placement, not per participant · every recording uses the last calibration that passed, recorded before it",
+    sensor: "per participant: jig alignment (3a) · still hold (3b) and forward bend (3c), recorded and saved here · EMG offset (3d)" };
+  function showCalSub() {
+    for (const p of document.querySelectorAll('.view[data-view="cal"] .calpane')) p.hidden = p.dataset.sub !== calSub;
+    for (const b of $("calSub").querySelectorAll("button")) b.classList.toggle("on", b.dataset.v === calSub);
+    $("calSubHint").textContent = CAL_HINT[calSub];
+    if (calSub === "camera") ccPoll();
+    sizeCanvases();
+  }
+  for (const b of document.querySelectorAll("#calSub button")) b.onclick = () => { calSub = b.dataset.v; LS.set("calSub", calSub); showCalSub(); };
+  let ccPolling = false;
+  const ccRecording = () => !!(S && S.rec && S.rec.name.includes("_camcal_trial"));
+  function ccBar(pct) {                                     // same bar as Data review (review.js progBar)
+    const el = $("ccBar");
+    if (pct === false) { el.classList.add("hidden"); return; }
+    if (!el.firstChild) el.innerHTML = `<div class="rv-prog-track"><i></i></div><span class="mono"></span>`;
+    el.classList.remove("hidden");
+    const ind = pct == null || !isFinite(pct), p = ind ? 0 : Math.max(0, Math.min(100, Math.round(pct)));
+    el.classList.toggle("ind", ind);
+    el.querySelector("i").style.width = ind ? "" : p + "%";
+    el.querySelector("span").textContent = ind ? "…" : p + " %";
+  }
+  function ccSummary(c) {
+    const rms = Object.entries(c.rms_px || {}).map(([k, v]) => `${k} ${v} px`).join(", ");
+    return `${esc(c.from_trial || "?")} · recorded ${esc(c.recorded || c.created || "?")} · lens ${esc(rms || "—")} · scale error ${c.scale_err_pct ?? "—"} %`;
+  }
+  async function ccPoll() {
+    if (ccPolling) return;
+    ccPolling = true;
+    try {
+      while (ROUTE === "cal" && calSub === "camera") {
+        const j = await api("/api/camcal").catch(() => null);
+        if (j) ccRender(j);
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+    } finally { ccPolling = false; }
+  }
+  function ccRender(j) {
+    const L = j.latest, R = j.recording, rec = ccRecording();
+    $("ccPill").textContent = L ? "OK" : "NONE";
+    $("ccPill").className = "pill " + (L ? "ok" : "");
+    $("ccNow").innerHTML = L ? `<b>In use from now on:</b> ${ccSummary(L)}` : "No camera calibration that passed yet: 3D trunk angles from the videos need one.";
+    if (window.FlowNav) FlowNav.mark("camcal", !!L);
+    const b = $("ccRec");
+    b.innerHTML = rec ? '<i class="ic ic-stop" aria-hidden="true"></i>Stop' : '<i class="ic ic-rec" aria-hidden="true"></i>Record camera calibration';
+    b.classList.toggle("danger", rec);
+    let st = "", pct = false;
+    if (rec) st = `Recording ${esc(S.rec.name)}: board in front of each camera, then flat on the floor, still for 2 s; then Stop.`;
+    else if (R) {
+      const jb = R.job || {}, res = R.result;
+      if (jb.state === "running" || jb.state === "installing") {
+        st = `${esc(R.name)}: ${esc(jb.step || "working")}`; pct = jb.state === "installing" ? null : jb.pct || 0;
+      } else if (jb.state === "error") st = `<span class="warn">${esc(R.name)}: calibration not made: ${esc(jb.error)}</span> Retry with Camera calibration in Data review.`;
+      else if (res) {
+        const ck = res.checks || {};
+        st = ck.ok ? `<span class="good">${esc(R.name)}: checks passed.</span> ${ccSummary(res)}`
+          : `<span class="warn">${esc(R.name)}: a check failed (${[ck.lens_rms_ok === false && "lens error above 1 px", ck.placement_ok === false && "not every camera saw the board still on the floor", ck.scale_ok === false && "scale error above 1 %"].filter(Boolean).join(", ")}); not used.</span> ${ccSummary(res)}`;
+      } else if (R.downloading != null) { st = `${esc(R.name)}: copying the videos from the cameras`; pct = R.downloading; }
+      else st = `${esc(R.name)}: waiting for the camera videos (${R.videos} on the PC)`;
+      $("ccOpen").href = "/review?rel=" + encodeURIComponent(R.rel);
+    }
+    $("ccOpen").classList.toggle("hidden", !R || rec);
+    $("ccStatus").innerHTML = st;
+    ccBar(pct);
+  }
+  $("ccRec").onclick = async () => {
+    if (ccRecording()) {
+      const j = await tryApi("/api/stop", {});
+      if (j && j.summary) toast(`Saved ${j.summary.name || ""}: the calibration is computed once the videos are copied`);
+      return;
+    }
+    if (S && S.rec) { toast(`Stop the running recording (${S.rec.name}) first`, true); return; }
+    const w = who();
+    const tr = await api(`/api/next_trial?date=${encodeURIComponent(w.date)}&subject=${encodeURIComponent(w.subject)}&task=camcal`).catch(() => ({ trial: 1 }));
+    const j = await tryApi("/api/start", { ...w, task: "camcal", task_name: "Camera calibration", trial: tr.trial, video: true, emg: false });
+    if (j) toast(`Recording ${j.name}: show the board to each camera, then lay it flat on the floor`);
+  };
   // ---------------- heading check: one path after an IMU restart ----------------
   // Server: _auto_rezero_loop. The bar at the top (#headingBar, every page, drawn over the page so nothing moves) says
   // which IMU restarted and what to do: stand still, upright. It fills while everyone is still and the heading is

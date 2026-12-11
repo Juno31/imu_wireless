@@ -91,6 +91,8 @@ class SessionSync:
             return "an MVC / RVC trial is running"
         if a.linktest.running:
             return "a link test is running"
+        if getattr(a, "pose_batch", None) and a.pose_batch.running:
+            return "Pose all is running: wait for it to finish"
         return None
 
     def start(self, date, subject):
@@ -131,7 +133,28 @@ class SessionSync:
         out = {k: v for k, v in j.items() if k != "trials"}
         out["trials"] = [dict(t, video=dict(t["video"])) for t in j["trials"]]
         out["detail"] = self._detail(j) if j["running"] else ""
+        out["item_pct"], out["index"] = self._progress(j) if j["running"] else (None, None)
         return out
+
+    def _progress(self, j):
+        """For the page's progress bar (user, 2026-12-12: "show progress status (bar percentage)"): percentage of the
+        file being copied / encoded now (None when not known yet) and the position of its recording in the session
+        (1-based). Steps take very different times, so no percentage over the whole sync is given."""
+        a, cur, pct = self.app, j["current"], None
+        if j["step"] == "sd":
+            b, d = a.sd_batch, a.dump
+            cur = b.get("current") if b else None
+            if cur and d and d.get("rel") == cur and d.get("size"):
+                pct = round(100 * (d.get("got") or 0) / d["size"])
+        elif j["step"] == "video" and cur:
+            folder = os.path.join(a.data_dir, cur)
+            dls = [x for x in list(a.gopro.downloads.values()) if x.get("dir") == folder and x.get("state") in ("waiting", "downloading")]
+            done, tot = sum(x.get("done") or 0 for x in dls), sum(x.get("total") or 0 for x in dls)
+            pct = round(100 * done / tot) if tot else None
+        elif j["step"] == "align" and cur:
+            pct = a.aligner.state(a._folder(cur)).get("pct", 0)
+        rels = [t.get("rel") for t in j["trials"]]
+        return pct, (rels.index(cur) + 1 if cur in rels else None)
 
     def _detail(self, j):
         """One line of progress for the page."""

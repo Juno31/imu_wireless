@@ -15,6 +15,7 @@ const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v
 let TASKS = [];
 let SESS = [], D = null, cur = 0, full = [0, 1], view = [0, 1], playing = false, speed = 1;
 let imuMode = LS.get("imuMode", "ang"), emgMode = LS.get("emgMode", "raw"), emgScale = LS.get("emgScale", "each");
+let P3D = null, p3dSeg = LS.get("p3dSeg", "rel");      // 3D trunk angles from the videos (Video pose, phase 2)
 let emgOnly = false, anyway = false, spine = null, spineReady = null, tracks = [], der = null, loadSeq = 0;
 
 // ---------------- toasts ----------------
@@ -136,6 +137,7 @@ const sdHas = (s) => (s.files || []).some((f) => f.name.startsWith("sd_"));
 const batchKey = (b) => `${b.date}|${b.subject}|${b.t0}`;
 function sdGroupUi(box, head, date, subject) {
   syncGroupUi(box, head, date, subject);             // the head's button: Sync session (SD + video + aligned)
+  poseGroupUi(box, head, date, subject);             // and Pose all (Video pose of every trial)
   const recs = SESS.filter((s) => s.date === date && s.subject_id === subject && s.sd_file && s.rel);
   const mine = BATCH && BATCH.date === date && BATCH.subject === subject && !BATCH.sync ? BATCH : null;
   if (!recs.length || !mine || batchHide === batchKey(mine)) return;
@@ -168,6 +170,24 @@ function sdBatchSummary(box, mine) {
   }
   box.appendChild(el);
 }
+// ---------------- progress bars (user, 2026-12-12: "during pose estimation and long term processing, show progress
+// status (bar percentage)") ----------------
+// el = a .rv-prog box; pct = the server's percentage, null = running without a known percentage yet (indeterminate),
+// false = hide. The percentage is the job's own (frames read, bytes copied), not a time estimate.
+function progBar(el, pct, label) {
+  if (!el) return;
+  if (pct === false) { el.classList.add("hidden"); return; }
+  if (!el.firstChild) el.innerHTML = `<div class="rv-prog-track"><i></i></div><span class="mono"></span>`;
+  el.classList.remove("hidden");
+  const ind = pct == null || !isFinite(pct), p = ind ? 0 : Math.max(0, Math.min(100, Math.round(pct)));
+  el.classList.toggle("ind", ind);
+  el.querySelector("i").style.width = ind ? "" : p + "%";
+  el.querySelector("span").textContent = (label ? label + " · " : "") + (ind ? "…" : p + " %");
+  el.setAttribute("role", "progressbar");
+  if (ind) el.removeAttribute("aria-valuenow"); else el.setAttribute("aria-valuenow", String(p));
+}
+function newProg() { const d = document.createElement("div"); d.className = "rv-prog"; return d; }
+
 // ---------------- session sync after the experiment (server: session_sync.py) ----------------
 // One button per session head (user, 2026-12-11: "add data syncing after experiment over: fetch all sd card, fetch
 // all video, align videos, save aligned videos"): 1 the Teensy's SD copies, 2 the camera videos still on the cards,
@@ -199,7 +219,7 @@ function syncGroupUi(box, head, date, subject) {
         "1 the Teensy's SD copies (gaps filled), 2 the GoPro videos still on the cameras' cards, 3 the aligned videos (video/aligned/). " +
         "What is already on the PC is skipped. Board and cameras must be connected; nothing can be recorded while it runs.";
       b.innerHTML = `<i class="ic ic-download" aria-hidden="true"></i>`; b.append(`Sync session · ${todo}`);
-      b.disabled = !!(SYNC && SYNC.running) || !!(BATCH && BATCH.running);
+      b.disabled = !!(SYNC && SYNC.running) || !!(BATCH && BATCH.running) || !!(POSEB && POSEB.running);
       b.onclick = () => startSync(date, subject, b);
     } else {
       b.disabled = true;
@@ -220,6 +240,9 @@ function syncGroupUi(box, head, date, subject) {
     const st = STEPS[mine.step];
     line(st ? `${st[0]} / 3 ${st[1]}${mine.detail ? " · " + mine.detail : ""}` : "Starting…", "t one").id = "rvSyncNow";
     line(counts, "one");
+    const pb = newProg(); pb.id = "rvSyncBar"; el.appendChild(pb);
+    progBar(pb, mine.item_pct);
+    pb.title = syncPos(mine);
   } else {
     const x = document.createElement("button"); x.className = "tx"; x.textContent = "×"; x.title = "Close";
     x.onclick = () => { syncHide = syncKey(mine); renderList(); };
@@ -243,6 +266,11 @@ function syncGroupUi(box, head, date, subject) {
     }
   }
   box.appendChild(el);
+}
+// tooltip of the sync bar: step and which recording (the bar is that file's own percentage)
+function syncPos(s) {
+  const st = STEPS[s.step];
+  return (st ? `step ${st[0]} / 3` : "starting") + (s.index ? ` · recording ${s.index} of ${(s.trials || []).length}` : "");
 }
 async function startSync(date, subject, b) {
   b.disabled = true;
@@ -278,9 +306,111 @@ async function watchSync() {                   // also on page load: a sync star
       if (now !== sig) { sig = now; await loadList(); }
       const el = $("rvSyncNow"), stp = STEPS[SYNC.step];
       if (el && stp) el.title = el.textContent = `${stp[0]} / 3 ${stp[1]}${SYNC.detail ? " · " + SYNC.detail : ""}`;
+      progBar($("rvSyncBar"), SYNC.item_pct);
+      if ($("rvSyncBar")) $("rvSyncBar").title = syncPos(SYNC);
       await new Promise((r) => setTimeout(r, 700));
     }
   } finally { syncPoll = false; }
+}
+
+// ---------------- Pose all: Video pose for every trial of a session (server: pose_batch.py) ----------------
+// User, 2026-12-12: processing many trials at once after the experiment. Each trial runs as its Video pose button
+// (2D keypoints, overlay videos, 3D when a camera calibration applies), one after the other; trials already done are
+// skipped, so it is safe to press again. POSEB = the server's running / last run (state.pose_batch).
+let POSEB = null, poseBPoll = false, poseBHide = "";
+const poseBKey = (j) => `${j.date}|${j.subject}|${j.t0}`;
+function poseGroupUi(box, head, date, subject) {
+  const recs = SESS.filter((s) => s.date === date && s.subject_id === subject && s.rel && s.video && s.video.cams);
+  const mine = POSEB && POSEB.date === date && POSEB.subject === subject ? POSEB : null;
+  if (!recs.length && !mine) return;
+  const todo = recs.filter((s) => s.video.pose === "pose" || s.video.pose === "pose3d").length;
+  const skip = recs.filter((s) => s.video.pose === "skip").length;
+  const b = document.createElement("button");
+  b.className = "btn small ghost rv-sdall rv-poseall";
+  if (mine && mine.running) {
+    b.textContent = mine.cancel ? "Cancelling…" : `Cancel · pose ${mine.index || 1} / ${mine.n_todo}`;
+    b.title = "Stop after killing the running trial's pose model; that trial is left as it was, finished ones stay";
+    b.disabled = !!mine.cancel;
+    b.onclick = async () => { b.disabled = true; b.textContent = "Cancelling…"; try { await fetch("/api/pose_batch/cancel", { method: "POST" }); } catch { /* the poll shows it */ } };
+  } else if (todo) {
+    b.title = `Video pose for the ${todo} recording${todo > 1 ? "s" : ""} of this session that need it, one after the other: 2D keypoints and ` +
+      "overlay videos (video/pose/), 3D trunk angles when a camera calibration applies (3D only where the 2D keypoints are there). " +
+      "Done recordings are skipped" + (skip ? `; ${skip} cannot run yet (videos not on the PC or aligned videos out of date: Sync session first)` : "") +
+      ". Nothing can be recorded while it runs.";
+    b.textContent = `Pose all · ${todo}`;
+    b.disabled = !!(POSEB && POSEB.running) || !!(SYNC && SYNC.running);
+    b.onclick = () => startPoseAll(date, subject, b);
+  } else {
+    b.disabled = true;
+    b.title = skip ? `No recording can be posed now: ${skip} need their videos or aligned videos first (Sync session)` :
+      `Video pose is done for all ${recs.length} recordings with video of this session`;
+    b.innerHTML = `<i class="ic ic-check" aria-hidden="true"></i>`; b.append(skip ? `Pose · ${skip} waiting` : `Posed · ${recs.length}`);
+  }
+  head.appendChild(b);
+  if (!mine || poseBHide === poseBKey(mine)) return;
+  const tr = (mine.trials || []).filter((t) => t.todo === "pose" || t.todo === "pose3d");
+  const okN = tr.filter((t) => t.result === "done").length;
+  const el = document.createElement("div");
+  el.className = "rv-sdsum" + (mine.running ? "" : okN === tr.length && !mine.cancel && !mine.stopped ? " ok" : " bad");
+  const line = (t, cls) => { const d = document.createElement("div"); if (cls) d.className = cls; d.textContent = t; el.appendChild(d); return d; };
+  if (mine.running) {
+    const cur = tr.find((t) => t.rel === mine.current);
+    line(`Pose all ${mine.index ? tr.findIndex((t) => t.rel === mine.current) + 1 : 1} / ${tr.length}` + (cur ? ` · ${cur.name}` : ""), "t one").id = "rvPoseAllNow";
+    line(mine.step || "starting", "one").id = "rvPoseAllStep";
+    const pb = newProg(); pb.id = "rvPoseAllBar"; el.appendChild(pb);
+    progBar(pb, mine.pct == null ? null : mine.pct);
+  } else {
+    const x = document.createElement("button"); x.className = "tx"; x.textContent = "×"; x.title = "Close";
+    x.onclick = () => { poseBHide = poseBKey(mine); renderList(); };
+    el.appendChild(x);
+    const part = mine.cancel ? " (cancelled)" : mine.stopped ? ` (stopped: ${mine.stopped})` : "";
+    const mins = mine.seconds >= 90 ? `${Math.round(mine.seconds / 60)} min` : `${Math.round(mine.seconds || 0)} s`;
+    line(`Pose all${part}: ${okN} of ${tr.length} recordings · ${mins}`, "t one");
+    const no3d = tr.filter((t) => t.result === "done" && t.pose3d && t.pose3d.startsWith("no 3D"));
+    if (no3d.length) line(`${no3d.length} without 3D: ${no3d[0].pose3d.slice(7)}`, "w");
+    for (const t of tr.filter((t) => t.result === "failed")) line(`${t.name}: ${t.error}`, "e");
+    for (const t of (mine.trials || []).filter((t) => t.todo === "skip" && !/calibration recording/.test(t.reason))) line(`${t.name}: ${t.reason}`, "w");
+  }
+  box.appendChild(el);
+}
+async function startPoseAll(date, subject, b) {
+  b.disabled = true;
+  let j;
+  try { j = await (await fetch("/api/pose_batch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ date, subject }) })).json(); }
+  catch { j = { ok: false, error: "server not reachable" }; }
+  if (!j.ok) { toast(j.error || "Pose all could not start", true); b.disabled = false; return; }
+  poseBHide = "";
+  watchPoseAll();
+}
+async function watchPoseAll() {                // also on page load: a run started before the page was opened
+  if (poseBPoll) return;
+  poseBPoll = true;
+  let sig = "";
+  try {
+    for (;;) {
+      let st;
+      try { st = await (await fetch("/api/state", { cache: "no-store" })).json(); } catch { await new Promise((r) => setTimeout(r, 1500)); continue; }
+      const was = POSEB && POSEB.running;
+      POSEB = st.pose_batch || null;
+      if (!POSEB) return;
+      if (!POSEB.running) {
+        if (was) {
+          const tr = POSEB.trials.filter((t) => t.todo === "pose" || t.todo === "pose3d");
+          const bad = tr.filter((t) => t.result !== "done").length;
+          toast(POSEB.cancel ? "Pose all cancelled" : bad ? `Pose all ended: ${bad} recording${bad > 1 ? "s" : ""} not processed` : "Pose all: every recording processed", !!bad || POSEB.cancel);
+          await loadList();
+          if (D && POSEB.trials.some((t) => t.rel === D.meta.rel)) openRec(D.meta.rel);
+        } else renderList();
+        return;
+      }
+      const now = POSEB.current + "|" + POSEB.cancel + "|" + POSEB.trials.map((t) => t.result).join();
+      if (now !== sig) { sig = now; await loadList(); }
+      const s = $("rvPoseAllStep");
+      if (s) s.textContent = POSEB.step || "starting";
+      progBar($("rvPoseAllBar"), POSEB.pct == null ? null : POSEB.pct);
+      await new Promise((r) => setTimeout(r, 700));
+    }
+  } finally { poseBPoll = false; }
 }
 
 async function watchBatch() {                  // also on page load: a run started before the page was opened
@@ -370,7 +500,7 @@ async function openRec(rel) {
   catch (e) { j = { ok: false, error: e.message }; }
   if (my !== loadSeq) return;                 // a newer click won
   if (!j.ok) { toast("Cannot open: " + (j.error || "unknown error"), true); $("rvTitle").textContent = rel; return; }
-  D = j; anyway = false;
+  D = j; anyway = false; P3D = null;
   // spine_cal.json's q0 / B are in the jig-aligned frame (3a): put the recorded quaternions in it too
   // an IMU that restarted during this trial and was re-zeroed later: its new offset from the restart on (align_after)
   if (D.imu && D.cal && D.cal.align) for (const [n, p] of Object.entries(D.imu.pods)) if (p.q) {
@@ -688,7 +818,7 @@ function chanMax(ch, k) {                     // robust full-scale: 99.9th perce
 
 function buildTracks() {
   tracks = [];
-  for (const id of ["rvImuTracks", "rvEmgTracks"]) $(id).innerHTML = "";
+  for (const id of ["rvImuTracks", "rvEmgTracks", "rvP3dTracks"]) $(id).innerHTML = "";
   const cs = D.imu ? calState() : null;          // (no spine-angle card in IMU Wireless: removed 2026-12-04)
   // IMU
   if (emgOnly) { /* hidden */ }
@@ -727,6 +857,7 @@ function buildTracks() {
       : `${D.emg.file} · ${D.emg.rate_hz} Hz · mean removed, no filter · ${+(D.emg.bin_s * 1000).toFixed(1)} ms bins · RMS 100 ms · time: ${D.emg.t0_src}` + (emgMode === "norm" && hasNorm ? " · % of " + D.emg.norm_source : "");
     $("rvEmgProc").disabled = emgOnly;                       // MVC / RVC reps: their values go into the references
   } else { $("rvEmgTracks").innerHTML = `<div class="emgempty">No EMG (DAQ) data in this recording.</div>`; $("rvEmgHint").textContent = ""; }
+  buildP3d();
   renderEmga();
   drawAll();
 }
@@ -842,12 +973,12 @@ function setupVideo() {
   for (const c of v.cams) {
     const el = document.createElement("div");
     el.className = "rv-vidtile";
-    el.innerHTML = `<div class="rv-vidstage"><video preload="metadata" muted playsinline></video><div class="rv-vidmsg"></div>`
+    el.innerHTML = `<div class="rv-vidstage"><video preload="metadata" muted playsinline></video><canvas class="rv-vidpose"></canvas><div class="rv-vidmsg"></div>`
       + `<span class="rv-vidlabel"></span></div><div class="rv-vidtime mono">—</div>`;
     el.querySelector(".rv-vidlabel").textContent = c.name;
     el.title = [c.name, c.model, c.settings ? Object.values(c.settings).join(" · ") : ""].filter(Boolean).join(" · ");
     row.appendChild(el);
-    const x = { cam: c, el, vid: el.querySelector("video"), msg: el.querySelector(".rv-vidmsg"), time: el.querySelector(".rv-vidtime"),
+    const x = { cam: c, el, vid: el.querySelector("video"), pcv: el.querySelector(".rv-vidpose"), pose: null, msg: el.querySelector(".rv-vidmsg"), time: el.querySelector(".rv-vidtime"),
       idx: -1, dur: c.files.map(() => null), off: c.offset_s, fps: camFps(c), err: "" };
     x.vid.playbackRate = speed;
     el.onclick = () => selectCam(c.name, true);
@@ -865,6 +996,7 @@ function setupVideo() {
   selectCam(v.cams.some((c) => c.name === want) ? want : v.cams[0].name, false);
   $("rvVidAlign").disabled = !v.cams.some((c) => c.files.length);
   alignPoll(false);
+  posePoll(null);
   syncVideo(true);
 }
 // "Save aligned videos": the server cuts every camera's file to the span covered by the IMU recording and all cameras
@@ -884,14 +1016,225 @@ async function alignPoll(start) {
       body: JSON.stringify({ rel, action: start ? "start" : "state" }) })).json().catch((e) => ({ ok: false, error: e.message }));
     start = false;
     if (!D || D.meta.rel !== rel) return;
-    if (!r.ok) { $("rvVidAligned").textContent = `Aligned videos not saved: ${r.error || "the server refused"}`; $("rvVidAlign").disabled = false; return; }
+    if (!r.ok) { $("rvVidAligned").textContent = `Aligned videos not saved: ${r.error || "the server refused"}`; $("rvVidAlign").disabled = false; progBar($("rvVidAlignedBar"), false); return; }
     $("rvVidAligned").textContent = alignText(r.job);
+    progBar($("rvVidAlignedBar"), r.job.state === "running" ? r.job.pct || 0 : false);
     $("rvVidAlign").disabled = r.job.state === "running";
     if (r.job.state !== "running") return;
     await new Promise((ok) => setTimeout(ok, 800));
   }
 }
 $("rvVidAlign").onclick = () => alignPoll(true);
+
+// "Video pose" (markerless pose, phase 1): the server finds the body keypoints in every aligned video (video_pose.py,
+// RTMPose on this PC); the line under the card shows the progress or, per camera, how often shoulders and hips were
+// found. The keypoints are drawn over the videos at the cursor's IMU time (row k = IMU t0 + k / fps).
+function poseText(j) {
+  const what = j.kind === "calibration" ? "Camera calibration" : j.kind === "pose3d" ? "3D angles" : "Video pose";
+  if (j.state === "installing") return `${what}: ${j.step || "installing the pose model"}… (once; needs internet)`;
+  if (j.state === "running") return `${what}… ${j.pct || 0} %${j.step ? " (" + j.step + ")" : ""}`;
+  if (j.state === "error") return `${what} not made: ${j.error}`;
+  if (j.state !== "done") return "";
+  const per = Object.entries(j.cams).map(([c, v]) => `${c} ${v.trunk_ok_pct ?? Math.round(100 * v.frames_trunk_ok / Math.max(1, v.frames))} %`
+    + (v.frames_per_s ? ` (${v.frames_per_s} frames/s, ${v.device})` : ""));
+  const p3 = j.pose3d || {};
+  const d3 = p3.cams ? ` 3D from ${p3.cams.join(", ")}: shoulders and hips in 3D in ${p3.trunk_frames_3d_pct} % of the frames, median reprojection error ${p3.trunk_reproj_px_median} px`
+      + (Object.keys(p3.excluded || {}).length ? `; left out: ${Object.entries(p3.excluded).map(([c, w]) => c + " (" + w + ")").join(", ")}` : "") + "."
+    : p3.skipped ? ` No 3D: ${p3.skipped}.` : "";
+  const ov = Object.values(j.cams).filter((v) => v.overlay_file).length;
+  return `Video pose saved in video/pose/ (${j.created})${ov ? `, with ${ov} video${ov > 1 ? "s" : ""} showing the skeleton (*_pose.mp4)` : ""}. Shoulders and hips found with confidence ≥ ${j.trunk_min_score} in: ${per.join(", ")}.` + d3
+    + " Made from the aligned videos as saved: after changing an offset, save the aligned videos and run Video pose again.";
+}
+// the camera calibration that applies to this recording: the last one that passed, recorded before it (any day)
+function calText(c) {
+  if (!c) return "No camera calibration recorded before this recording, so no 3D angles: record one in the Camera calibration tab of the recorder (board in front of each camera, then flat on the floor).";
+  const ck = c.checks || {}, rms = Object.entries(c.rms_px || {}).map(([k, v]) => `${k} ${v} px`).join(", ");
+  const bad = [ck.lens_rms_ok === false && "lens error above 1 px", ck.placement_ok === false && "not every camera saw the board still on the floor",
+    ck.scale_ok === false && "scale error above 1 %"].filter(Boolean);
+  return `Camera calibration used: ${c.from_trial || "?"} (recorded ${c.recorded || c.created}); lens reprojection ${rms || "—"}; scale error ${c.scale_err_pct ?? "—"} %`
+    + (bad.length ? ` — check failed: ${bad.join(", ")}.` : " — checks passed.");
+}
+async function posePoll(action) {
+  const rel = D && D.meta.rel;
+  if (!rel) return;
+  for (;;) {
+    const r = await (await fetch("/api/video/pose", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rel, action: action || "state" }) })).json().catch((e) => ({ ok: false, error: e.message }));
+    action = null;
+    if (!D || D.meta.rel !== rel) return;
+    if (!r.ok) { progBar($("rvVidPoseBar"), false); $("rvVidPoseMsg").textContent = `Not made: ${r.error || "the server refused"}`; for (const b of ["rvVidPose", "rvVidCal", "rvVid3d"]) $(b).disabled = false; return; }
+    const j = r.job, busy = j.state === "running" || j.state === "installing";
+    $("rvVidPoseMsg").textContent = poseText(j);
+    progBar($("rvVidPoseBar"), j.state === "installing" ? null : j.state === "running" ? j.pct || 0 : false);
+    $("rvVidCalMsg").textContent = calText(j.calibration);
+    for (const b of ["rvVidPose", "rvVidCal", "rvVid3d"]) $(b).disabled = busy;
+    $("rvVidSkelL").classList.toggle("hidden", j.state !== "done");
+    // 3D only: 2D saved, no 3D yet, and a calibration applies now
+    $("rvVid3d").classList.toggle("hidden", !(j.state === "done" && j.calibration && !(j.pose3d && j.pose3d.cams)));
+    if (j.state === "done") { loadPose(rel, j); loadP3d(rel, j); return; }
+    if (!busy) return;
+    await new Promise((ok) => setTimeout(ok, 1000));
+  }
+}
+async function loadPose(rel, j) {
+  for (const x of VCS) {
+    if (!j.cams[x.cam.name] || (x.pose && x.pose.created === j.created)) continue;
+    const r = await (await fetch("/api/video/pose", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rel, action: "data", cam: x.cam.name }) })).json().catch(() => ({ ok: false }));
+    if (!D || D.meta.rel !== rel) return;
+    if (r.ok) { r.created = j.created; x.pose = r; drawPose(x); }
+  }
+}
+// ---- Video trunk angles vs IMU (markerless pose phase 2) ----
+// Video: thorax from the shoulders, pelvis from the hips (pose3d_worker.py), referenced to the first REF_S of the
+// trial. IMU: the top sensor of the brace (T1 / C7) as thorax and the bottom one (S2 / S1) as pelvis, segment angles
+// in body axes from spine_cal.json, re-referenced here to their mean over the same REF_S so both start at 0.
+// The difference of two Euler angle sets is only an approximation of the angle between the two orientations; it is
+// shown to compare the two methods, not as a joint angle. RMSD over the samples where both exist; RMSD_FLAG = plan
+// V9, a lab threshold without a source, not a pass mark.
+const REF_S = 0.5, RMSD_FLAG = 11;
+async function loadP3d(rel, j) {
+  const p3 = j.pose3d || {};
+  if (!p3.angles) { if (P3D) { P3D = null; buildTracks(); } return; }
+  if (P3D && P3D.created === (j.pose3d_created || j.created) + p3.angles) return;
+  const r = await (await fetch("/api/video/pose", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ rel, action: "angles" }) })).json().catch(() => ({ ok: false }));
+  if (!D || D.meta.rel !== rel || !r.ok) return;
+  P3D = { t: r.t, cols: r.cols, info: r.pose3d, created: (j.pose3d_created || j.created) + p3.angles };
+  P3D.imu = p3dImu();
+  buildTracks();
+}
+function p3dImu() {
+  if (!D.imu) return { why: "no IMU data in this recording" };
+  const map = calState().map, names = Object.keys(D.imu.pods), segs = SENSOR_SEGS.filter((s) => names.includes(map[s]));
+  if (segs.length < 2) return { why: "the brace's top and bottom sensors are not both in this recording" };
+  const top = map[segs[0]], bot = map[segs[segs.length - 1]], c = D.cal;
+  if (!c || !c.q0 || !c.q0[top] || !c.q0[bot] || !c.B) return { why: `no spine calibration (standing posture and body axes) for ${top} and ${bot} in this recording`, top, bot };
+  const n = D.imu.t.length, out = { top, bot, thorax: [[], [], []], pelvis: [[], [], []], rel: [[], [], []] };
+  for (let i = 0; i < n; i++) {
+    const a = segment(D.imu.pods[top].q[i], c.q0[top], c.B), b = segment(D.imu.pods[bot].q[i], c.q0[bot], c.B);
+    const ea = a ? eulerXYZ(a) : [NaN, NaN, NaN], eb = b ? eulerXYZ(b) : [NaN, NaN, NaN], er = a && b ? eulerXYZ(qmul(qconj(b), a)) : [NaN, NaN, NaN];
+    for (let k = 0; k < 3; k++) { out.thorax[k].push(ea[k]); out.pelvis[k].push(eb[k]); out.rel[k].push(er[k]); }
+  }
+  // re-reference to the video's reference window
+  const t = D.imu.t, w0 = P3D.t[0], ref = [];
+  for (let i = 0; i < n; i++) if (t[i] >= w0 && t[i] <= w0 + REF_S) ref.push(i);
+  for (const g of ["thorax", "pelvis", "rel"]) for (const y of out[g]) {
+    const v = ref.map((i) => y[i]).filter(isFinite), m = v.length ? v.reduce((p, q) => p + q, 0) / v.length : NaN;
+    for (let i = 0; i < n; i++) y[i] -= m;
+  }
+  // video on the IMU's time base (nearest frame; the video rate is the higher one)
+  const vt = P3D.t, dt = (vt[vt.length - 1] - vt[0]) / Math.max(1, vt.length - 1);
+  const col = { thorax: "thorax", pelvis: "pelvis", rel: "thorax_pelvis" }, comp = ["flex", "lat", "axial"];
+  out.vid = {};
+  for (const g of ["thorax", "pelvis", "rel"]) out.vid[g] = comp.map((k) => {
+    const src = P3D.cols[`${col[g]}_${k}_deg`], y = new Array(n).fill(NaN);
+    if (!src) return y;
+    for (let i = 0; i < n; i++) { const j = Math.round((t[i] - vt[0]) / dt); if (j >= 0 && j < src.length && src[j] != null) y[i] = src[j]; }
+    return y;
+  });
+  out.rmsd = {};
+  for (const g of ["thorax", "pelvis", "rel"]) out.rmsd[g] = [0, 1, 2].map((k) => {
+    let s = 0, m = 0;
+    for (let i = 0; i < n; i++) { const d = out[g][k][i] - out.vid[g][k][i]; if (isFinite(d)) { s += d * d; m++; } }
+    return m ? { v: Math.sqrt(s / m), n: m } : null;
+  });
+  return out;
+}
+const P3D_LAB = { rel: "Thorax–pelvis", thorax: "Thorax", pelvis: "Pelvis" }, P3D_COMP = ["Flexion", "Lateral bend", "Axial rotation"];
+function buildP3d() {
+  const card = $("rvP3dCard");
+  card.classList.toggle("hidden", !P3D || emgOnly);
+  if (!P3D || emgOnly) return;
+  const im = P3D.imu, inf = P3D.info || {};
+  $("rvP3dHint").textContent = `video: ${(inf.cams || []).join(", ")} · calibration ${inf.calibration_created || "?"}`
+    + (im.top ? ` · IMU: ${im.top} (thorax), ${im.bot} (pelvis)` : "");
+  const g = p3dSeg, k3 = [0, 1, 2];
+  for (const k of k3) {
+    const noVid = g === "pelvis" && k === 0;
+    compareTrack($("rvP3dTracks"), P3D_COMP[k], noVid ? "video: not observable from the hip keypoints" : "IMU solid / video dashed",
+      COLORS[k], im.why ? null : im[g][k], im.why || noVid ? null : im.vid[g][k]);
+  }
+  axisTrack($("rvP3dTracks"));
+  const tb = $("rvP3dTable");
+  if (im.why) { tb.innerHTML = ""; }
+  else {
+    tb.innerHTML = `<tr><th>RMSD video vs IMU</th>${P3D_COMP.map((c) => `<th>${c}</th>`).join("")}</tr>`
+      + ["rel", "thorax", "pelvis"].map((s) => `<tr><td>${P3D_LAB[s]}</td>` + k3.map((k) => {
+        const r = s === "pelvis" && k === 0 ? null : im.rmsd[s][k];
+        return `<td${r && r.v > RMSD_FLAG ? ' class="bad"' : ""}>${r ? r.v.toFixed(1) + "°" : "—"}</td>`;
+      }).join("") + "</tr>").join("");
+  }
+  $("rvP3dNote").textContent = (im.why ? `IMU angles not shown: ${im.why}. ` : "")
+    + `Both start at 0: the video from its first ${REF_S} s (the keypoints' mean position), the IMU re-referenced to its mean over the same ${REF_S} s. `
+    + `Thorax = shoulder line, pelvis = hip line; pelvic tilt cannot be seen from the hip keypoints. `
+    + `RMSD above ${RMSD_FLAG}° is marked (plan V9, a lab threshold without a source). Video: ${inf.trunk_frames_3d_pct ?? "—"} % of the frames with shoulders and hips in 3D, `
+    + `median reprojection error ${inf.trunk_reproj_px_median ?? "—"} px, ${inf.cutoff_hz ?? "—"} Hz low-pass.`;
+}
+function compareTrack(parent, label, sub, color, imu, vid) {
+  const t = D.imu ? D.imu.t : [];
+  return makeTrack(parent, label, sub, {
+    draw(g, W, H) {
+      if (!t.length) return;
+      const i0 = Math.max(0, idxAt(t, view[0]) - 1), i1 = Math.min(t.length - 1, idxAt(t, view[1]) + 1);
+      const ys = [imu, vid].filter(Boolean);
+      let lo = Infinity, hi = -Infinity;
+      for (const y of ys) for (let i = i0; i <= i1; i++) { const v = y[i]; if (isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; } }
+      if (!isFinite(lo)) { lo = -1; hi = 1; }
+      const mid = (lo + hi) / 2, half = Math.max(5, (hi - lo) / 2 * 1.1);
+      lo = mid - half; hi = mid + half;
+      zeroAndGrid(g, W, H, lo, hi, "°");
+      const X = (tt) => ((tt - view[0]) / (view[1] - view[0])) * W, Y = (v) => H - 3 - ((v - lo) / (hi - lo)) * (H - 6);
+      [[imu, []], [vid, [5, 4]]].forEach(([y, dash]) => {
+        if (!y) return;
+        g.save(); g.strokeStyle = css(color); g.lineWidth = 1.4; g.setLineDash(dash); g.beginPath();
+        let pen = false;
+        for (let i = i0; i <= i1; i++) {
+          const v = y[i]; if (!isFinite(v)) { pen = false; continue; }
+          if (pen) g.lineTo(X(t[i]), Y(v)); else { g.moveTo(X(t[i]), Y(v)); pen = true; }
+        }
+        g.stroke(); g.restore();
+      });
+    },
+    value(tt) {
+      const i = idxAt(t, tt), f = (y) => (y && isFinite(y[i]) ? y[i].toFixed(1) + "°" : "—");
+      return `${f(imu)} / ${f(vid)}`;
+    },
+  });
+}
+$("rvVidPose").onclick = () => posePoll("start");
+$("rvVidCal").onclick = () => posePoll("calibrate");
+$("rvVid3d").onclick = () => posePoll("pose3d");
+$("rvVidSkel").onchange = () => eachVid(drawPose);
+// Halpe26 edges (pose_worker.KEYPOINTS order); the trunk (shoulders, hips, neck-to-hip line) is drawn in the accent colour
+const POSE_EDGES = [[5, 7], [7, 9], [6, 8], [8, 10], [11, 13], [13, 15], [12, 14], [14, 16], [17, 18],
+  [15, 20], [15, 22], [15, 24], [16, 21], [16, 23], [16, 25]];
+const POSE_TRUNK = [[5, 6], [11, 12], [5, 11], [6, 12], [18, 19]];
+const POSE_MIN_S = 0.3;                          // display only: points below this confidence are not drawn
+function drawPose(x) {
+  const c = x.pcv;
+  if (!c) return;
+  const W = c.clientWidth, H = c.clientHeight, dpr = window.devicePixelRatio || 1;
+  if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const p = x.pose;
+  if (!p || !$("rvVidSkel").checked || x.err || x.msg.textContent) return;
+  const k = Math.round((cur - p.t0_imu_s) * p.fps);
+  const f = k >= 0 && k < p.frames ? p.kp[k] : null;
+  if (!f) return;
+  const vw = p.width || x.vid.videoWidth || 1920, vh = p.height || x.vid.videoHeight || 1080;
+  const s = Math.min(W / vw, H / vh), ox = (W - vw * s) / 2, oy = (H - vh * s) / 2;
+  const P = (i) => (f[3 * i + 2] >= POSE_MIN_S ? [ox + f[3 * i] * s, oy + f[3 * i + 1] * s] : null);
+  const line = (edges, col, w) => {
+    g.strokeStyle = col; g.lineWidth = w; g.lineCap = "round"; g.beginPath();
+    for (const [a, b] of edges) { const A = P(a), B = P(b); if (A && B) { g.moveTo(A[0], A[1]); g.lineTo(B[0], B[1]); } }
+    g.stroke();
+  };
+  line(POSE_EDGES, "rgba(255,255,255,.85)", 2);
+  line(POSE_TRUNK, css("--accent"), 3);
+  g.fillStyle = "#fff";
+  for (let i = 0; i < 26; i++) { const A = P(i); if (A) { g.beginPath(); g.arc(A[0], A[1], 2.5, 0, 2 * Math.PI); g.fill(); } }
+}
 $("rvVidCam").onchange = () => selectCam($("rvVidCam").value, true);
 function selectCam(name, remember) {
   VC = VCS.find((x) => x.cam.name === name) || VCS[0];
@@ -959,9 +1302,10 @@ async function makeH264(x) {
         return;
       }
       const pct = Math.round(st.reduce((a, s) => a + (s.state === "done" ? 100 : s.pct || 0), 0) / st.length);
-      x.msg.textContent = st.some((s) => s.state === "installing")
-        ? "The camera's video is HEVC. Installing the converter (ffmpeg), once…"
-        : `The camera's video is HEVC. Making an H.264 copy for the player… ${pct} %`;
+      const inst = st.some((s) => s.state === "installing");
+      x.msg.textContent = inst ? "The camera's video is HEVC. Installing the converter (ffmpeg), once…"
+        : "The camera's video is HEVC. Making an H.264 copy for the player…";
+      const pb = newProg(); x.msg.appendChild(pb); progBar(pb, inst ? null : pct);
       await new Promise((ok) => setTimeout(ok, 700));
     }
   } catch (e) {
@@ -979,7 +1323,7 @@ function vidTarget(x, t) {                       // IMU time -> [chapter, video 
   }
   return null;
 }
-function syncVideo(force) { eachVid((x) => syncOne(x, force)); }
+function syncVideo(force) { eachVid((x) => { syncOne(x, force); drawPose(x); }); }
 function syncOne(x, force) {
   const vid = x.vid;
   if (!x.cam.files.length || x.err) return;
@@ -1190,6 +1534,7 @@ seg("rvSpeed", 1, (v) => { speed = +v; eachVid((x) => { x.vid.playbackRate = spe
 seg("rvImuMode", imuMode, (v) => { imuMode = v; LS.set("imuMode", v); if (D) buildTracks(); });
 seg("rvEmgMode", emgMode, (v) => { emgMode = v; LS.set("emgMode", v); if (D) buildTracks(); });
 seg("rvEmgScale", emgScale, (v) => { emgScale = v; LS.set("emgScale", v); if (D) buildTracks(); });
+seg("rvP3dSeg", p3dSeg, (v) => { p3dSeg = v; LS.set("p3dSeg", v); if (D) buildTracks(); });
 seg("rvView", "side", (v) => spine && spine.setView(v));
 const TRAIL_S = 3;                               // seconds of path shown behind the cursor
 $("rvTrails").checked = !!LS.get("trails", false);
@@ -1224,6 +1569,7 @@ try { TASKS = await (await fetch("/static/tasks.json", { cache: "no-store" })).j
 await loadList();
 watchBatch();
 watchSync();
+watchPoseAll();
 // a link to one recording (?rel=) opens it even when it belongs to another participant (the list then shows all);
 // the last recording opened is reopened only when it belongs to the selected session
 const asked = new URLSearchParams(location.search).get("rel"), want = asked || LS.get("last", "");

@@ -41,7 +41,9 @@ import posture_set                        # noqa: E402
 import recorder                           # noqa: E402
 import video_h264                         # noqa: E402
 import video_aligned                      # noqa: E402
+import video_pose                         # noqa: E402
 import session_sync                       # noqa: E402
+import pose_batch                         # noqa: E402
 
 APP_VERSION = "1.0.0"
 STATIC = os.path.join(HERE, "static")
@@ -79,6 +81,9 @@ def same_q0(a, b, tol=1e-4):
 # EMG problem (sensors off, base busy: "Trigno SDK answered 'NO'") cannot warn during or block an IMU calibration
 # (2026-12-04, user). EMG has its own calibration step (3d EMG offset, step 5 MVC / RVC).
 IMU_CAL_TASKS = ("jigcal", "calstill", "calbend", "calrezero")
+# Camera calibration (step 3, 2026-12-12): video only, the ChArUco board; processed by itself once the videos are on
+# the PC (video_pose.Poser "calibration"), then used by every later recording (video_pose.calibration_for)
+CAMCAL_TASK = "camcal"
 # magnetometer comparison: rate in Hz -> the board's "#V" digit and report interval (firmware 2.5)
 MAG_RATES = {0: ("0", 0), 10: ("1", 100000), 50: ("5", 20000), 100: ("9", 10000)}
 # data/imu_restart_log.csv columns. 2.7 added incident .. cal_phase; a file with other columns is kept as
@@ -192,8 +197,12 @@ class App:
         self.gopro.on_copied = self._video_copied
         # Review: "Save aligned videos" = every camera cut to the same span of the IMU recording (video_aligned.py)
         self.aligner = video_aligned.Aligner(lambda level, text, src="video": self.log(level, text, src))
+        # Review: "Video pose" = 2D body keypoints in every aligned video (video_pose.py, markerless pose phase 1)
+        self.poser = video_pose.Poser(self.aligner, lambda level, text, src="video": self.log(level, text, src))
         # Data review: "Sync session" after the experiment = SD copies, camera videos, aligned videos (session_sync.py)
         self.sync = session_sync.SessionSync(self)
+        # Data review: "Pose all" = Video pose for every trial of a session (pose_batch.py, 2026-12-12)
+        self.pose_batch = pose_batch.PoseBatch(self)
         # the WiFi setup adds cameras (certificate, credentials, address) by itself: keep them in settings.json
         self.gopro.on_cfg = lambda c: None if getattr(self, "sim_gopro", False) else save_settings({"gopro": c})
         # GoPros on this PC's Windows mobile hotspot (hotspot.py): its name and key become the cameras' network, and
@@ -1220,6 +1229,11 @@ class App:
     # ---------------- recording ----------------
     def start(self, body):
         imu = self.imu_on                              # Record IMU off: EMG / video only, the board is not used
+        if body.get("task") == CAMCAL_TASK:            # cameras only: no board, no EMG
+            if not self.gopro.cfg.get("enabled"):
+                raise RuntimeError("the cameras are off (Settings, Cameras): the camera calibration records video only")
+            imu = False
+            body = dict(body, video=True, emg=False)
         if not imu:
             if body.get("task") in IMU_CAL_TASKS:
                 raise RuntimeError("IMU recording is off (Settings, IMU recording): this calibration needs the IMUs")
@@ -1238,6 +1252,8 @@ class App:
             raise RuntimeError("an MVC / RVC trial is running (step 5): wait for it to finish")
         if self.sync.running:                     # its downloads and the video encoder would take WiFi and CPU
             raise RuntimeError("the session data sync is running: wait for it to finish or cancel it in Data review")
+        if self.pose_batch.running:               # the pose model takes the CPU / GPU the recording needs
+            raise RuntimeError("Pose all is running: wait for it to finish or cancel it in Data review")
         if self.dump or (self.sd_batch and self.sd_batch["running"]):
             raise RuntimeError("an SD download is running; wait for it to finish" +
                                (" or cancel it in Data review" if self.sd_batch and self.sd_batch["running"] else ""))
@@ -1977,6 +1993,52 @@ class App:
         vdir = os.path.join(session_dir, "video")
         if self.settings.get("video_h264", True) and video_h264.codec(os.path.join(vdir, fname)) != "h264":
             self.h264.request(vdir, fname)
+        if f"_{CAMCAL_TASK}_trial" in os.path.basename(os.path.normpath(session_dir)):
+            threading.Thread(target=self._camcal_when_copied, args=(session_dir,), daemon=True, name="camcal").start()
+
+    def _camcal_when_copied(self, folder):
+        """A camera calibration recording: once every camera's video is on the PC, align and calibrate (once)."""
+        try:
+            import review_data
+            d = review_data.load(folder, self.data_dir)
+            cams = (d.get("video") or {}).get("cams") or []
+            if not cams or any(not c.get("files") for c in cams):
+                return                                 # another camera's file is still coming
+            st = self.poser.state(folder)
+            if st.get("state") in ("running", "installing") or os.path.isfile(
+                    os.path.join(folder, "video", video_pose.CAL_SUBDIR, video_pose.CAL_FILE)):
+                return
+            self.poser.start(folder, {"cams": cams, "imu_end_s": None}, "calibration")
+        except Exception as e:                         # noqa: BLE001 (a later file or Review's button can retry)
+            self.log("warn", f"camera calibration not started: {e}", "video")
+
+    def camcal_state(self, date=None, subject=None):
+        """Step 3 card: the calibration the next recording will use, and the newest camera calibration recording
+        with its processing state (download, alignment, calibration)."""
+        latest = video_pose.latest_calibration(self.data_dir)
+        out = {"latest": video_pose.cal_summary(latest[0], latest[1], None) if latest else None, "recording": None}
+        recs = sorted(glob.glob(os.path.join(self.data_dir, "*", "*", f"*_{CAMCAL_TASK}_trial*")),
+                      key=lambda p: os.path.getmtime(p))
+        if recs:
+            f = recs[-1]
+            st = self.poser.state(f)
+            cp = os.path.join(f, "video", video_pose.CAL_SUBDIR, video_pose.CAL_FILE)
+            res = None
+            if os.path.isfile(cp):
+                try:
+                    with open(cp, encoding="utf-8") as fh:
+                        res = video_pose.cal_summary(cp, json.load(fh), None)
+                except (OSError, ValueError):
+                    pass
+            vdir = os.path.join(f, "video")
+            dls = [x for x in list(self.gopro.downloads.values()) if x.get("dir") == f
+                   and x.get("state") in ("waiting", "downloading")]
+            done, tot = sum(x.get("done") or 0 for x in dls), sum(x.get("total") or 0 for x in dls)
+            out["recording"] = {"rel": os.path.relpath(f, self.data_dir).replace(os.sep, "/"), "name": os.path.basename(f),
+                                "job": {k: st.get(k) for k in ("state", "pct", "step", "error", "kind")},
+                                "downloading": round(100 * done / tot) if tot else (0 if dls else None),
+                                "videos": len(glob.glob(os.path.join(vdir, "*.mp4"))), "result": res}
+        return out
 
     def video_h264(self, rel, files):
         """Review: the browser cannot decode these files of a trial. Queue their H.264 copies; state of each."""
@@ -2071,7 +2133,7 @@ class App:
                 "linktest": self.linktest.snapshot(),
                 "rate_hz": round(rate, 2), "pods": pods,
                 "expected_hz": round(1e6 / int(self.info.get("frame_us") or 10000), 1), "rec": rec, "dump": dump,
-                "last_dump": getattr(self, "last_dump", None), "sd_batch": self._sd_batch_state(), "session_sync": self.sync.snapshot(), "stop_pending": self.stop_pending,
+                "last_dump": getattr(self, "last_dump", None), "sd_batch": self._sd_batch_state(), "session_sync": self.sync.snapshot(), "pose_batch": self.pose_batch.snapshot(), "stop_pending": self.stop_pending,
                 "last_summary": self.last_summary, "data_dir": self.data_dir, "settings": self.settings,
                 "spine_cal_rev": self.spine_cal_rev, "spine_cal_stale": self.cal_stale(), "spine_cal_who": self.cal_who,
                 "spine_cal_jig_lost": self.cal_jig_lost(),
@@ -2925,6 +2987,7 @@ class App:
         self.link.close()
         self.gopro.shutdown()
         self.h264.shutdown()
+        self.poser.shutdown()
         if self.mvc.active:
             self.mvc.abort()
         self.emg.shutdown()
@@ -3057,6 +3120,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(out)
             if path == "/api/mvc":                     # step 5: protocol, this participant's trials, references
                 return self._json(mvc.overview(APP.data_dir, q.get("date"), q.get("subject"), APP.mvc))
+            if path == "/api/camcal":                  # Camera calibration tab
+                return self._json({"ok": True, **APP.camcal_state()})
             if path == "/api/next_trial":
                 return self._json({"trial": recorder.next_trial(APP.data_dir, q.get("date"), q.get("subject"), q.get("task"))})
             if path == "/api/recordings":
@@ -3214,6 +3279,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/mvc/start":               # step 5: one cued EMG-only repetition
                 if APP.sync.running:
                     raise RuntimeError("the session data sync is running: wait for it to finish or cancel it in Data review")
+                if APP.pose_batch.running:
+                    raise RuntimeError("Pose all is running: wait for it to finish or cancel it in Data review")
                 return self._json(APP.mvc.start(b))
             if path == "/api/mvc/stop":                # manual rep: stop and keep
                 return self._json(APP.mvc.stop())
@@ -3314,6 +3381,39 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"ok": True, "job": APP.aligner.start(
                         folder, {"cams": d["video"]["cams"], "imu_end_s": t[-1] if len(t) else None})})
                 return self._json({"ok": True, "job": APP.aligner.state(folder)})
+            if path == "/api/video/pose":              # Review: 2D keypoints of the aligned videos (video/pose/)
+                folder = APP._folder(b.get("rel"))
+                kind = {"start": "pose", "calibrate": "calibration", "pose3d": "pose3d"}.get(b.get("action"))
+                if kind:                               # 2D (+ 3D), the board trial's calibration, or 3D only
+                    if APP.state in ("recording", "starting", "stopping"):
+                        raise ValueError("not while recording")
+                    import review_data
+                    d = review_data.load(folder, APP.data_dir)
+                    if not d.get("video") or not d["video"].get("cams"):
+                        raise ValueError("no camera video in this recording")
+                    t = (d.get("imu") or {}).get("t") or []
+                    return self._json({"ok": True, "job": APP.poser.start(
+                        folder, {"cams": d["video"]["cams"], "imu_end_s": t[-1] if len(t) else None}, kind)})
+                if b.get("action") == "angles":        # 3D trunk angles from the video, for the Review comparison
+                    st = APP.poser.state(folder)
+                    p3 = st.get("pose3d") or {}
+                    if st.get("state") != "done" or not p3.get("angles"):
+                        raise ValueError("no 3D video angles for this trial")
+                    return self._json({"ok": True, "pose3d": p3, **video_pose.read_angles(
+                        os.path.join(folder, "video", video_pose.SUBDIR, p3["angles"]))})
+                if b.get("action") == "data":          # keypoints of one camera for the overlay
+                    st = APP.poser.state(folder)
+                    cam = str(b.get("cam") or "")
+                    if st.get("state") != "done" or cam not in st.get("cams", {}):
+                        raise ValueError("no video pose for this camera")
+                    trial = os.path.basename(os.path.normpath(folder))
+                    kp = video_pose.read_keypoints(os.path.join(folder, "video", video_pose.SUBDIR,
+                                                                video_pose.csv_name(trial, cam)))
+                    return self._json({"ok": True, "t0_imu_s": st["t0_imu_s"], "fps": st["fps"],
+                                       "width": st["cams"][cam].get("width"), "height": st["cams"][cam].get("height"), **kp})
+                return self._json({"ok": True, "job": APP.poser.state(folder)})
+            if path == "/api/camcal":                  # step 3: camera calibration card
+                return self._json({"ok": True, **APP.camcal_state()})
             if path == "/api/video/h264":              # Review: the browser cannot decode a video; make H.264 copies
                 return self._json({"ok": True, "files": APP.video_h264(b.get("rel"), b.get("files"))})
             if path == "/api/gopro/video":             # resolution / frame rate / lens / HyperSmooth for all cameras
@@ -3336,6 +3436,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(APP.sync.start(b.get("date"), b.get("subject")))
             if path == "/api/session_sync/cancel":
                 return self._json(APP.sync.cancel())
+            if path == "/api/pose_batch":              # after the experiment: Video pose for every trial of a session
+                return self._json(APP.pose_batch.start(b.get("date"), b.get("subject")))
+            if path == "/api/pose_batch/cancel":
+                return self._json(APP.pose_batch.cancel())
             if path == "/api/fetch_sd_all":            # every SD copy of one session (date + subject)
                 return self._json(APP.fetch_sd_all(b.get("date"), b.get("subject")))
             if path == "/api/fetch_sd_all/cancel":

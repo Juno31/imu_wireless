@@ -155,6 +155,7 @@
   outline: 2px solid transparent; outline-offset: 1px; }
 .rv-vidrow:not(.n1) .rv-vidtile.on .rv-vidstage { outline-color: var(--accent); }
 .rv-vidstage video { width: 100%; height: 100%; object-fit: contain; display: block; }
+.rv-vidpose { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .rv-vidlabel { position: absolute; left: 8px; top: 8px; padding: 2px 8px; border-radius: 6px; font-size: 12px;
   color: #fff; background: rgba(0, 0, 0, .55); pointer-events: none; }
 .rv-vidtime { font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -173,5 +174,25 @@
 .rv-magt th { text-align: right; font-weight: 600; color: var(--text-3); padding: 4px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
 .rv-magt td { text-align: right; padding: 4px 8px; font-family: var(--mono); border-bottom: 1px solid var(--border); }
 .rv-magt th:first-child, .rv-magt td:first-child { text-align: left; }
+.rv-magt td.bad { color: var(--bad); font-weight: 600; }
+
+/* progress bar of the long jobs (user, 2026-12-12: "show progress status (bar percentage)"): fill = the server's
+   percentage; .ind = running but no percentage known yet (installing, connecting) */
+.rv-prog { display: flex; align-items: center; gap: 8px; margin: 4px 0 2px; max-width: 520px; }
+.rv-prog.hidden { display: none; }
+.rv-prog-track { position: relative; flex: 1; height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; }
+.rv-prog-track i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--accent); border-radius: 4px; transition: width .4s; }
+.rv-prog.ind .rv-prog-track i { width: 30%; animation: rvProgInd 1.2s ease-in-out infinite; }
+@keyframes rvProgInd { 0% { left: -30%; } 100% { left: 100%; } }
+.rv-prog span { font-size: 12px; color: var(--text-2); white-space: nowrap; min-width: 3.5em; text-align: right; }
+.rv-vidmsg .rv-prog { width: 70%; margin-top: 10px; }
+.rv-vidmsg .rv-prog span { color: #d8d8d8; }
+.rv-vidmsg { flex-direction: column; }
+.rv-sdsum .rv-prog { margin: 4px 0 0; }
+.rv-sdsum .rv-prog span { min-width: 3em; }
+/* Pose all next to Sync session (2026-12-12): the head wraps onto a second line when both do not fit beside the date */
+.rv-sessions .sessgroup { flex-wrap: wrap; row-gap: 4px; }
+.rv-sessions .sessgroup .rv-poseall { margin-left: 0; }
+.rv-sessions .sessgroup .rv-sync + .rv-poseall { margin-left: 0; }
 #rvEmgaTable td { white-space: nowrap; }
 #rvEmgaTable td:last-child { white-space: normal; text-align: left; font-family: inherit; }

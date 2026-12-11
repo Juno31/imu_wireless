@@ -1,5 +1,5 @@
 // Experiment workflow strip in the top bar of every page (same look and API as the IMU DAQ GUI's nav.js):
-// 1 Connect & check · 2 Session & participant · 3 Calibration (per participant: a jig alignment, b still hold,
+// 1 Connect & check · 2 Session & participant · 3 Calibration (subtabs Camera, once per camera placement, and Sensor, per participant: a jig alignment, b still hold,
 // c forward bend, d EMG offset) · 4 Task recording · 5 MVC / RVC (EMG only, mvc.js; after the tasks) · 6 Data review. Steps 1-5 are views of the main
 // page (/#route), 6 is its own page. The six-face sensor calibration view (#sensorcal) is hidden from the workflow
 // (2026-12-04: its result is not applied to recordings yet; host/sensor_correction.py is a command-line tool). Each page writes what is done into
