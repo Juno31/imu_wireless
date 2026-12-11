@@ -311,6 +311,7 @@ class Poser:
         self.lock = threading.Lock()
         self.proc = None
         self._stop = False
+        self._cancel_now = False               # one job runs at a time: Cancel of the running job (Pose all)
         self.worker = WORKER                   # tests put stand-ins here
         self.cal_worker = CAL_WORKER
         self.pose3d_worker = POSE3D_WORKER
@@ -352,6 +353,24 @@ class Poser:
         threading.Thread(target=self._run, args=(folder, video, kind), name="video-pose", daemon=True).start()
         return self.state(folder)
 
+    def cancel(self, folder):
+        """Stop the running job of this folder (Pose all: Cancel): the worker is killed, its partial files removed,
+        and the trial is left as it was before (no error state)."""
+        with self.lock:
+            j = self.jobs.get(folder)
+            if not j or j.get("state") not in ("running", "installing"):
+                return
+            j["cancel"] = True
+            self._cancel_now = True
+        with self.aligner.lock:                  # the aligned videos being made first (Aligner.run, no job of its own)
+            ap = self.aligner.procs.get(folder)
+        for p in (self.proc, ap):
+            if p is not None and p.poll() is None:
+                try:
+                    p.kill()
+                except OSError:
+                    pass
+
     def shutdown(self):
         self._stop = True
         p = self.proc
@@ -364,6 +383,7 @@ class Poser:
 
     def _run(self, folder, video, kind):
         trial = os.path.basename(os.path.normpath(folder))
+        self._cancel_now = False
         try:
             if kind == "calibration":
                 res = self.run_calibration(folder, video, lambda **kv: self._set(folder, **kv))
@@ -385,6 +405,11 @@ class Poser:
             self.log("info", f"{trial}: video pose saved (video/{SUBDIR}/); shoulders + hips found in "
                              + ", ".join(parts) + extra, "video")
         except Exception as e:
+            if self._cancel_now:
+                with self.lock:
+                    self.jobs.pop(folder, None)          # as before the press: pose.json (if any) is untouched
+                self.log("info", f"{trial}: video pose cancelled", "video")
+                return
             self._set(folder, state="error", error=str(e) or type(e).__name__)
             what = "camera calibration" if kind == "calibration" else "video pose"
             self.log("warn", f"{trial}: {what} not made: {e}", "video")
@@ -419,6 +444,8 @@ class Poser:
     def _worker(self, cmd, part, on_msg):
         """Run a worker (JSON lines on stdout); stderr to <part>.log (a file: a full pipe would stall). Returns its
         "done" dict; raises with the last stderr line on failure, after removing <part> and the log."""
+        if self._cancel_now:
+            raise RuntimeError("cancelled")
         logp = part + ".log"
         err = open(logp, "w+", encoding="utf-8", errors="replace")
         done = None
@@ -443,11 +470,11 @@ class Poser:
             err.close()
         if self._stop:
             raise RuntimeError("stopped")
-        if p.returncode != 0 or done is None:
+        if self._cancel_now or p.returncode != 0 or done is None:
             for x in (part, logp):
                 if os.path.exists(x):
                     os.remove(x)
-            raise RuntimeError(tail[0][:300] if tail else f"worker exit {p.returncode}")
+            raise RuntimeError("cancelled" if self._cancel_now else tail[0][:300] if tail else f"worker exit {p.returncode}")
         os.remove(logp)
         return done
 
@@ -536,11 +563,11 @@ class Poser:
         path, cal = c
         if not cal.get("extrinsics"):
             return {"skipped": f"the calibration {os.path.basename(path)} has no camera placement (board not seen "
-                               "still on the floor by every camera)"}
+                               "still on the floor by every camera)", "calibration": os.path.relpath(path, folder).replace("\\", "/")}
         use, why = usable_cams(cal, {k: v for k, v in al["cams"].items() if k in out}, serials)
         if len(use) < 2:
             return {"skipped": "fewer than 2 cameras qualify: " + "; ".join(f"{k}: {v}" for k, v in why.items()),
-                    "excluded": why}
+                    "excluded": why, "calibration": os.path.relpath(path, folder).replace("\\", "/")}
         trial = os.path.basename(os.path.normpath(folder))
         odir = os.path.join(folder, "video", SUBDIR)
         pts, ang = os.path.join(odir, f"{trial}_pose3d.csv"), os.path.join(odir, f"{trial}_trunk_angles.csv")
