@@ -2119,7 +2119,14 @@
   function drawLens() {
     const box = $("ccLens"), recCam = lensRecording() ? LS.get("ccLensCam", "") : "";
     const names = Object.keys(LENS);
-    if (!names.length) { box.innerHTML = `<p class="cap">No camera connected (step 1, Cameras).</p>`; return; }
+    if (!names.length) {
+      lensSig = "";
+      box.innerHTML = `<div class="cc-empty"><span><b>No camera connected.</b> Connect the GoPros in step 1 (Cameras card); a tile with each camera's image appears here.</span>`
+        + `<a class="btn small ghost" href="#connect">1 · Connect</a></div>`;
+      $("ccLensPill").textContent = "NONE"; $("ccLensPill").className = "pill";
+      $("ccLensWarn").classList.add("hidden");
+      return;
+    }
     const sig = names.join("|");
     if (sig !== lensSig) {
       lensSig = sig;
@@ -2138,6 +2145,7 @@
           el.querySelector(".cc-viewmsg").textContent = msg;
         };
         img.onload = () => { img.classList.remove("hidden"); el.querySelector(".cc-viewmsg").textContent = ""; };
+        el.querySelector(".cc-viewmsg").textContent = "Loading the camera's image…";
         el.querySelector(".cc-take").onclick = () => lensImg(n, true);
         el.querySelector(".cc-lensrec").onclick = () => lensRec(n);
         lensImg(n, false);
@@ -2145,7 +2153,7 @@
     }
     for (const el of box.querySelectorAll(".cc-cam")) {
       const n = el.dataset.cam, e = LENS[n], v = lensView[n] || {}, img = el.querySelector("img");
-      el.querySelector(".hint").textContent = (e.serial ? "serial " + e.serial : "") + (e.online ? "" : " · not connected");
+      el.querySelector(".hint").textContent = (e.serial ? "serial " + e.serial : "");
       el.classList.toggle("off", !e.online);
       el.classList.toggle("rec", recCam === n);
       const want = v.stamp ? `/api/gopro/view?cam=${encodeURIComponent(n)}&t=${v.stamp}` : "";
@@ -2201,7 +2209,9 @@
     const b = $("ccRec");
     b.innerHTML = rec ? '<i class="ic ic-stop" aria-hidden="true"></i>Stop' : '<i class="ic ic-rec" aria-hidden="true"></i>Record placement';
     b.classList.toggle("danger", rec);
-    b.disabled = !rec && lensRecording();
+    const anyCam = Object.values(LENS).some((e) => e.online);
+    b.disabled = !rec && (lensRecording() || !anyCam);
+    b.title = !rec && !anyCam ? "No camera connected (step 1)" : "";
     let st = "", pct = false;
     if (rec) st = `Recording ${esc(S.rec.name)}: board flat on the floor, everything still for 2 s; then Stop.`;
     else if (R) {
