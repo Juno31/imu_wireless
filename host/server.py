@@ -3494,6 +3494,15 @@ class Handler(BaseHTTPRequestHandler):
                     t = (d.get("imu") or {}).get("t") or []
                     return self._json({"ok": True, "job": APP.poser.start(
                         folder, {"cams": d["video"]["cams"], "imu_end_s": t[-1] if len(t) else None}, kind)})
+                if b.get("action") == "calibrations":  # calibrations this recording can use (2026-12-13)
+                    return self._json({"ok": True, "options": video_pose.calibration_options(folder),
+                                       "choice": video_pose.calibration_choice(folder),
+                                       "calibration": video_pose.calibration_state(folder)})
+                if b.get("action") == "set_calibration":   # operator's choice; "" = automatic (by time)
+                    if APP.poser.state(folder).get("state") in ("running", "installing"):
+                        raise ValueError("not while this trial's video pose runs")
+                    video_pose.set_calibration_choice(folder, b.get("file") or None)
+                    return self._json({"ok": True, "job": APP.poser.state(folder)})
                 if b.get("action") == "angles":        # 3D trunk angles from the video, for the Review comparison
                     st = APP.poser.state(folder)
                     p3 = st.get("pose3d") or {}
@@ -3508,7 +3517,18 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("no 3D keypoints for this trial")
                     out = video_pose.read_points3d(os.path.join(folder, "video", video_pose.SUBDIR, p3["points"]),
                                                    int(b.get("step") or 4))
-                    c = video_pose.calibration_for(folder)
+                    # the calibration the 3D was MADE with (pose3d["calibration"], relative to the trial), not the
+                    # one that applies now: they differ after the operator changed the choice (2026-12-13)
+                    c = None
+                    if p3.get("calibration"):
+                        cp = os.path.normpath(os.path.join(folder, p3["calibration"]))
+                        try:
+                            with open(cp, encoding="utf-8") as f:
+                                c = (cp, json.load(f))
+                        except (OSError, ValueError):
+                            c = None
+                    if c is None:
+                        c = video_pose.calibration_for(folder)
                     cams = {}
                     if c:
                         for n_, e in (c[1].get("extrinsics") or {}).items():

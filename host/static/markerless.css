@@ -28,3 +28,8 @@
 .mk-transport { display: flex; align-items: center; gap: 12px; }
 .mk-transport input[type=range] { flex: 1; }
 .mk-transport select { width: auto; }
+/* camera calibration per trial (2026-12-13): picker + one status line of fixed height (no row jump) */
+.mk-cal { min-width: 240px; }
+.mk-calsel { width: 100%; max-width: 320px; font-size: 12px; }
+.mk-calnote { min-height: 1.3em; font-size: 11px; color: var(--text-3); margin-top: 2px; }
+.mk-calnote.w { color: var(--warn); }

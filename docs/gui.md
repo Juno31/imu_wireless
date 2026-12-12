@@ -410,7 +410,16 @@ found from the PC's own address on that network, no setup. Press *Connect* in Se
   cameras' serials and the recording's start time); a calibration of the same recording that is replaced is kept,
   renamed with its creation time. **Which calibration a recording uses:** the last one that passed its checks and was
   recorded before it (start time from `events.csv`), searched over every date and participant; a failed one is never
-  used. On synthetic rendered board videos (`tests/test_camcal.py` and an end-to-end run through the GUI code):
+  used. So after a camera moved, record a new placement: earlier recordings keep the old one, later ones take the new
+  one. **Choosing it per recording** (user, 2026-12-13): step 7 *3D markerless* shows in each trial's *Camera
+  calibration* column the calibration it uses, with a picker: *Auto* (the rule above; the session's self-calibration
+  when switched on) or one of the passing calibrations recorded in the same date / participant folder (board
+  placements and the session's self-calibration). The choice is saved in `<trial>/video/calibration_choice.json`
+  (the recording's files are not changed); a choice that no longer passes falls back to Auto and is flagged. The
+  3D is not redone by itself: the row says "3D made with another calibration" until *3D again* is pressed, and the
+  3D view draws the cameras of the calibration the 3D was made with. Data review's video card names the calibration
+  and whether it was chosen. Checked by test P10 in `tests/test_video_pose.py` and on the simulator in a browser
+  (pick, 3D again with the chosen placement, note cleared). On synthetic rendered board videos (`tests/test_camcal.py` and an end-to-end run through the GUI code):
   focal length and centre within 1 %, scale error 0.95 %, camera positions within 1 % of their distance. The tab was
   run on the simulator (record, stop, copy, align, calibrate, result shown; the simulated cameras all send the same
   video, so that calibration correctly failed the scale check). Two-step version (2026-12-13): synthetic test C5 in
