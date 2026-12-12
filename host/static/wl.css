@@ -175,14 +175,23 @@ body:not([data-route="record"]) .shell > .layout { grid-column: 1; }
 .stepn.camn { font-size: 15px; }
 .viewhead .calsub { margin: 0 6px 0 12px; align-self: center; }
 /* step 3 Camera, A: one tile per camera with its last image (2026-12-13) */
-.cc-lens { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
-.cc-cam { border: 1px solid var(--border); border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 6px; background: var(--surface-2); }
+/* list numbers inside the card's content edge (.stepcard .cap sets margin 0, so the markers hung into the padding) */
+.stepcard .cc-steps { margin: 0; padding-left: 1.5em; }
+.stepcard .cc-steps li::marker { color: var(--text-3); font-variant-numeric: tabular-nums; }
+.cc-lens { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 360px)); gap: 12px; }
+.cc-empty { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 14px 16px; border: 1px dashed var(--border-strong, var(--border));
+  border-radius: 10px; color: var(--text-2); font-size: 13px; }
+.cc-empty b { color: var(--text); font-weight: 600; }
+.cc-empty .btn { margin-left: auto; }
+#ccCard .calrow .calbtn { flex: 0 0 auto; min-width: 240px; }
+#ccOpen { text-decoration: none; }
+.cc-cam { border: 1px solid var(--border); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; background: var(--surface-2); }
 .cc-cam.rec { border-color: var(--bad); box-shadow: 0 0 0 1px var(--bad); }
 .cc-cam.off { opacity: .6; }
 .cc-camhead { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
-.cc-view { position: relative; aspect-ratio: 16 / 9; background: #000; border-radius: 6px; overflow: hidden; display: grid; place-items: center; }
+.cc-view { position: relative; aspect-ratio: 16 / 9; background: #18181b; border-radius: 6px; overflow: hidden; display: grid; place-items: center; }
 .cc-view img { width: 100%; height: 100%; object-fit: contain; }
-.cc-viewmsg { position: absolute; inset: auto 6px 6px 6px; font-size: 11.5px; color: #ddd; }
+.cc-viewmsg { position: absolute; inset: auto 8px 8px 8px; font-size: 12px; color: #d4d4d8; }
 .cc-camrow { display: flex; gap: 6px; }
 .cc-camrow .btn { flex: 1; }
-.cc-lensst { margin: 0; }
+.cc-cam .cc-lensst { margin: 0; min-height: 3em; }   /* same tile height whatever the status says (no layout shift) */
