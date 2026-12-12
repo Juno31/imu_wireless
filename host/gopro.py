@@ -354,6 +354,11 @@ class GoPro:
                 out.add(f"{d.get('d')}/{f.get('n')}")
         return out
 
+    def screennail(self, rel):
+        """JPEG of a file on the SD card: GET /gopro/media/screennail?path=DIR/FILE (Open GoPro HTTP API; GoPro's
+        own SDK, open_gopro/api/http_commands.py get_screennail; the smaller thumbnail is /gopro/media/thumbnail)."""
+        return self._get("/gopro/media/screennail?path=" + urllib.parse.quote(rel), timeout=10.0, raw=True)
+
     def download(self, rel, dest, progress=None):
         """Download one file; progress(bytes_done, bytes_total). Writes to dest.part, then renames."""
         tmp = dest + ".part"
@@ -848,13 +853,18 @@ class GoProRig:
             return [c for c in self.cams.values() if c.online]
 
     # ---------------- recording ----------------
-    def start_all(self, unix, session_dir):
-        """Start every online camera at once. Returns the per-camera timing; raises if 'require' and any fail."""
+    def start_all(self, unix, session_dir, only=None):
+        """Start every online camera at once (only: these camera names, e.g. the lens recording of one camera).
+        Returns the per-camera timing; raises if 'require' and any fail."""
         if not self.cfg.get("enabled"):
             return None
         self.busy.set()
         try:
             cams = self.online()
+            if only is not None:
+                cams = [c for c in cams if self.name_of(c) in only]
+                if not cams:
+                    raise RuntimeError(f"camera {', '.join(only)} is not connected")
             if not cams:
                 msg = ("no GoPro connected (Settings > GoPro cameras > Connect)" if not self.want
                        else "no GoPro connected")
@@ -1041,6 +1051,51 @@ class GoProRig:
         mb = sum(f["bytes"] for f in files) / 1e6
         dl.update(state="done", bytes=int(mb * 1e6), seconds=round(dt, 1))
         self.log("info", f"{name}: downloaded {len(files)} file(s), {mb:.0f} MB in {dt:.0f} s ({mb / dt:.1f} MB/s)", "gopro")
+
+    # ---------------- view image of one camera (step 3 Camera, lens recording; 2026-12-13) ----------------
+    # User, 2026-12-13: "provide the camera's image so I know which camera I am recording with". Over WiFi (COHN)
+    # the cameras give no preview stream (Open GoPro FAQ: preview over WiFi AP or USB only), so the image is the
+    # camera's own still of its newest video on the SD card (screennail). take_view() records a short clip on that
+    # camera first, so the image shows what it sees now.
+    VIEW_CLIP_S = 1.5          # lab: long enough for the camera to write a file with a still
+
+    def _cam(self, name):
+        for c in self.online():
+            if self.name_of(c) == name:
+                return c
+        raise RuntimeError(f"{name} is not connected")
+
+    def view_image(self, name):
+        """(JPEG bytes, {"file", "created"}) of the newest video on this camera's SD card."""
+        c = self._cam(name)
+        media = {k: v for k, v in c.media_list().items() if k.upper().endswith(".MP4")}
+        if not media:
+            raise RuntimeError(f"{name}: no video on the SD card yet (press Take view image)")
+        rel = max(media, key=lambda k: (media[k]["cre"], k))
+        return c.screennail(rel), {"file": rel, "created": media[rel]["cre"]}
+
+    def take_view(self, name):
+        """Record VIEW_CLIP_S on this camera alone (not a trial; the clip stays on its SD card), then its image."""
+        if self.rec:
+            raise RuntimeError("a recording is running")
+        c = self._cam(name)
+        self.busy.set()
+        try:
+            c.shutter(True)
+            time.sleep(self.VIEW_CLIP_S)
+            c.shutter(False)
+            end = time.time() + 15.0               # the camera closes the file after stop
+            while time.time() < end:
+                try:
+                    c.poll()
+                    if not c.encoding and not c.busy:
+                        break
+                except Exception:
+                    pass
+                time.sleep(0.3)
+        finally:
+            self.busy.clear()
+        return self.view_image(name)
 
     # ---------------- later: fetch a trial's video from the SD card (Review page) ----------------
     def fetch_trial(self, session_dir, only=None):
