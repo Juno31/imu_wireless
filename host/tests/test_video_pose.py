@@ -325,6 +325,46 @@ class Poser(unittest.TestCase):
         pj = self.poser().run(self.trial, self.VIDEO)
         self.assertIn("another camera", pj["pose3d"]["excluded"]["cam1"])
 
+    def test_p10_choose_calibration(self):
+        """User, 2026-12-13: show which calibration each recording uses and let the operator choose among the
+        calibrations of the recordings of the same session & participant. Pass: options = passing calibrations of
+        data/<date>/<subject> only; a choice overrides the time rule (even a later one); a choice outside the options
+        is refused; recorded files unchanged; clearing returns to the time rule; a choice that stops passing falls
+        back to the time rule and is flagged; 3D made again uses the choice."""
+        self.started(self.trial, 2000.0)
+        before = {p: sha(p) for p in self.files}
+        self.cal_at("2026-12-11", "S900_camcal_trial01", 1500.0)            # same session, before the trial
+        self.cal_at("2026-12-11", "S900_camcal_trial02", 2500.0)            # same session, after the trial (camera moved)
+        self.cal_at("2026-12-11", "S900_camcal_trial03", 2600.0, ok=False)  # same session, failed
+        self.cal_at("2026-12-10", "S900_camcal_trial04", 1900.0)            # another date: not an option
+        opts = [o["file"] for o in video_pose.calibration_options(self.trial)]
+        self.assertEqual(opts, ["2026-12-11/S900/S900_camcal_trial01/video/camcal/camera_calibration.json",
+                                "2026-12-11/S900/S900_camcal_trial02/video/camcal/camera_calibration.json"])
+        st = video_pose.calibration_state(self.trial)                     # automatic: last passing before (any date)
+        self.assertEqual((st["from_trial"], st["chosen_by"], st["choice_invalid"]), ("S900_camcal_trial04", "auto", False))
+        video_pose.set_calibration_choice(self.trial, opts[1])
+        st = video_pose.calibration_state(self.trial)
+        self.assertEqual((st["from_trial"], st["chosen_by"]), ("S900_camcal_trial02", "choice"))
+        self.assertEqual(st["rel"], "../S900_camcal_trial02/video/camcal/camera_calibration.json")
+        with self.assertRaises(ValueError):
+            video_pose.set_calibration_choice(self.trial, "2026-12-10/S900/S900_camcal_trial04/video/camcal/camera_calibration.json")
+        self.assertEqual(video_pose.calibration_choice(self.trial), opts[1])   # refused choice left the old one
+        pj = self.poser().run(self.trial, self.VIDEO)
+        self.assertIn("S900_camcal_trial02", pj["pose3d"]["calibration"])
+        self.assertEqual(self.poser().state(self.trial)["calibration"]["chosen_by"], "choice")
+        self.assertEqual({p: sha(p) for p in self.files}, before)
+        cp = os.path.join(self.d, opts[1])                                  # the chosen one stops passing
+        with open(cp, encoding="utf-8") as f:
+            c = json.load(f)
+        c["checks"]["ok"] = False
+        with open(cp, "w", encoding="utf-8") as f:
+            json.dump(c, f)
+        st = video_pose.calibration_state(self.trial)
+        self.assertEqual((st["from_trial"], st["chosen_by"], st["choice_invalid"]), ("S900_camcal_trial04", "auto", True))
+        video_pose.set_calibration_choice(self.trial, None)
+        self.assertIsNone(video_pose.calibration_choice(self.trial))
+        self.assertFalse(video_pose.calibration_state(self.trial)["choice_invalid"])
+
     def test_p7_overlay_saved_next_to_csv(self):
         import video_h264
         if not video_h264.find_ffmpeg():

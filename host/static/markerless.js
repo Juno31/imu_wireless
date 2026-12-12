@@ -47,6 +47,7 @@
   const POSE_MIN_S = 0.3;                        // display only: 2D points below this confidence are not drawn
 
   let SESS = [], SEL = LS.get("sel", null), TRIALS = [], SELFC = null, POSEB = null;
+  let CALOPTS = [];                              // calibrations the session's trials can use (server: calibration_options)
   let V = null;                                  // the open trial: {rel, job, sk3, kp: {cam: data}, cam}
   let cur = 0, playing = false, rafT = 0;
 
@@ -205,12 +206,54 @@
     const recs = SESS.filter((s) => s.date === date && s.subject_id === subject && s.rel && s.video && s.video.cams)
       .sort((a, b) => String(a.rel).localeCompare(String(b.rel)));
     TRIALS = recs.map((s) => ({ s, job: null }));
+    CALOPTS = [];
+    if (recs.length) {
+      try { const r = await post("/api/video/pose", { rel: recs[0].rel, action: "calibrations" }); if (r.ok) CALOPTS = r.options || []; } catch { /* picker shows Automatic only */ }
+      if (SEL !== key) return;
+    }
     renderTrials();
     for (const t of TRIALS) {
       try { const r = await post("/api/video/pose", { rel: t.s.rel, action: "state" }); if (r.ok) t.job = r.job; } catch { /* row shows — */ }
       if (SEL !== key) return;
       renderTrials();
     }
+  }
+  // ---- which camera calibration a trial uses (user, 2026-12-13: show it for each video, and let the operator pick
+  // among the calibrations of this session & participant; the choice is saved next to the trial, the recording's
+  // files stay as they are, and the 3D is made again with the 3D button) ----
+  const calName = (c) => !c ? "none" : c.method === "self" ? `self-calibration · ${c.created || ""}`
+    : `${c.from_trial || "?"} · ${(c.recorded || c.created || "").slice(5, 16)}`;
+  const norm = (p) => { const out = []; for (const x of String(p || "").split("/")) { if (x === "..") out.pop(); else if (x && x !== ".") out.push(x); } return out.join("/"); };
+  function calCell(t) {
+    const j = t.job, td = document.createElement("td"); td.className = "mk-cal";
+    const c = j && j.calibration;
+    const sel = document.createElement("select"); sel.className = "mk-calsel";
+    const auto = document.createElement("option"); auto.value = "";
+    auto.textContent = c && c.chosen_by === "auto" && !c.choice_invalid ? `Auto · ${calName(c)}` : "Auto · last passing before the recording";
+    sel.appendChild(auto);
+    for (const o of CALOPTS) { const op = document.createElement("option"); op.value = o.file; op.textContent = calName(o.summary); sel.appendChild(op); }
+    sel.value = c && c.chosen_by === "choice" ? c.file : "";
+    const busy = j && (j.state === "running" || j.state === "installing");
+    sel.disabled = !j || busy || (POSEB && POSEB.running);
+    sel.title = "Camera calibration for this recording. Auto: the last one that passed its checks and was recorded before it (any date; the session's self-calibration when it is switched on). "
+      + "Or pick one of this session & participant's calibrations. After a change, press 3D again.";
+    sel.onchange = () => setCal(t, sel.value);
+    td.appendChild(sel);
+    const note = document.createElement("div"); note.className = "mk-calnote";
+    const p3 = (j && j.pose3d) || {};
+    if (c && c.choice_invalid) { note.textContent = "chosen calibration no longer passes: Auto applies"; note.classList.add("w"); }
+    else if (p3.calibration && c && c.rel && norm(t.s.rel + "/" + p3.calibration) !== norm(t.s.rel + "/" + c.rel)) {
+      note.textContent = "3D made with another calibration: press 3D again"; note.classList.add("w");
+    } else if (!c && j) note.textContent = "no calibration applies";
+    td.appendChild(note);
+    return td;
+  }
+  async function setCal(t, file) {
+    let r;
+    try { r = await post("/api/video/pose", { rel: t.s.rel, action: "set_calibration", file }); } catch (e) { r = { ok: false, error: e.message }; }
+    if (!r.ok) toast(r.error || "the server refused", true);
+    else { t.job = r.job; toast(file ? "Calibration chosen for " + (t.s.trial || t.s.name) + ": press 3D again" : "Calibration back to Auto: press 3D again"); }
+    renderTrials();
   }
   function trialRow(t) {
     const j = t.job, s = t.s;
@@ -229,7 +272,8 @@
     }
     const tr = document.createElement("tr");
     if (V && V.rel === s.rel) tr.className = "on";
-    tr.innerHTML = `<td>${esc(s.trial || s.name)}</td><td>${esc(s.task_name || s.task || "")}</td><td>${esc(d2)}</td><td>${esc(d3)}</td><td class="mk-acts"></td>`;
+    tr.innerHTML = `<td>${esc(s.trial || s.name)}</td><td>${esc(s.task_name || s.task || "")}</td><td>${esc(d2)}</td><td class="mk-calslot"></td><td>${esc(d3)}</td><td class="mk-acts"></td>`;
+    tr.querySelector(".mk-calslot").replaceWith(calCell(t));
     const acts = tr.querySelector(".mk-acts");
     const btn = (label, title, fn, dis) => { const b = document.createElement("button"); b.className = "btn small ghost"; b.textContent = label; b.title = title; b.disabled = !!dis; b.onclick = fn; acts.appendChild(b); return b; };
     const anyBusy = TRIALS.some((x) => x.job && (x.job.state === "running" || x.job.state === "installing")) || (POSEB && POSEB.running);
@@ -240,7 +284,7 @@
   }
   function renderTrials() {
     const tb = $("mkTrials");
-    tb.innerHTML = `<tr><th>Trial</th><th>Task</th><th>2D keypoints</th><th>3D</th><th></th></tr>`;
+    tb.innerHTML = `<tr><th>Trial</th><th>Task</th><th>2D keypoints</th><th>Camera calibration</th><th>3D</th><th></th></tr>`;
     for (const t of TRIALS) tb.appendChild(trialRow(t));
     const n3 = TRIALS.filter((t) => t.job && (t.job.pose3d || {}).points).length;
     $("mkTrialsHint").textContent = TRIALS.length ? `${TRIALS.length} with video · ${n3} with 3D` : "";

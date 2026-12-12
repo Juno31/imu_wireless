@@ -1049,6 +1049,12 @@ function poseText(j) {
 }
 // the camera calibration that applies to this recording: the last one that passed, recorded before it (any day)
 function calText(c) {
+  // 2026-12-13: how it was chosen (operator's choice per recording, or by time); the choice is made in step 7
+  const how = !c ? "" : c.chosen_by === "choice" ? " Chosen for this recording (step 7, 3D markerless)."
+    : (c.choice_invalid ? " The calibration chosen for this recording no longer passes its checks, so the automatic one applies." : " Chosen automatically; another can be picked in step 7, 3D markerless.");
+  return calText0(c) + how;
+}
+function calText0(c) {
   if (c && c.method === "self") {
     const ck = c.checks || {}, bad = Object.entries(ck).filter(([, v]) => v && v.ok === false).map(([k]) => k);
     return `Camera calibration used: self-calibration of this session from the participant's keypoints (${c.created}); `

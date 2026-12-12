@@ -323,11 +323,83 @@ def self_calibration(session):
         return None
 
 
+CHOICE_FILE = "calibration_choice.json"   # <trial>/video/: the operator's choice of calibration (2026-12-13)
+
+
+def _load_cal(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def _cal_ok(cal):
+    """A calibration that may be used: a board one that passed its checks, or a self-calibration that passed."""
+    if not cal:
+        return False
+    if cal.get("method") == "self":
+        return bool(cal.get("ok"))
+    return bool((cal.get("checks") or {}).get("ok"))
+
+
+def calibration_choice(folder):
+    """The calibration file chosen for this recording (path relative to the data folder), or None (automatic)."""
+    c = _load_cal(os.path.join(folder, "video", CHOICE_FILE))
+    return (c or {}).get("file") or None
+
+
+def calibration_options(folder):
+    """Calibrations the operator can choose for a recording (user, 2026-12-13: "among calibrations of the recordings
+    of session & participant"): every board calibration that passed its checks recorded in the same
+    data/<date>/<subject> folder, and that folder's self-calibration when it passed. Oldest first:
+    [{"file": path relative to the data folder, "summary": cal_summary}]."""
+    root, session = data_root(folder), session_of(folder)
+    out = []
+    for t, p, cal in calibrations(root):
+        if os.path.normpath(os.path.dirname(os.path.dirname(os.path.dirname(p)))).startswith(os.path.normpath(session) + os.sep):
+            out.append((t, p, cal))
+    sc = self_calibration(session)
+    if sc and sc[1].get("ok"):
+        out.append((float(sc[1].get("created_unix") or os.path.getmtime(sc[0])), sc[0], sc[1]))
+    return [{"file": os.path.relpath(p, root).replace("\\", "/"), "summary": cal_summary(p, cal, folder)}
+            for t, p, cal in sorted(out, key=lambda x: x[0])]
+
+
+def set_calibration_choice(folder, rel):
+    """Save the operator's choice (rel = path relative to the data folder) or clear it (rel None / "": automatic).
+    Only a calibration from calibration_options is accepted. The recording's own files are not touched (rule 4):
+    the choice is a separate file, and the 3D is made again by the operator."""
+    p = os.path.join(folder, "video", CHOICE_FILE)
+    if not rel:
+        if os.path.isfile(p):
+            os.remove(p)
+        return None
+    if rel not in {o["file"] for o in calibration_options(folder)}:
+        raise ValueError("not a passing calibration of this session and participant: " + str(rel))
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump({"file": rel, "set": time.strftime("%Y-%m-%d %H:%M:%S")}, f, indent=2)
+    return rel
+
+
 def calibration_for(folder):
-    """The camera calibration that applies to a recording: the session's self-calibration when it passed its checks
-    and is switched on for the session (default; 2026-12-12: cameras may be moved between sessions, so a
-    self-calibration is never used outside its own session), else the last board calibration that passed its checks
-    and was recorded before (or with) it, from any date and participant. (path, dict) or None."""
+    """The camera calibration that applies to a recording: the operator's choice for this recording when one is saved
+    and still passes (2026-12-13), else the session's self-calibration when it passed its checks and is switched on
+    for the session (default; 2026-12-12: cameras may be moved between sessions, so a self-calibration is never used
+    outside its own session), else the last board calibration that passed its checks and was recorded before (or
+    with) it, from any date and participant. (path, dict) or None."""
+    ch = calibration_choice(folder)
+    if ch:
+        p = os.path.join(data_root(folder), ch)
+        cal = _load_cal(p)
+        if _cal_ok(cal):
+            return p, cal
+    return auto_calibration_for(folder)
+
+
+def auto_calibration_for(folder):
+    """The calibration chosen by time alone (no operator choice): see calibration_for."""
     sc = self_calibration(session_of(folder))
     if sc and sc[1].get("ok") and sc[1].get("use_for_session", True):
         return sc
@@ -348,6 +420,24 @@ def latest_calibration(root):
     """The newest passing calibration (what the next recording will use), or None."""
     c = calibrations(root)
     return (c[-1][1], c[-1][2]) if c else None
+
+
+def calibration_state(folder):
+    """cal_summary of the calibration that applies now, with how it was chosen: "choice" (the operator's, saved in
+    video/calibration_choice.json), "auto" (by time); "choice_invalid" when a saved choice no longer passes or is
+    gone (the automatic one applies then); "rel" = its path relative to the recording, as pose3d["calibration"]
+    names the one the 3D was made with."""
+    c = calibration_for(folder)
+    ch = calibration_choice(folder)
+    if not c:
+        return {"chosen_by": "auto", "choice_invalid": bool(ch)} if ch else None
+    out = cal_summary(c[0], c[1], folder)
+    root = data_root(folder)
+    out["file"] = os.path.relpath(c[0], root).replace("\\", "/")
+    out["rel"] = os.path.relpath(c[0], folder).replace("\\", "/")
+    out["chosen_by"] = "choice" if ch and out["file"] == ch else "auto"
+    out["choice_invalid"] = bool(ch) and out["chosen_by"] != "choice"
+    return out
 
 
 def cal_summary(path, cal, folder):
@@ -412,8 +502,7 @@ class Poser:
     def state(self, folder):
         with self.lock:
             j = dict(self.jobs.get(folder) or {})
-        c = calibration_for(folder)
-        cal = cal_summary(c[0], c[1], folder) if c else None
+        cal = calibration_state(folder)
         if j:
             return dict(j, calibration=cal)
         p = os.path.join(folder, "video", SUBDIR, "pose.json")
