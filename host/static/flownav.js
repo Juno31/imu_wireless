@@ -1,7 +1,7 @@
 // Experiment workflow strip in the top bar of every page (same look and API as the IMU DAQ GUI's nav.js):
 // 1 Connect & check · 2 Session & participant · 3 Calibration (subtabs Camera, once per camera placement, and Sensor, per participant: a jig alignment, b still hold,
-// c forward bend, d EMG offset) · 4 Task recording · 5 MVC / RVC (EMG only, mvc.js; after the tasks) · 6 Data review. Steps 1-5 are views of the main
-// page (/#route), 6 is its own page. The six-face sensor calibration view (#sensorcal) is hidden from the workflow
+// c forward bend, d EMG offset) · 4 Task recording · 5 MVC / RVC (EMG only, mvc.js; after the tasks) · 6 Data review · 7 3D markerless (camera
+// self-calibration, 3D skeleton next to the video). Steps 1-5 are views of the main page (/#route), 6 and 7 are pages of their own. The six-face sensor calibration view (#sensorcal) is hidden from the workflow
 // (2026-12-04: its result is not applied to recordings yet; host/sensor_correction.py is a command-line tool). Each page writes what is done into
 // localStorage "imuwl.flow"; every page shows it.
 // Geometry rule (2026-12-04, user: "Top nav layout shouldn't shift when changing steps"): a step chip's width
@@ -15,6 +15,8 @@
     { key: "record", n: 4, label: "Task recording", short: "Tasks", href: "/#record" },
     { key: "mvc", n: 5, label: "MVC / RVC", short: "MVC", href: "/#mvc" },
     { key: "review", n: 6, label: "Data review", short: "Review", href: "/review" },
+    // 7: after the experiment (user, 2026-12-12: "make another tab for this separately after data review")
+    { key: "markerless", n: 7, label: "3D markerless", short: "3D", href: "/markerless" },
   ];
   const read = () => { try { return JSON.parse(localStorage.getItem("imuwl.flow") || "{}") || {}; } catch { return {}; } };
 

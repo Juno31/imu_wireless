@@ -52,7 +52,7 @@ SETTINGS_FILE = os.path.join(HERE, "settings.json")
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
         ".json": "application/json", ".ico": "image/x-icon", ".png": "image/png", ".svg": "image/svg+xml",
         ".woff2": "font/woff2"}
-PAGES = {"/": "index.html", "/spine": "spine.html", "/review": "review.html"}
+PAGES = {"/": "index.html", "/spine": "spine.html", "/review": "review.html", "/markerless": "markerless.html"}
 
 
 EMG_TAIL_S = 0.3                                     # EMG keeps recording this long after the IMUs stopped
@@ -3027,8 +3027,11 @@ class Handler(BaseHTTPRequestHandler):
     def _video(self, rel, name):
         d = os.path.join(APP._folder(rel), "video")
         name = (name or "").replace("\\", "/")
-        if name.startswith(video_h264.SUBDIR + "/"):       # the H.264 copy for the player (video/h264/)
-            d = os.path.join(d, video_h264.SUBDIR)
+        sub = name.split("/")[0] if "/" in name else ""
+        # the H.264 copy for the player (video/h264/); the aligned videos and the pose overlays for the 3D markerless
+        # page (video/aligned/, video/pose/; 2026-12-12: the aligned frame k = IMU time t0 + k / fps, as the keypoints)
+        if sub in (video_h264.SUBDIR, video_aligned.SUBDIR, video_pose.SUBDIR):
+            d = os.path.join(d, sub)
         full = os.path.normpath(os.path.join(d, os.path.basename(name)))
         if not full.startswith(d) or not full.lower().endswith(".mp4") or not os.path.isfile(full):
             return self._json({"error": "not found"}, 404)
@@ -3430,8 +3433,12 @@ class Handler(BaseHTTPRequestHandler):
                         for n_, e in (c[1].get("extrinsics") or {}).items():
                             if n_ in (p3.get("cams") or []):
                                 R = e["R"]
-                                cams[n_] = {"R": R, "center": e.get("center") or [
-                                    -sum(R[r][i] * e["t"][r] for r in range(3)) for i in range(3)]}
+                                ki = (c[1].get("intrinsics") or {}).get(n_) or {}
+                                # K, dist, t: the 3D markerless page draws the 3D keypoints back onto the video
+                                cams[n_] = {"R": R, "t": e.get("t"), "K": ki.get("K"), "dist": ki.get("dist"),
+                                            "size": ki.get("size") or ki.get("image_size"),
+                                            "center": e.get("center") or [
+                                                -sum(R[r][i] * e["t"][r] for r in range(3)) for i in range(3)]}
                     return self._json({"ok": True, "pose3d": p3, "cams": cams, **out})
                 if b.get("action") == "data":          # keypoints of one camera for the overlay
                     st = APP.poser.state(folder)

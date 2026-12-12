@@ -61,9 +61,6 @@ const isTaskRec = (s) => !!s.task && !s.emg_only && !CAL_TASKS.has(s.task) && !S
 const SD_SHOWN = new Set();   // recordings whose card was clicked: their Fetch SD copy button shows even without missing frames
 // camera self-calibration panel and 3D view state: declared up here because renderList runs at load, before the
 // functions further down (a const used there before its line throws)
-const SELFC = {}, selfcOpen = new Set();
-const selfcKey = (date, subject) => `${date}|${subject}`;
-let SK3 = null, sk3View = { yaw: -0.6, pitch: 0.35, zoom: 1 };
 function renderList() {
   const box = $("rvSessions"), q = $("rvSearch").value.trim().toLowerCase(), showCal = $("rvShowCal").checked, onlyTask = $("rvOnlyTask").checked;
   const sel = selected(), only = !!sel && $("rvOnlySel").checked;
@@ -143,7 +140,6 @@ const batchKey = (b) => `${b.date}|${b.subject}|${b.t0}`;
 function sdGroupUi(box, head, date, subject) {
   syncGroupUi(box, head, date, subject);             // the head's button: Sync session (SD + video + aligned)
   poseGroupUi(box, head, date, subject);             // and Pose all (Video pose of every trial)
-  selfcalGroupUi(box, head, date, subject);          // and the camera self-calibration of the session
   const recs = SESS.filter((s) => s.date === date && s.subject_id === subject && s.sd_file && s.rel);
   const mine = BATCH && BATCH.date === date && BATCH.subject === subject && !BATCH.sync ? BATCH : null;
   if (!recs.length || !mine || batchHide === batchKey(mine)) return;
@@ -506,7 +502,7 @@ async function openRec(rel) {
   catch (e) { j = { ok: false, error: e.message }; }
   if (my !== loadSeq) return;                 // a newer click won
   if (!j.ok) { toast("Cannot open: " + (j.error || "unknown error"), true); $("rvTitle").textContent = rel; return; }
-  D = j; anyway = false; P3D = null; SK3 = null; $("rvSk3Card").classList.add("hidden");
+  D = j; anyway = false; P3D = null;
   // spine_cal.json's q0 / B are in the jig-aligned frame (3a): put the recorded quaternions in it too
   // an IMU that restarted during this trial and was re-zeroed later: its new offset from the restart on (align_after)
   if (D.imu && D.cal && D.cal.align) for (const [n, p] of Object.entries(D.imu.pods)) if (p.q) {
@@ -956,7 +952,6 @@ function placeCursor() {
   $("rvTime").textContent = `${(cur - full[0]).toFixed(3)} s`;
   updateSpine();
   syncVideo(false);
-  drawSk3();
 }
 
 // ---------------- GoPro video, kept in step with the cursor ----------------
@@ -1058,7 +1053,7 @@ function calText(c) {
     const ck = c.checks || {}, bad = Object.entries(ck).filter(([, v]) => v && v.ok === false).map(([k]) => k);
     return `Camera calibration used: self-calibration of this session from the participant's keypoints (${c.created}); `
       + `${c.metric ? "metric scale" : "no metric scale (angles valid, positions in arbitrary units)"}`
-      + (bad.length ? ` — check failed: ${bad.join(", ")}.` : " — checks passed.") + " Details: Self-calibrate on the session in the list.";
+      + (bad.length ? ` — check failed: ${bad.join(", ")}.` : " — checks passed.") + " Details and the 3D skeleton: step 7, 3D markerless.";
   }
   if (!c) return "No camera calibration recorded before this recording, so no 3D angles: record one in the Camera calibration tab of the recorder (board in front of each camera, then flat on the floor).";
   const ck = c.checks || {}, rms = Object.entries(c.rms_px || {}).map(([k, v]) => `${k} ${v} px`).join(", ");
@@ -1084,7 +1079,7 @@ async function posePoll(action) {
     $("rvVidSkelL").classList.toggle("hidden", j.state !== "done");
     // 3D only: 2D saved, no 3D yet, and a calibration applies now
     $("rvVid3d").classList.toggle("hidden", !(j.state === "done" && j.calibration && !(j.pose3d && j.pose3d.cams)));
-    if (j.state === "done") { loadPose(rel, j); loadP3d(rel, j); loadSk3(rel, j); return; }
+    if (j.state === "done") { loadPose(rel, j); loadP3d(rel, j); return; }
     if (!busy) return;
     await new Promise((ok) => setTimeout(ok, 1000));
   }
@@ -1648,230 +1643,5 @@ function drawMag(R) {
 }
 window.addEventListener("resize", () => { if (!$("rvMagCard").classList.contains("hidden")) loadMag(LS.get("last", ""), loadSeq); });
 
-// ---------------- Camera self-calibration of a session (server: selfcal_worker.py, 2026-12-12) ----------------
-// User, 2026-12-12: "calibration-free multi-view 3D". The cameras' placement (and the lens when no board lens values
-// exist) is found from the participant's own 2D keypoints in the session's trials; the result is used for every trial
-// of that session only. Scale: arbitrary unless a measured length is entered (angles do not need it).
-function selfcalGroupUi(box, head, date, subject) {
-  const recs = SESS.filter((s) => s.date === date && s.subject_id === subject && s.rel && s.video && s.video.cams);
-  if (!recs.length) return;
-  const key = selfcKey(date, subject), st = SELFC[key];
-  const b = document.createElement("button");
-  b.className = "btn small ghost rv-sdall rv-selfcal";
-  const cal = st && st.calibration;
-  b.textContent = cal ? (cal.ok ? "Self-calibrated" : "Self-calibration ✗") : "Self-calibrate";
-  b.title = "Camera self-calibration from the participant's keypoints (no board): cameras' placement, time offsets and, "
-    + "without board lens values, the focal length; then 3D for every trial of this session";
-  b.onclick = () => { if (selfcOpen.has(key)) selfcOpen.delete(key); else { selfcOpen.add(key); selfcFetch(date, subject); } renderList(); };
-  head.appendChild(b);
-  if (!selfcOpen.has(key)) return;
-  box.appendChild(selfcPanel(date, subject, st));
-}
-async function selfcFetch(date, subject, body) {
-  const key = selfcKey(date, subject);
-  let r;
-  try { r = await (await fetch("/api/video/selfcal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ date, subject, ...(body || {}) }) })).json(); }
-  catch (e) { r = { ok: false, error: e.message }; }
-  if (!r.ok) { toast(r.error || "self-calibration: the server refused", true); return; }
-  SELFC[key] = r;
-  renderList();
-  const busy = r.job && (r.job.state === "running" || r.job.state === "installing");
-  if (busy && !SELFC[key].poll) {
-    SELFC[key].poll = true;
-    setTimeout(() => { if (SELFC[key]) SELFC[key].poll = false; selfcFetch(date, subject); }, 1200);
-  }
-  if (SELFC[key].wasBusy && !busy) { toast(r.job.error ? "Self-calibration failed: " + r.job.error : "Self-calibration finished", !!r.job.error); if (D) openRec(D.meta.rel); }
-  SELFC[key].wasBusy = busy;
-}
-function selfcPanel(date, subject, st) {
-  const el = document.createElement("div");
-  el.className = "rv-sdsum rv-selfc";
-  const line = (t, cls, parent) => { const d = document.createElement("div"); if (cls) d.className = cls; d.textContent = t; (parent || el).appendChild(d); return d; };
-  const x = document.createElement("button"); x.className = "tx"; x.textContent = "×"; x.title = "Close";
-  x.onclick = () => { selfcOpen.delete(selfcKey(date, subject)); renderList(); };
-  el.appendChild(x);
-  line("Camera self-calibration (no board)", "t");
-  if (!st) { line("Loading…"); return el; }
-  const job = st.job || {}, busy = job.state === "running" || job.state === "installing", cal = st.calibration;
-  line(st.trials.length ? `Trials with the participant in view of ≥ 2 cameras: ${st.trials.join(", ")}` : "No trial of this session shows a person to two or more cameras yet (Video pose first, or nobody in view).", st.trials.length ? "" : "w");
-  const lo = Object.entries(st.left_out || {});
-  if (lo.length) line(`Left out: ${lo.map(([k, v]) => `${k} (${v})`).join("; ")}`, "w");
-  // options
-  const f = document.createElement("div"); f.className = "rv-selfc-opts";
-  f.innerHTML = `<label title="Board lens values (focal length, distortion) are measured; without them the focal length is estimated from the participant (weakly determined, see the plan)">Lens
-      <select data-k="lens"><option value="auto">board lens values when they exist</option><option value="self">estimate from the participant</option></select></label>
-    <label title="Without a measured length the 3D has no metric scale: positions and lengths are in arbitrary units, angles are unaffected, no OpenSim file">Scale
-      <select data-k="scale"><option value="none">none (arbitrary units)</option><option value="cams">distance between two camera lenses</option><option value="height">participant height (approximate)</option></select></label>
-    <span class="sc-cams hidden"><select data-k="ca"></select>–<select data-k="cb"></select> <input data-k="m" type="number" step="0.001" min="0.1" class="mono" placeholder="m"> m</span>
-    <span class="sc-h hidden"><input data-k="h" type="number" step="0.01" min="0.5" max="2.5" class="mono" placeholder="m"> m</span>
-    <label title="Estimate the first radial distortion term per camera too (the Linear lens is rectified in the camera)"><input type="checkbox" data-k="k1"> k1</label>`;
-  const q = (k) => f.querySelector(`[data-k="${k}"]`);
-  const camNames = st.cams || [];                    // cameras with keypoints in the usable trials (server)
-  for (const k of ["ca", "cb"]) q(k).innerHTML = camNames.map((n) => `<option>${n}</option>`).join("");
-  if (camNames[1]) q("cb").value = camNames[1];
-  const memo = SELFC[selfcKey(date, subject)].form || {};
-  for (const [k, v] of Object.entries(memo)) { const i = q(k); if (i) { if (i.type === "checkbox") i.checked = v; else i.value = v; } }
-  const sync = () => { f.querySelector(".sc-cams").classList.toggle("hidden", q("scale").value !== "cams"); f.querySelector(".sc-h").classList.toggle("hidden", q("scale").value !== "height"); };
-  f.oninput = f.onchange = () => { const m = {}; for (const i of f.querySelectorAll("[data-k]")) m[i.dataset.k] = i.type === "checkbox" ? i.checked : i.value; SELFC[selfcKey(date, subject)].form = m; sync(); };
-  sync();
-  el.appendChild(f);
-  const go = document.createElement("button");
-  go.className = "btn small"; go.textContent = cal ? "Calibrate again" : "Self-calibrate";
-  go.disabled = busy || !st.trials.length;
-  go.onclick = () => {
-    const opts = { lens: q("lens").value, refine_k1: q("k1").checked };
-    if (q("scale").value === "cams") {
-      const m = parseFloat(q("m").value);
-      if (!(m > 0) || q("ca").value === q("cb").value) { toast("Enter the measured distance between two different cameras", true); return; }
-      opts.scale = { kind: "camera_distance", cams: [q("ca").value, q("cb").value], m };
-    } else if (q("scale").value === "height") {
-      const h = parseFloat(q("h").value);
-      if (!(h > 0.5)) { toast("Enter the participant's height in metres", true); return; }
-      opts.scale = { kind: "height", m: h };
-    }
-    selfcFetch(date, subject, { action: "start", opts });
-  };
-  el.appendChild(go);
-  if (busy) { line(job.step || "starting", "one"); const pb = newProg(); el.appendChild(pb); progBar(pb, job.pct == null ? null : job.pct); }
-  else if (job.state === "error") line("Not made: " + job.error, "e");
-  if (!cal) return el;
-  // result
-  line(`Saved ${cal.created} · from ${(cal.trials || []).join(", ")} · ${cal.ok ? "checks passed" : "a check FAILED"}`, cal.ok ? "t" : "e");
-  const tb = document.createElement("table"); tb.className = "rv-magt rv-selfc-t";
-  const ck = cal.checks || {};
-  const CKN = { reprojection_median_px: "median reprojection (worst camera)", frames: "frames used", max_pair_angle_deg: "widest camera-pair angle", bone_cv_pct: "segment-length variability (shoulders, thighs)", focal_se_pct: "focal length standard error" };
-  const CKU = { reprojection_median_px: "px", frames: "", max_pair_angle_deg: "°", bone_cv_pct: "%", focal_se_pct: "%" };
-  // two columns only: the panel sits in the narrow recordings list
-  tb.innerHTML = Object.entries(ck).map(([k, v]) =>
-    `<tr><td style="text-align:left;font-family:inherit">${CKN[k] || k}</td><td class="${v.ok ? "ok" : "bad"}">${v.value ?? "—"} ${CKU[k] ?? ""} `
-    + `<span class="lim">(${k === "frames" || k === "max_pair_angle_deg" ? "≥" : "≤"} ${v.limit})</span> ${v.ok ? "✓" : "✗"}</td></tr>`).join("");
-  el.appendChild(tb);
-  const rep = (cal.quality || {}).reprojection || {}, se = (cal.quality || {}).intrinsic_se || {};
-  const cb = document.createElement("div"); cb.className = "rv-selfc-cams";
-  for (const [n, c] of Object.entries(cal.cams || {})) {
-    const r = rep[n] || {}, s = se[n] || {}, fpx = c.K ? c.K[0][0] : null, p = c.center || [];
-    const d = document.createElement("div");
-    d.innerHTML = `<b>${n}</b> reprojection ${r.median_px ?? "—"} px median, ${r.rmse_px ?? "—"} px RMSE · focal ${fpx ? fpx.toFixed(0) : "—"}`
-      + `${s.focal_se_px != null ? " ± " + s.focal_se_px.toFixed(1) : ""} px · at ${p.map((v) => v.toFixed(2)).join(", ")}`;
-    d.title = c.source || "";
-    cb.appendChild(d);
-  }
-  const src = [...new Set(Object.values(cal.cams || {}).map((c) => c.source).filter(Boolean))];
-  if (src.length) { const d = document.createElement("div"); d.className = "lim"; d.textContent = "Lens values: " + src.join("; "); cb.appendChild(d); }
-  el.appendChild(cb);
-  const sc = cal.scale || {};
-  line(sc.metric ? `Scale: metric (${sc.label || "measured"}), positions in metres` : "Scale: arbitrary units (no measured length): angles are valid, positions and lengths are not in metres, no OpenSim file", sc.metric ? "" : "w");
-  line(`Vertical and floor: ${(cal.world || {}).source || "—"}`, /ASSUMED/.test((cal.world || {}).source || "") ? "w" : "");
-  const sy = ((cal.sync || {}).trials) || {};
-  const offs = Object.entries(sy).map(([t, v]) => `${t}: ` + Object.entries(v).map(([c, o]) => `${c} ${(o.offset_s * 1000).toFixed(1)} ms`).join(", "));
-  if (offs.length) line("Time offsets found (camera showed the body at t + offset; applied before 3D): " + offs.join(" · "));
-  const use = document.createElement("label"); use.className = "rv-check";
-  use.innerHTML = `<input type="checkbox" ${cal.use_for_session !== false ? "checked" : ""} ${cal.ok ? "" : "disabled"}> Use for the 3D of this session's trials (else the board calibration)`;
-  use.querySelector("input").onchange = (e) => selfcFetch(date, subject, { action: "use", on: e.target.checked });
-  el.appendChild(use);
-  return el;
-}
-
-// ---------------- 3D skeleton and cameras of the open trial (pose3d.csv) ----------------
-// Drag to turn, wheel to zoom. The skeleton follows the cursor; joints coloured by the mean 2D confidence of the
-// cameras that made them (display only), cameras drawn as small pyramids looking along their optical axis.
-async function loadSk3(rel, j) {
-  const p3 = j.pose3d || {};
-  $("rvSk3Card").classList.toggle("hidden", !p3.points);
-  if (!p3.points) { SK3 = null; return; }
-  const key = rel + (j.pose3d_created || j.created) + p3.points;
-  if (SK3 && SK3.key === key) return;
-  const r = await (await fetch("/api/video/pose", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ rel, action: "points3d", step: 4 }) })).json().catch(() => ({ ok: false }));
-  if (!D || D.meta.rel !== rel || !r.ok) return;
-  let meta = null;
-  if (p3.meta) meta = await (await fetch(`/api/pose3d/file?rel=${encodeURIComponent(rel)}&name=${encodeURIComponent(p3.meta)}`)).json().catch(() => null);
-  SK3 = { key, ...r, meta };
-  // centre of the view: mean of the hips over the trial
-  const hips = [];
-  for (const f of r.X) for (const k of [11, 12]) if (f[k]) hips.push(f[k]);
-  SK3.c = hips.length ? [0, 1, 2].map((d) => hips.reduce((a, p) => a + p[d], 0) / hips.length) : [0, 0, 0];
-  const cams = Object.values(r.cams || {}).map((c) => c.center);
-  SK3.r = Math.max(1, ...cams.map((p) => Math.hypot(p[0] - SK3.c[0], p[1] - SK3.c[1], p[2] - SK3.c[2])));
-  const fl = (u, lab) => `<a href="/api/pose3d/file?rel=${encodeURIComponent(rel)}&name=${encodeURIComponent(u)}" download title="${u}">${lab}</a>`;
-  const files = [[p3.points, "3D points CSV"], [p3.meta, "JSON"], [p3.angles, "trunk angles CSV"]].filter((x) => x[0]).map((x) => fl(...x));
-  if (p3.trc && /\.trc$/.test(p3.trc)) files.push(fl(p3.trc, "OpenSim TRC"));
-  $("rvSk3Files").innerHTML = "Export: " + files.join(" · ") + (p3.trc && !/\.trc$/.test(p3.trc) ? ` · TRC ${p3.trc}` : "");
-  const m = meta || {};
-  $("rvSk3Hint").textContent = `${p3.calibration_method === "self" ? "self-calibration" : "board calibration"} · ${p3.metric === false ? "arbitrary units" : "metres"} · cameras ${(p3.cams || []).join(", ")}`;
-  const rp = Object.entries(m.reprojection || {}).map(([c, v]) => `${c} ${v ? v.median_px + " px" : "—"}`).join(", ");
-  const kp = m.keypoints_3d_pct || {};
-  const sync = (m.sync || {}).applied_s ? "; offsets applied " + Object.entries(m.sync.applied_s).map(([c, v]) => `${c} ${(v * 1000).toFixed(1)} ms`).join(", ")
-    : (m.sync || {}).estimated_s ? "; offsets estimated (not applied) " + Object.entries(m.sync.estimated_s).map(([c, v]) => `${c} ${v == null ? "—" : (v * 1000).toFixed(1) + " ms"}`).join(", ") : "";
-  $("rvSk3Note").textContent = `Reprojection median per camera: ${rp || "—"}; joints in 3D: ` +
-    ["left_shoulder", "right_shoulder", "left_hip", "right_hip", "left_knee", "right_knee", "left_ankle", "right_ankle"].filter((k) => k in kp).map((k) => `${k.replace("_", " ")} ${kp[k]} %`).join(", ") + sync + ".";
-  drawSk3();
-}
-function sk3Frame() {
-  if (!SK3 || !SK3.t.length) return null;
-  const t = SK3.t; let lo = 0, hi = t.length - 1;
-  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (t[m] <= cur) lo = m; else hi = m; }
-  return Math.abs(t[hi] - cur) < Math.abs(t[lo] - cur) ? hi : lo;
-}
-function drawSk3() {
-  const cv = $("rvSk3"); if (!cv || !SK3 || $("rvSk3Card").classList.contains("hidden")) return;
-  const W = cv.clientWidth, H = cv.clientHeight, dpr = window.devicePixelRatio || 1;
-  if (cv.width !== W * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
-  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-  const cs = getComputedStyle(document.body), col = (v, d) => cs.getPropertyValue(v).trim() || d;
-  const { yaw, pitch, zoom } = sk3View, cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
-  const s = zoom * Math.min(W, H) / (2.4 * SK3.r), c = SK3.c;
-  const P = (p) => {                          // world (Z up) -> screen; turn about Z by yaw, tilt by pitch
-    const x = p[0] - c[0], y = p[1] - c[1], z = p[2] - c[2];
-    const xr = cy * x - sy * y, yr = sy * x + cy * y;
-    return [W / 2 + s * xr, H / 2 - s * (cp * z - sp * yr), cp * yr + sp * z];
-  };
-  // floor grid around the origin (unit = 0.5 m when metric, else 0.5 units)
-  g.strokeStyle = col("--border", "#444"); g.lineWidth = 1;
-  const span = Math.ceil(SK3.r * 1.2 / 0.5) * 0.5;
-  for (let v = -span; v <= span + 1e-9; v += 0.5) {
-    for (const [a, b] of [[[v, -span, 0], [v, span, 0]], [[-span, v, 0], [span, v, 0]]]) {
-      const pa = P(a), pb = P(b); g.beginPath(); g.moveTo(pa[0], pa[1]); g.lineTo(pb[0], pb[1]); g.stroke();
-    }
-  }
-  // world axes at the origin
-  const ax = [["X", [0.3, 0, 0], "#e5484d"], ["Y", [0, 0.3, 0], "#30a46c"], ["Z", [0, 0, 0.3], "#3e63dd"]], o = P([0, 0, 0]);
-  g.lineWidth = 2; g.font = "11px sans-serif";
-  for (const [n, v, k] of ax) { const p = P(v); g.strokeStyle = k; g.fillStyle = k; g.beginPath(); g.moveTo(o[0], o[1]); g.lineTo(p[0], p[1]); g.stroke(); g.fillText(n, p[0] + 3, p[1] - 3); }
-  // cameras
-  g.lineWidth = 1.5; g.strokeStyle = col("--text-2", "#aaa"); g.fillStyle = col("--text", "#ddd");
-  for (const [n, cm] of Object.entries(SK3.cams || {})) {
-    const C = cm.center, R = cm.R, sz = 0.25 * SK3.r / 4;
-    const ray = (u, v) => [0, 1, 2].map((i) => C[i] + sz * (R[0][i] * u + R[1][i] * v + R[2][i] * 1.2));   // R rows = camera axes in world
-    const pc = P(C), cor = [ray(-0.8, -0.45), ray(0.8, -0.45), ray(0.8, 0.45), ray(-0.8, 0.45)].map(P);
-    g.beginPath();
-    for (const q of cor) { g.moveTo(pc[0], pc[1]); g.lineTo(q[0], q[1]); }
-    g.moveTo(cor[0][0], cor[0][1]); for (const q of [...cor.slice(1), cor[0]]) g.lineTo(q[0], q[1]);
-    g.stroke(); g.fillText(n, pc[0] + 4, pc[1] - 4);
-  }
-  // skeleton at the cursor
-  const i = sk3Frame(); if (i == null) return;
-  const X = SK3.X[i], cf = SK3.conf[i] || [];
-  g.lineWidth = 2.5;
-  for (const [a, b] of [...POSE_EDGES, ...POSE_TRUNK]) {
-    if (!X[a] || !X[b]) continue;
-    const pa = P(X[a]), pb = P(X[b]);
-    g.strokeStyle = POSE_TRUNK.some(([p, q]) => p === a && q === b) ? col("--accent", "#f80") : col("--text-2", "#aaa");
-    g.beginPath(); g.moveTo(pa[0], pa[1]); g.lineTo(pb[0], pb[1]); g.stroke();
-  }
-  for (let k = 0; k < X.length; k++) {
-    if (!X[k]) continue;
-    const p = P(X[k]), q = cf[k] == null ? 0.5 : cf[k];
-    g.fillStyle = q >= 0.7 ? col("--ok", "#3c3") : q >= 0.5 ? col("--warn", "#fa0") : col("--bad", "#e44");
-    g.beginPath(); g.arc(p[0], p[1], 3.2, 0, 2 * Math.PI); g.fill();
-  }
-  $("rvSk3Time").textContent = `${(SK3.t[i] - full[0]).toFixed(2)} s`;
-}
-(function sk3Mouse() {
-  const cv = $("rvSk3"); if (!cv) return;
-  let drag = null;
-  cv.onpointerdown = (e) => { drag = [e.clientX, e.clientY, sk3View.yaw, sk3View.pitch]; cv.setPointerCapture(e.pointerId); };
-  cv.onpointermove = (e) => { if (!drag) return; sk3View.yaw = drag[2] + (e.clientX - drag[0]) * 0.01; sk3View.pitch = Math.max(-1.5, Math.min(1.5, drag[3] + (e.clientY - drag[1]) * 0.01)); drawSk3(); };
-  cv.onpointerup = () => { drag = null; };
-  cv.onwheel = (e) => { e.preventDefault(); sk3View.zoom = Math.max(0.3, Math.min(6, sk3View.zoom * (e.deltaY < 0 ? 1.12 : 1 / 1.12))); drawSk3(); };
-})();
+// The camera self-calibration of a session and the 3D skeleton view moved to their own page, step 7 "3D markerless"
+// (markerless.html / markerless.js; user, 2026-12-12: "make another tab for this separately after data review").

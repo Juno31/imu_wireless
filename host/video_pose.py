@@ -203,7 +203,9 @@ def read_keypoints(path):
             if not row[3]:
                 kp.append(None)
                 continue
-            kp.append([round(float(v), 1) if (i % 3) != 2 else round(float(v), 2) for i, v in enumerate(row[3:])])
+            # an empty cell (a keypoint the worker left out; seen in synthetic files, 2026-12-12) = score 0, not drawn
+            kp.append([0.0 if v == "" else round(float(v), 1) if (i % 3) != 2 else round(float(v), 2)
+                       for i, v in enumerate(row[3:])])
     return {"names": names, "frames": len(kp), "kp": kp}
 
 

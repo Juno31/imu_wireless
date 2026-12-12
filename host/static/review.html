@@ -123,6 +123,7 @@
             <p class="cap" id="rvVidPoseMsg"></p>
             <div class="rv-prog hidden" id="rvVidPoseBar"></div>
             <p class="cap" id="rvVidCalMsg"></p>
+            <p class="cap">Camera self-calibration from the participant's keypoints and the 3D skeleton next to the video: <a href="/markerless">step 7, 3D markerless</a>.</p>
           </section>
           <section class="card rv-plotcard" id="rvImuCard">
             <div class="fileshead"><h2>IMU</h2><span class="hint" id="rvImuHint"></span><div class="spacer"></div>
@@ -135,12 +136,6 @@
             <div class="rv-tracks" id="rvP3dTracks"></div>
             <div class="rv-magtables"><table class="rv-magt" id="rvP3dTable"></table></div>
             <p class="cap" id="rvP3dNote"></p>
-          </section>
-          <section class="card rv-sk3card hidden" id="rvSk3Card"><!-- shown when Video pose made 3D keypoints (video/pose/*_pose3d.csv) -->
-            <div class="fileshead"><h2>3D skeleton and cameras</h2><span class="hint" id="rvSk3Hint"></span><div class="spacer"></div><span class="hint mono" id="rvSk3Time"></span></div>
-            <canvas id="rvSk3" class="rv-sk3" title="Drag to turn, wheel to zoom. Joint colour = mean 2D confidence of the cameras used (green ≥ 0.7, amber ≥ 0.5, red below)"></canvas>
-            <p class="cap" id="rvSk3Note"></p>
-            <p class="cap" id="rvSk3Files"></p>
           </section>
           <section class="card rv-plotcard hidden" id="rvEmgCard"><!-- shown when the trial has Delsys EMG (emg.json) -->
             <div class="fileshead"><h2>EMG</h2><span class="hint" id="rvEmgHint"></span><div class="spacer"></div>

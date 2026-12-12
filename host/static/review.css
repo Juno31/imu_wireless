@@ -208,5 +208,3 @@
 .rv-selfc .lim { color: var(--muted, #888); font-size: 11px; }
 .rv-selfc-cams { font-size: 12px; margin: 4px 0 6px; display: grid; gap: 3px; }
 .rv-selfc-opts label { display: inline-flex; align-items: center; gap: 4px; }
-.rv-sk3card { padding: 12px; display: flex; flex-direction: column; gap: 6px; }
-.rv-sk3 { width: 100%; height: 360px; border-radius: 8px; background: var(--surface-2); cursor: grab; touch-action: none; }
