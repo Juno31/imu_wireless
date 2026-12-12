@@ -26,6 +26,7 @@ password the "router" expects), ble.networks (the SSIDs the cameras see), ble.fa
 """
 import base64
 import hashlib
+import re
 import json
 import os
 import threading
@@ -42,6 +43,23 @@ def video_bytes(name, size):
         out += hashlib.sha256(seed + k.to_bytes(4, "little")).digest()
         k += 1
     return bytes(out[:size])
+
+
+def view_bmp(serial, path, w=320, h=180):
+    """A small BMP standing in for a camera's screennail: background colour from the serial (one per camera), a
+    bright bar whose position follows the video number (a new clip moves it)."""
+    import struct
+    hsh = hashlib.sha256(serial.encode()).digest()
+    bg = (60 + hsh[0] % 150, 60 + hsh[1] % 150, 60 + hsh[2] % 150)
+    num = int(re.sub(r"\D", "", path.split("/")[-1])[-4:] or 0)
+    x0 = (num * 37) % (w - 40)
+    row = bytearray()
+    for x in range(w):
+        row += bytes((240, 240, 240) if x0 <= x < x0 + 40 else bg[::-1])
+    row += b"\0" * ((4 - len(row) % 4) % 4)
+    pix = bytes(row) * h
+    return b"BM" + struct.pack("<IHHI", 54 + len(pix), 0, 0, 54) + struct.pack("<IiiHHIIiiII", 40, w, h, 1, 24, 0,
+                                                                              len(pix), 2835, 2835, 0, 0) + pix
 
 
 class FakeCamera:
@@ -201,6 +219,16 @@ class Handler(BaseHTTPRequestHandler):
                 d, n = path.split("/")
                 dirs.setdefault(d, []).append({k: v for k, v in dict(m, n=n).items() if k != "path"})
             return self._json({"id": "1", "media": [{"d": d, "fs": fs} for d, fs in dirs.items()]})
+        if p in ("/gopro/media/screennail", "/gopro/media/thumbnail"):     # step 3 view image (2026-12-13)
+            if q.get("path") not in cam.files:
+                return self._json({"error": "no such file"}, 404)
+            body = view_bmp(cam.serial, q["path"])
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")         # what the real camera says; the bytes are a BMP
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if p == "/gopro/media/info":
             if q.get("path") not in cam.files:
                 return self._json({"error": "no such file"}, 404)

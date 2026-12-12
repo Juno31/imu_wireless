@@ -53,6 +53,7 @@ CAL_WORKER = os.path.join(HERE, "camcal_worker.py")
 POSE3D_WORKER = os.path.join(HERE, "pose3d_worker.py")
 CAL_SUBDIR = "camcal"
 CAL_FILE = "camera_calibration.json"
+LENS_FILE = "lens_calibration.json"   # <lens trial>/video/camcal/: one camera's lens from its own board recording (2026-12-13)
 SELFCAL_WORKER = os.path.join(HERE, "selfcal_worker.py")
 SELF_SUBDIR = "selfcal"     # data/<date>/<subject>/selfcal/camera_calibration.json: self-calibration of a session
 SELF_MIN_TRUNK_PCT = 20.0   # lab: a trial takes part in the self-calibration when >= 2 cameras saw the trunk in this
@@ -275,6 +276,38 @@ def calibrations(root):
     return sorted(out, key=lambda x: x[0])
 
 
+def lens_calibrations(root):
+    """Every lens calibration (step 3 Camera, A: one camera, board moved in front of it) under the data folder:
+    [(recorded unix, path, dict)], oldest first; failed ones included (dict["checks"]["ok"] says which)."""
+    out = []
+    for p in glob.glob(os.path.join(root, "*", "*", "*", "video", CAL_SUBDIR, LENS_FILE)):
+        try:
+            with open(p, encoding="utf-8") as f:
+                cal = json.load(f)
+        except (OSError, ValueError):
+            continue
+        t = cal.get("recorded_unix")
+        if t is None:
+            t = recorded_at(os.path.dirname(os.path.dirname(os.path.dirname(p))))
+        if t is not None:
+            out.append((float(t), p, cal))
+    return sorted(out, key=lambda x: x[0])
+
+
+def lens_for(root, cam, serial, before=None):
+    """The last PASSING lens calibration of this camera (by serial; by name when the serial is unknown) recorded
+    before `before` (unix; None = any): (path, dict) or None. A camera keeps its lens when it is moved, so a lens
+    recording stays valid until the camera's settings (resolution, lens mode) change; the image size is checked
+    when the lens is used (camcal_worker --intrinsics)."""
+    best = None
+    for t, p, cal in lens_calibrations(root):
+        if not (cal.get("checks") or {}).get("ok") or (before is not None and t > before + 1.0):
+            continue
+        if (serial and cal.get("serial") == serial) or (not serial and not cal.get("serial") and cal.get("cam") == cam):
+            best = (p, cal)
+    return best
+
+
 def session_of(folder):
     """data/<date>/<subject>/<trial> -> data/<date>/<subject>."""
     return os.path.dirname(os.path.normpath(folder))
@@ -290,11 +323,83 @@ def self_calibration(session):
         return None
 
 
+CHOICE_FILE = "calibration_choice.json"   # <trial>/video/: the operator's choice of calibration (2026-12-13)
+
+
+def _load_cal(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def _cal_ok(cal):
+    """A calibration that may be used: a board one that passed its checks, or a self-calibration that passed."""
+    if not cal:
+        return False
+    if cal.get("method") == "self":
+        return bool(cal.get("ok"))
+    return bool((cal.get("checks") or {}).get("ok"))
+
+
+def calibration_choice(folder):
+    """The calibration file chosen for this recording (path relative to the data folder), or None (automatic)."""
+    c = _load_cal(os.path.join(folder, "video", CHOICE_FILE))
+    return (c or {}).get("file") or None
+
+
+def calibration_options(folder):
+    """Calibrations the operator can choose for a recording (user, 2026-12-13: "among calibrations of the recordings
+    of session & participant"): every board calibration that passed its checks recorded in the same
+    data/<date>/<subject> folder, and that folder's self-calibration when it passed. Oldest first:
+    [{"file": path relative to the data folder, "summary": cal_summary}]."""
+    root, session = data_root(folder), session_of(folder)
+    out = []
+    for t, p, cal in calibrations(root):
+        if os.path.normpath(os.path.dirname(os.path.dirname(os.path.dirname(p)))).startswith(os.path.normpath(session) + os.sep):
+            out.append((t, p, cal))
+    sc = self_calibration(session)
+    if sc and sc[1].get("ok"):
+        out.append((float(sc[1].get("created_unix") or os.path.getmtime(sc[0])), sc[0], sc[1]))
+    return [{"file": os.path.relpath(p, root).replace("\\", "/"), "summary": cal_summary(p, cal, folder)}
+            for t, p, cal in sorted(out, key=lambda x: x[0])]
+
+
+def set_calibration_choice(folder, rel):
+    """Save the operator's choice (rel = path relative to the data folder) or clear it (rel None / "": automatic).
+    Only a calibration from calibration_options is accepted. The recording's own files are not touched (rule 4):
+    the choice is a separate file, and the 3D is made again by the operator."""
+    p = os.path.join(folder, "video", CHOICE_FILE)
+    if not rel:
+        if os.path.isfile(p):
+            os.remove(p)
+        return None
+    if rel not in {o["file"] for o in calibration_options(folder)}:
+        raise ValueError("not a passing calibration of this session and participant: " + str(rel))
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump({"file": rel, "set": time.strftime("%Y-%m-%d %H:%M:%S")}, f, indent=2)
+    return rel
+
+
 def calibration_for(folder):
-    """The camera calibration that applies to a recording: the session's self-calibration when it passed its checks
-    and is switched on for the session (default; 2026-12-12: cameras may be moved between sessions, so a
-    self-calibration is never used outside its own session), else the last board calibration that passed its checks
-    and was recorded before (or with) it, from any date and participant. (path, dict) or None."""
+    """The camera calibration that applies to a recording: the operator's choice for this recording when one is saved
+    and still passes (2026-12-13), else the session's self-calibration when it passed its checks and is switched on
+    for the session (default; 2026-12-12: cameras may be moved between sessions, so a self-calibration is never used
+    outside its own session), else the last board calibration that passed its checks and was recorded before (or
+    with) it, from any date and participant. (path, dict) or None."""
+    ch = calibration_choice(folder)
+    if ch:
+        p = os.path.join(data_root(folder), ch)
+        cal = _load_cal(p)
+        if _cal_ok(cal):
+            return p, cal
+    return auto_calibration_for(folder)
+
+
+def auto_calibration_for(folder):
+    """The calibration chosen by time alone (no operator choice): see calibration_for."""
     sc = self_calibration(session_of(folder))
     if sc and sc[1].get("ok") and sc[1].get("use_for_session", True):
         return sc
@@ -317,6 +422,24 @@ def latest_calibration(root):
     return (c[-1][1], c[-1][2]) if c else None
 
 
+def calibration_state(folder):
+    """cal_summary of the calibration that applies now, with how it was chosen: "choice" (the operator's, saved in
+    video/calibration_choice.json), "auto" (by time); "choice_invalid" when a saved choice no longer passes or is
+    gone (the automatic one applies then); "rel" = its path relative to the recording, as pose3d["calibration"]
+    names the one the 3D was made with."""
+    c = calibration_for(folder)
+    ch = calibration_choice(folder)
+    if not c:
+        return {"chosen_by": "auto", "choice_invalid": bool(ch)} if ch else None
+    out = cal_summary(c[0], c[1], folder)
+    root = data_root(folder)
+    out["file"] = os.path.relpath(c[0], root).replace("\\", "/")
+    out["rel"] = os.path.relpath(c[0], folder).replace("\\", "/")
+    out["chosen_by"] = "choice" if ch and out["file"] == ch else "auto"
+    out["choice_invalid"] = bool(ch) and out["chosen_by"] != "choice"
+    return out
+
+
 def cal_summary(path, cal, folder):
     intr = cal.get("intrinsics") or {}
     sc = cal.get("scale_check") or {}
@@ -324,6 +447,7 @@ def cal_summary(path, cal, folder):
             "created": cal.get("created"), "recorded": cal.get("recorded"),
             "from_trial": cal.get("trial"), "cams": sorted((cal.get("extrinsics") or {}).keys()),
             "rms_px": {c: v.get("rms_px") for c, v in intr.items()}, "scale_err_pct": sc.get("max_abs_err_pct"),
+            "lens_src": {c: v.get("source") for c, v in intr.items() if v.get("source")},
             "checks": cal.get("checks"), "method": cal.get("method", "board"),
             "metric": bool((cal.get("scale") or {"metric": True}).get("metric", True))}
 
@@ -378,8 +502,7 @@ class Poser:
     def state(self, folder):
         with self.lock:
             j = dict(self.jobs.get(folder) or {})
-        c = calibration_for(folder)
-        cal = cal_summary(c[0], c[1], folder) if c else None
+        cal = calibration_state(folder)
         if j:
             return dict(j, calibration=cal)
         p = os.path.join(folder, "video", SUBDIR, "pose.json")
@@ -450,6 +573,12 @@ class Poser:
                 ck = res["checks"]
                 self.log("info" if ck["ok"] else "warn", f"{trial}: camera calibration saved ({res['summary']})", "video")
                 return
+            if kind == "lens":
+                res = self.run_lens(folder, video, lambda **kv: self._set(folder, **kv))
+                with self.lock:
+                    self.jobs.pop(folder, None)
+                self.log("info" if res["checks"]["ok"] else "warn", f"{trial}: lens calibration saved ({res['summary']})", "video")
+                return
             if kind == "selfcal":
                 res = self.run_selfcal(folder, video, lambda **kv: self._set(folder, **kv))
                 with self.lock:
@@ -476,7 +605,8 @@ class Poser:
                 self.log("info", f"{trial}: video pose cancelled", "video")
                 return
             self._set(folder, state="error", error=str(e) or type(e).__name__)
-            what = {"calibration": "camera calibration", "selfcal": "camera self-calibration"}.get(kind, "video pose")
+            what = {"calibration": "camera calibration", "selfcal": "camera self-calibration",
+                    "lens": "lens calibration"}.get(kind, "video pose")
             self.log("warn", f"{trial}: {what} not made: {e}", "video")
 
     # ---- shared steps ----
@@ -667,11 +797,28 @@ class Poser:
         cmd = [exe, self.cal_worker, "--videos", json.dumps(vids), "--fps", repr(al["fps"]), "--out", dst + ".part",
                "--squares", BOARD["squares"], "--square-mm", repr(BOARD["square_mm"]),
                "--marker-mm", repr(BOARD["marker_mm"]), "--dict", BOARD["dict"]]
+        # 2026-12-13 (user: lens of each camera and placement of all cameras as separate steps): each camera's lens
+        # from its own lens recording made before this one; a camera without one gets its lens from this recording
+        serials = {c["name"]: c.get("serial") for c in video.get("cams", [])}
+        t_rec = recorded_at(folder)
+        given = {}
+        for c, _v in vids:
+            lf = lens_for(data_root(folder), c, serials.get(c), t_rec)
+            if lf:
+                li = (lf[1].get("intrinsics") or {}).get(lf[1].get("cam")) or {}
+                given[c] = dict(li, source=f"lens recording {lf[1].get('trial')} ({lf[1].get('recorded')})")
+        ipath = os.path.join(cdir, "lens_used.json")
+        if given:
+            with open(ipath, "w", encoding="utf-8") as f:
+                json.dump(given, f, indent=2)
+            cmd += ["--intrinsics", ipath]
         set_state(step="looking for the board", pct=0)
         self._worker(cmd, dst + ".part", lambda m: set_state(step=str(m.get("progress", "")), pct=int(base + (100 - base) * m.get("pct", 0) / 100)))
         with open(dst + ".part", encoding="utf-8") as f:
             cal = json.load(f)
         os.remove(dst + ".part")
+        if given and os.path.isfile(ipath):
+            os.remove(ipath)
         rms = {c: v.get("rms_px") for c, v in (cal.get("intrinsics") or {}).items()}
         sc = (cal.get("scale_check") or {}).get("max_abs_err_pct")
         checks = {"lens_rms_ok": bool(rms) and all(r is not None and r <= CAL_MAX_RMS_PX for r in rms.values()),
@@ -679,16 +826,61 @@ class Poser:
                   "scale_ok": sc is not None and sc <= CAL_MAX_SCALE_PCT,
                   "limits": {"rms_px": CAL_MAX_RMS_PX, "scale_err_pct": CAL_MAX_SCALE_PCT}}
         checks["ok"] = checks["lens_rms_ok"] and checks["placement_ok"] and checks["scale_ok"]
-        t_rec = recorded_at(folder)
         cal.update(trial=trial, checks=checks, aligned_t0_imu_s=al.get("t0_imu_s"), recorded_unix=t_rec,
                    recorded=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t_rec)) if t_rec else None,
                    serials={c["name"]: c.get("serial") for c in video.get("cams", []) if c.get("serial")})
         _keep_old(dst)
         with open(dst, "w", encoding="utf-8") as f:
             json.dump(cal, f, indent=2)
+        src = {c: v.get("source") for c, v in (cal.get("intrinsics") or {}).items()}
+        own = [c for c, v in src.items() if v == "this recording"]
         summ = ", ".join(f"{c} {r} px" for c, r in rms.items()) + f"; scale error {sc} %" + \
+            (f"; lens from this recording for {', '.join(own)} (no lens recording)" if own else "") + \
             ("; placement of every camera found" if checks["placement_ok"] else "; board NOT seen still on the floor by every camera")
         summ += "; used for the recordings from now on" if checks["ok"] else "; NOT used (a check failed)"
+        return {"checks": checks, "summary": summ, "file": dst}
+
+    # ---- lens of one camera from its own board recording (step 3 Camera, A; 2026-12-13) ----
+    def run_lens(self, folder, video, set_state=lambda **kv: None):
+        """video: {"cams": [{"name", "serial", "files": [{"file"}]}]} of a lens recording (one camera). The camera's
+        own file is used (one camera: nothing to align). Saves video/camcal/lens_calibration.json."""
+        cams = [c for c in video.get("cams", []) if c.get("files")]
+        if len(cams) != 1:
+            raise ValueError(f"a lens recording has one camera's video; this one has {len(cams)}")
+        c = cams[0]
+        files = c["files"]
+        if len(files) != 1:
+            raise ValueError("the lens recording was split into chapters; record a shorter one (under about 8 min)")
+        exe = self._env(set_state)
+        trial = os.path.basename(os.path.normpath(folder))
+        cdir = os.path.join(folder, "video", CAL_SUBDIR)
+        os.makedirs(cdir, exist_ok=True)
+        dst = os.path.join(cdir, LENS_FILE)
+        src = os.path.join(folder, "video", files[0]["file"])
+        cmd = [exe, self.cal_worker, "--videos", json.dumps([[c["name"], src]]), "--fps", "119.88",
+               "--out", dst + ".part", "--lens-only", "--squares", BOARD["squares"],
+               "--square-mm", repr(BOARD["square_mm"]), "--marker-mm", repr(BOARD["marker_mm"]), "--dict", BOARD["dict"]]
+        set_state(step="looking for the board", pct=0)
+        err = None
+        try:
+            self._worker(cmd, dst + ".part", lambda m: set_state(step=str(m.get("progress", "")), pct=int(m.get("pct", 0) * 1.25)))
+            with open(dst + ".part", encoding="utf-8") as f:
+                cal = json.load(f)
+            os.remove(dst + ".part")
+        except RuntimeError as e:                # no lens (board not seen often enough): saved as a failed result
+            err = str(e)
+            cal = {"created": time.strftime("%Y-%m-%d %H:%M:%S"), "kind": "lens", "intrinsics": {}, "error": err}
+        rms = ((cal.get("intrinsics") or {}).get(c["name"]) or {}).get("rms_px")
+        checks = {"lens_rms_ok": rms is not None and rms <= CAL_MAX_RMS_PX, "limits": {"rms_px": CAL_MAX_RMS_PX}}
+        checks["ok"] = checks["lens_rms_ok"]
+        t_rec = recorded_at(folder)
+        cal.update(trial=trial, cam=c["name"], serial=c.get("serial"), checks=checks, recorded_unix=t_rec,
+                   recorded=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t_rec)) if t_rec else None)
+        _keep_old(dst)
+        with open(dst, "w", encoding="utf-8") as f:
+            json.dump(cal, f, indent=2)
+        summ = (f"{c['name']}: lens {rms} px" if rms is not None else f"{c['name']}: no lens ({err})") + \
+            ("; used from now on" if checks["ok"] else "; NOT used (a check failed)")
         return {"checks": checks, "summary": summ, "file": dst}
 
     # ---- camera self-calibration of a session from the participant's keypoints (2026-12-12) ----

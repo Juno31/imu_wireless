@@ -359,18 +359,32 @@
          placement, not per participant; every recording uses the last calibration that passed, recorded before it -->
     <div class="calpane" data-sub="camera" hidden>
       <div class="formgrid">
-      <section class="card stepcard wide" id="ccCard">
-        <h2>Camera calibration <span class="hint">&nbsp;ChArUco board, all GoPros</span><span class="pill" id="ccPill">NONE</span></h2>
-        <p class="cap" id="ccNow"></p>
+      <!-- Two steps (user, 2026-12-13: "divide each camera board recording and all camera board recording step", and an
+           image of each camera so the operator knows which camera is which) -->
+      <section class="card stepcard wide" id="ccLensCard">
+        <h2><span class="subn">A</span> Lens, each camera <span class="hint">&nbsp;ChArUco board, one camera at a time</span><span class="pill" id="ccLensPill">—</span></h2>
         <ol class="cap cc-steps">
           <li>Board: <span class="mono">charuco_7x5_115mm_A1.pdf</span> printed at 100 % on A1, flat on a rigid backing (115 mm squares).</li>
-          <li>Press <b>Record camera calibration</b>. Only the cameras record (no IMU, no EMG).</li>
-          <li>Hold the board 1 to 2 m in front of <b>each camera in turn</b>, tilted in different directions, about 20 s per camera.</li>
-          <li>Lay it <b>flat on the floor</b> where every camera sees it, step away, and keep everything still for at least 2 s.</li>
-          <li>Press <b>Stop</b>. The videos are copied, aligned and the calibration is computed by itself; the result appears below.</li>
+          <li>Check which camera is which on its image below (<b>Take view image</b> records 1.5 s on that camera to show what it sees now).</li>
+          <li>Press <b>Record lens</b> on one camera. Only that camera records. Hold the board 1 to 2 m in front of it, move and tilt it
+            in different directions and into the corners of the picture, about 20 s. Then <b>Stop</b>. Repeat for every camera.</li>
+          <li>The lens is computed by itself once the video is on the PC. It stays valid when the camera is moved; record it again
+            after changing the camera's resolution or lens setting.</li>
         </ol>
+        <div class="cc-lens" id="ccLens"></div>
+      </section>
+      <section class="card stepcard wide" id="ccCard">
+        <h2><span class="subn">B</span> Placement, all cameras <span class="hint">&nbsp;board flat on the floor</span><span class="pill" id="ccPill">NONE</span></h2>
+        <p class="cap" id="ccNow"></p>
+        <ol class="cap cc-steps">
+          <li>Do this after A, every time a camera is moved.</li>
+          <li>Lay the board <b>flat on the floor</b> where every camera sees it.</li>
+          <li>Press <b>Record placement</b> (all cameras, no IMU, no EMG), step away and keep everything still for at least 2 s, then <b>Stop</b>.</li>
+          <li>The videos are copied, aligned and the placement is computed by itself with each camera's lens from A; the result appears below.</li>
+        </ol>
+        <p class="cap warn hidden" id="ccLensWarn"></p>
         <div class="calrow">
-          <button class="btn calbtn" id="ccRec"><i class="ic ic-rec" aria-hidden="true"></i>Record camera calibration</button>
+          <button class="btn calbtn" id="ccRec"><i class="ic ic-rec" aria-hidden="true"></i>Record placement</button>
           <a class="btn ghost hidden" id="ccOpen" href="/review" target="_blank">Open in Data review</a>
         </div>
         <p class="cap" id="ccStatus"></p>
@@ -378,7 +392,7 @@
         <div class="restable" id="ccRes"></div>
         <p class="cap">Checks (lab thresholds, plan V6 / V7): lens reprojection error ≤ 1 px per camera, board squares measured
           from the cameras within 1 % of 115 mm, every camera placed. A calibration that fails is kept with its recording but
-          never used. Move a camera, and record a new calibration.</p>
+          never used. Move a camera, and record a new placement.</p>
       </section>
       </div>
     </div>
