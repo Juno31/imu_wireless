@@ -4,7 +4,11 @@
     python camcal_worker.py --trial-videos <video/aligned folder> --out <camera_calibration.json>
                             [--squares 7x5 --square-mm 115 --marker-mm 86 --dict DICT_5X5_100 --stride 6]
 
-One recording does both parts (markerless pose phase 2, 2026-12-11):
+Two ways (2026-12-13, user: "divide each camera board recording and all camera board recording step"):
+  --lens-only: a recording of ONE camera with the board moved in front of it -> that camera's lens (part 1 only).
+  --intrinsics FILE: the placement recording (board flat on the floor, all cameras) uses these lens values for the
+      cameras listed (from their own lens recordings) and computes the lens only for the others (part 1 as below).
+Without either, one recording does both parts (markerless pose phase 2, 2026-12-11):
   1. lens (intrinsics, per camera): the board is moved slowly in front of each camera, tilted and in the corners of
      the picture. Up to MAX_INTRINSIC_VIEWS views per camera, spread over the recording, go to cv2.calibrateCamera
      (pinhole + k1 k2 p1 p2 k3, OpenCV's model).
@@ -32,6 +36,7 @@ MIN_CORNERS = 8                 # lab: fewer inner corners give poorly condition
 MAX_INTRINSIC_VIEWS = 60        # lab: cv2.calibrateCamera time grows with the views; 60 spread views are plenty
 STILL_PX = 1.0                  # lab: mean corner movement between samples that counts as "board still"
 MIN_STILL_S = 1.0               # lab: shortest still stretch accepted for the placement
+DISTINCT_PX = 20.0              # lab: a view counts for the lens only when its corners moved this much from the others
 
 
 def board_of(cv2, squares, square_m, marker_m, dict_name):
@@ -80,11 +85,31 @@ def spread(keys, m):
     return [keys[int(round(i))] for i in np.linspace(0, len(keys) - 1, m)]
 
 
+def distinct(views, keys):
+    """Views whose board corners moved >= DISTINCT_PX (mean over the common corners) from every view kept before.
+    2026-12-13 (synthetic test C5): 15 copies of one still view gave a lens with RMS 0.11 px but a meaningless K, so
+    repeated views must not count as views."""
+    kept = []
+    for f in keys:
+        ids, pts = views[f]
+        same = False
+        for g in kept:
+            gi, gp = views[g]
+            common, ia, ib = np.intersect1d(ids, gi, return_indices=True)
+            if len(common) and float(np.mean(np.linalg.norm(pts[ia] - gp[ib], axis=1))) < DISTINCT_PX:
+                same = True
+                break
+        if not same:
+            kept.append(f)
+    return kept
+
+
 def intrinsics(cv2, board, views, size):
     obj = board.getChessboardCorners()
-    use = spread([f for f, v in views.items() if len(v[0]) >= 12], MAX_INTRINSIC_VIEWS)
+    use = spread(distinct(views, sorted(f for f, v in views.items() if len(v[0]) >= 12)), MAX_INTRINSIC_VIEWS)
     if len(use) < 5:
-        raise RuntimeError(f"the board was seen well in only {len(use)} views (need 5 or more with 12 corners)")
+        raise RuntimeError(f"the board was seen in only {len(use)} different positions (need 5 or more with 12 "
+                           "corners: move and tilt the board in front of the camera)")
     op = [obj[views[f][0]].astype(np.float32) for f in use]
     ip = [views[f][1].astype(np.float32).reshape(-1, 1, 2) for f in use]
     rms, K, dist, _, _ = cv2.calibrateCamera(op, ip, size, None, None)
@@ -194,6 +219,9 @@ def main(argv=None):
     ap.add_argument("--marker-mm", type=float, default=86.0)
     ap.add_argument("--dict", default="DICT_5X5_100")
     ap.add_argument("--stride", type=int, default=6)
+    ap.add_argument("--lens-only", action="store_true", help="lens of each video only, no placement")
+    ap.add_argument("--intrinsics", default="", help='json file {"cam": {"K", "dist", "size", "source"}}: lens values '
+                                                      "to use instead of computing them from this recording")
     a = ap.parse_args(argv)
     import cv2
     sq = [int(x) for x in a.squares.lower().split("x")]
@@ -205,12 +233,41 @@ def main(argv=None):
             print(json.dumps({"progress": f"{cam}: frame {i} of {n}", "pct": int(80 * (k + i / max(1, n)) / len(vids))}),
                   flush=True)
         per_cam[cam], sizes[cam] = read_views(cv2, board, path, a.stride, rep)
+    given = {}
+    if a.intrinsics:
+        with open(a.intrinsics, encoding="utf-8") as f:
+            given = json.load(f)
     intr = {}
     for cam in per_cam:
-        intr[cam] = dict(intrinsics(cv2, board, per_cam[cam], sizes[cam]), size=list(sizes[cam]),
-                         board_views=len(per_cam[cam]))
+        g = given.get(cam)
+        if g and list(g.get("size") or []) == list(sizes[cam]):     # a lens value is only valid at its image size
+            intr[cam] = {"K": g["K"], "dist": g["dist"], "rms_px": g.get("rms_px"), "views": g.get("views"),
+                         "size": list(sizes[cam]), "board_views": len(per_cam[cam]),
+                         "source": g.get("source") or "given"}
+            continue
+        try:
+            intr[cam] = dict(intrinsics(cv2, board, per_cam[cam], sizes[cam]), size=list(sizes[cam]),
+                             board_views=len(per_cam[cam]), source="this recording")
+        except RuntimeError as e:
+            if a.lens_only:
+                raise
+            intr[cam] = {"error": str(e), "size": list(sizes[cam]), "board_views": len(per_cam[cam]), "rms_px": None}
+        if g:
+            intr[cam]["note"] = f"given lens values not used: image size {g.get('size')} != {list(sizes[cam])}"
+    if a.lens_only:
+        res = {"created": time.strftime("%Y-%m-%d %H:%M:%S"), "opencv": cv2.__version__, "kind": "lens",
+               "board": {"squares": sq, "square_mm": a.square_mm, "marker_mm": a.marker_mm, "dict": a.dict},
+               "intrinsics": intr}
+        with open(a.out, "w", encoding="utf-8") as f:
+            json.dump(res, f, indent=2)
+        print(json.dumps({"done": {"rms_px": {c: v["rms_px"] for c, v in intr.items()}}}), flush=True)
+        return 0
+    bad = [c for c, v in intr.items() if "K" not in v]
+    if bad:                                     # no lens for a camera: no placement for it either
+        for c in bad:
+            per_cam.pop(c)
     print(json.dumps({"progress": "placement: looking for the board still on the floor", "pct": 85}), flush=True)
-    frames = still_stretch(per_cam, a.stride, a.fps)
+    frames = still_stretch(per_cam, a.stride, a.fps) if per_cam else []
     res = {"created": time.strftime("%Y-%m-%d %H:%M:%S"), "opencv": cv2.__version__,
            "board": {"squares": sq, "square_mm": a.square_mm, "marker_mm": a.marker_mm, "dict": a.dict},
            "intrinsics": intr, "extrinsics": None, "scale_check": None, "still": None,
@@ -225,7 +282,7 @@ def main(argv=None):
     with open(a.out, "w", encoding="utf-8") as f:
         json.dump(res, f, indent=2)
     print(json.dumps({"done": {k: res[k] for k in ("still", "scale_check")}
-                      | {"rms_px": {c: v["rms_px"] for c, v in intr.items()}}}), flush=True)
+                      | {"rms_px": {c: v.get("rms_px") for c, v in intr.items()}}}), flush=True)
 
 
 if __name__ == "__main__":

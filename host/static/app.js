@@ -2053,6 +2053,7 @@
   for (const b of document.querySelectorAll("#calSub button")) b.onclick = () => { calSub = b.dataset.v; LS.set("calSub", calSub); showCalSub(); };
   let ccPolling = false;
   const ccRecording = () => !!(S && S.rec && S.rec.name.includes("_camcal_trial"));
+  const lensRecording = () => !!(S && S.rec && S.rec.name.includes("_camlens_trial"));
   function ccBar(pct) {                                     // same bar as Data review (review.js progBar)
     const el = $("ccBar");
     if (pct === false) { el.classList.add("hidden"); return; }
@@ -2065,7 +2066,9 @@
   }
   function ccSummary(c) {
     const rms = Object.entries(c.rms_px || {}).map(([k, v]) => `${k} ${v} px`).join(", ");
-    return `${esc(c.from_trial || "?")} · recorded ${esc(c.recorded || c.created || "?")} · lens ${esc(rms || "—")} · scale error ${c.scale_err_pct ?? "—"} %`;
+    const own = Object.entries(c.lens_src || {}).filter(([, v]) => v === "this recording").map(([k]) => k);
+    const lens = Object.keys(c.lens_src || {}).length ? (own.length ? ` · lens from this recording for ${esc(own.join(", "))}` : " · lens from step A") : "";
+    return `${esc(c.from_trial || "?")} · recorded ${esc(c.recorded || c.created || "?")} · lens ${esc(rms || "—")}${lens} · scale error ${c.scale_err_pct ?? "—"} %`;
   }
   async function ccPoll() {
     if (ccPolling) return;
@@ -2078,17 +2081,129 @@
       }
     } finally { ccPolling = false; }
   }
+  // ---- A: lens of each camera (2026-12-13, user: "divide each camera board recording and all camera board recording
+  // step"; "provide the camera's image so I know which camera I am recording with") ----
+  const lensView = {};                                      // cam -> {stamp, file, err, busy}: the image shown
+  let lensSig = "";
+  function lensImg(cam, take) {
+    const v = lensView[cam] = lensView[cam] || {};
+    const go = async () => {
+      if (take) {
+        v.busy = true; drawLens();
+        const r = await tryApi("/api/gopro/view_take", { cam });
+        v.busy = false;
+        if (!r) { drawLens(); return; }
+      }
+      v.stamp = Date.now(); v.err = "";
+      drawLens();
+    };
+    go();
+  }
+  let LENS = {};
+  function lensLine(e) {
+    const R = e.recording, u = e.in_use;
+    const use = u ? `<span class="good">In use:</span> ${esc(u.trial)} · recorded ${esc(u.recorded || "?")} · ${u.rms_px} px · focal ${u.focal_px ?? "—"} px · ${u.size ? u.size.join(" × ") : ""}`
+      : `<span class="warn">No lens yet.</span>`;
+    let st = "", pct = false;
+    if (R && (!u || R.name !== u.trial)) {
+      const jb = R.job || {}, res = R.result;
+      if (jb.state === "running" || jb.state === "installing") { st = `${esc(R.name)}: ${esc(jb.step || "working")}`; pct = jb.state === "installing" ? null : jb.pct || 0; }
+      else if (jb.state === "error") st = `<span class="warn">${esc(R.name)}: not made: ${esc(jb.error)}</span>`;
+      else if (res) st = res.ok ? `<span class="good">${esc(R.name)}: ${res.rms_px} px, ${res.views} board positions.</span>`
+        : `<span class="warn">${esc(R.name)}: failed (${esc(res.error || `${res.rms_px} px, limit 1 px`)}); not used.</span>`;
+      else if (R.downloading != null) { st = `${esc(R.name)}: copying the video from the camera`; pct = R.downloading; }
+      else st = `${esc(R.name)}: waiting for the video`;
+    }
+    return { html: use + (st ? "<br>" + st : ""), pct };
+  }
+  function drawLens() {
+    const box = $("ccLens"), recCam = lensRecording() ? LS.get("ccLensCam", "") : "";
+    const names = Object.keys(LENS);
+    if (!names.length) { box.innerHTML = `<p class="cap">No camera connected (step 1, Cameras).</p>`; return; }
+    const sig = names.join("|");
+    if (sig !== lensSig) {
+      lensSig = sig;
+      box.innerHTML = names.map((n) => `<div class="cc-cam" data-cam="${esc(n)}">
+          <div class="cc-camhead"><b>${esc(n)}</b><span class="hint mono"></span></div>
+          <div class="cc-view"><img alt="Last image of ${esc(n)}"><span class="cc-viewmsg"></span></div>
+          <div class="cc-camrow"><button class="btn small ghost cc-take" type="button">Take view image</button>
+            <button class="btn small cc-lensrec" type="button"></button></div>
+          <p class="cap cc-lensst"></p><div class="rv-prog hidden"></div></div>`).join("");
+      for (const el of box.querySelectorAll(".cc-cam")) {
+        const n = el.dataset.cam, img = el.querySelector("img");
+        img.onerror = async () => {
+          img.classList.add("hidden");
+          let msg = "no image";
+          try { const r = await fetch(img.src); msg = (await r.json()).error || msg; } catch { /* keep the default */ }
+          el.querySelector(".cc-viewmsg").textContent = msg;
+        };
+        img.onload = () => { img.classList.remove("hidden"); el.querySelector(".cc-viewmsg").textContent = ""; };
+        el.querySelector(".cc-take").onclick = () => lensImg(n, true);
+        el.querySelector(".cc-lensrec").onclick = () => lensRec(n);
+        lensImg(n, false);
+      }
+    }
+    for (const el of box.querySelectorAll(".cc-cam")) {
+      const n = el.dataset.cam, e = LENS[n], v = lensView[n] || {}, img = el.querySelector("img");
+      el.querySelector(".hint").textContent = (e.serial ? "serial " + e.serial : "") + (e.online ? "" : " · not connected");
+      el.classList.toggle("off", !e.online);
+      el.classList.toggle("rec", recCam === n);
+      const want = v.stamp ? `/api/gopro/view?cam=${encodeURIComponent(n)}&t=${v.stamp}` : "";
+      if (want && img.dataset.want !== want) { img.dataset.want = want; img.src = want; }
+      el.querySelector(".cc-viewmsg").textContent = v.busy ? "recording 1.5 s on this camera…" : el.querySelector(".cc-viewmsg").textContent;
+      const tk = el.querySelector(".cc-take"); tk.disabled = !e.online || !!v.busy || !!(S && S.rec);
+      const b = el.querySelector(".cc-lensrec");
+      b.innerHTML = recCam === n ? '<i class="ic ic-stop" aria-hidden="true"></i>Stop' : '<i class="ic ic-rec" aria-hidden="true"></i>Record lens';
+      b.classList.toggle("danger", recCam === n);
+      b.disabled = recCam !== n && (!e.online || !!(S && S.rec));
+      const L = lensLine(e);
+      el.querySelector(".cc-lensst").innerHTML = recCam === n ? `Recording ${esc(S.rec.name)}: move and tilt the board in front of ${esc(n)}, about 20 s, then Stop.` : L.html;
+      const pb = el.querySelector(".rv-prog");
+      if (L.pct === false || recCam === n) pb.classList.add("hidden");
+      else {
+        if (!pb.firstChild) pb.innerHTML = `<div class="rv-prog-track"><i></i></div><span class="mono"></span>`;
+        pb.classList.remove("hidden");
+        const ind = L.pct == null, p = ind ? 0 : Math.round(L.pct);
+        pb.classList.toggle("ind", ind); pb.querySelector("i").style.width = ind ? "" : p + "%"; pb.querySelector("span").textContent = ind ? "…" : p + " %";
+      }
+    }
+    const ok = names.filter((n) => LENS[n].in_use).length;
+    $("ccLensPill").textContent = `${ok} / ${names.length}`;
+    $("ccLensPill").className = "pill " + (ok === names.length ? "ok" : "");
+    const miss = names.filter((n) => LENS[n].online && !LENS[n].in_use);
+    $("ccLensWarn").classList.toggle("hidden", !miss.length);
+    $("ccLensWarn").textContent = miss.length ? `No lens from A for ${miss.join(", ")}: record A first, or the placement takes that camera's lens from its own recording, which then needs the board moved in front of it too.` : "";
+  }
+  async function lensRec(cam) {
+    if (lensRecording()) {
+      const j = await tryApi("/api/stop", {});
+      if (j && j.summary) toast(`Saved ${j.summary.name || ""}: the lens is computed once the video is copied`);
+      const old = (LENS[cam] || {}).recording;
+      lensView[cam] = lensView[cam] || {};
+      setTimeout(() => lensImg(cam, false), 4000);          // the new video's still, once the camera closed the file
+      return old;
+    }
+    if (S && S.rec) { toast(`Stop the running recording (${S.rec.name}) first`, true); return; }
+    const w = who();
+    const tr = await api(`/api/next_trial?date=${encodeURIComponent(w.date)}&subject=${encodeURIComponent(w.subject)}&task=camlens`).catch(() => ({ trial: 1 }));
+    LS.set("ccLensCam", cam);
+    const j = await tryApi("/api/start", { ...w, task: "camlens", task_name: `Lens ${cam}`, trial: tr.trial, video: true, emg: false, cam });
+    if (j) toast(`Recording ${j.name} on ${cam} only: move and tilt the board in front of it, then Stop`);
+  }
   function ccRender(j) {
+    LENS = j.lens || {};
+    drawLens();
     const L = j.latest, R = j.recording, rec = ccRecording();
     $("ccPill").textContent = L ? "OK" : "NONE";
     $("ccPill").className = "pill " + (L ? "ok" : "");
     $("ccNow").innerHTML = L ? `<b>In use from now on:</b> ${ccSummary(L)}` : "No camera calibration that passed yet: 3D trunk angles from the videos need one.";
     if (window.FlowNav) FlowNav.mark("camcal", !!L);
     const b = $("ccRec");
-    b.innerHTML = rec ? '<i class="ic ic-stop" aria-hidden="true"></i>Stop' : '<i class="ic ic-rec" aria-hidden="true"></i>Record camera calibration';
+    b.innerHTML = rec ? '<i class="ic ic-stop" aria-hidden="true"></i>Stop' : '<i class="ic ic-rec" aria-hidden="true"></i>Record placement';
     b.classList.toggle("danger", rec);
+    b.disabled = !rec && lensRecording();
     let st = "", pct = false;
-    if (rec) st = `Recording ${esc(S.rec.name)}: board in front of each camera, then flat on the floor, still for 2 s; then Stop.`;
+    if (rec) st = `Recording ${esc(S.rec.name)}: board flat on the floor, everything still for 2 s; then Stop.`;
     else if (R) {
       const jb = R.job || {}, res = R.result;
       if (jb.state === "running" || jb.state === "installing") {
@@ -2115,8 +2230,8 @@
     if (S && S.rec) { toast(`Stop the running recording (${S.rec.name}) first`, true); return; }
     const w = who();
     const tr = await api(`/api/next_trial?date=${encodeURIComponent(w.date)}&subject=${encodeURIComponent(w.subject)}&task=camcal`).catch(() => ({ trial: 1 }));
-    const j = await tryApi("/api/start", { ...w, task: "camcal", task_name: "Camera calibration", trial: tr.trial, video: true, emg: false });
-    if (j) toast(`Recording ${j.name}: show the board to each camera, then lay it flat on the floor`);
+    const j = await tryApi("/api/start", { ...w, task: "camcal", task_name: "Camera placement", trial: tr.trial, video: true, emg: false });
+    if (j) toast(`Recording ${j.name}: board flat on the floor, keep still for 2 s, then Stop`);
   };
   // ---------------- heading check: one path after an IMU restart ----------------
   // Server: _auto_rezero_loop. The bar at the top (#headingBar, every page, drawn over the page so nothing moves) says
