@@ -53,6 +53,10 @@ CAL_WORKER = os.path.join(HERE, "camcal_worker.py")
 POSE3D_WORKER = os.path.join(HERE, "pose3d_worker.py")
 CAL_SUBDIR = "camcal"
 CAL_FILE = "camera_calibration.json"
+SELFCAL_WORKER = os.path.join(HERE, "selfcal_worker.py")
+SELF_SUBDIR = "selfcal"     # data/<date>/<subject>/selfcal/camera_calibration.json: self-calibration of a session
+SELF_MIN_TRUNK_PCT = 20.0   # lab: a trial takes part in the self-calibration when >= 2 cameras saw the trunk in this
+                            # share of its frames (S999 trials without a person in view stay out)
 # board printed from project file charuco_7x5_115mm_A1.pdf (OpenCV DICT_5X5_100); square size as measured on the print
 BOARD = {"squares": "7x5", "square_mm": 115.0, "marker_mm": 86.0, "dict": "DICT_5X5_100"}
 CAL_MAX_RMS_PX = 1.0       # plan V6 (lab threshold): lens model reprojection error
@@ -199,8 +203,35 @@ def read_keypoints(path):
             if not row[3]:
                 kp.append(None)
                 continue
-            kp.append([round(float(v), 1) if (i % 3) != 2 else round(float(v), 2) for i, v in enumerate(row[3:])])
+            # an empty cell (a keypoint the worker left out; seen in synthetic files, 2026-12-12) = score 0, not drawn
+            kp.append([0.0 if v == "" else round(float(v), 1) if (i % 3) != 2 else round(float(v), 2)
+                       for i, v in enumerate(row[3:])])
     return {"names": names, "frames": len(kp), "kp": kp}
+
+
+def read_points3d(path, step=4):
+    """pose3d.csv -> {"names", "t", "X": [[x, y, z] or None per keypoint] per kept frame, "err", "conf", "step"}:
+    every step-th frame (the 3D skeleton view; 119.88 / 4 = 30 frames/s)."""
+    with open(path, newline="", encoding="utf-8") as f:
+        r = csv.reader(f)
+        head = next(r)
+        names = [h[:-2] for h in head[2::6]] if len(head) > 2 and head[7].endswith("_conf") else [h[:-2] for h in head[2::5]]
+        width = 6 if head[7].endswith("_conf") else 5
+        t, X, err, conf = [], [], [], []
+        for i, row in enumerate(r):
+            if i % max(1, step):
+                continue
+            t.append(float(row[1]))
+            fx, fe, fc = [], [], []
+            for k in range(len(names)):
+                c = row[2 + width * k: 2 + width * (k + 1)]
+                fx.append([round(float(v), 4) for v in c[:3]] if c[0] else None)
+                fe.append(float(c[4]) if c[4] else None)
+                fc.append(float(c[5]) if width == 6 and c[5] else None)
+            X.append(fx)
+            err.append(fe)
+            conf.append(fc)
+    return {"names": names, "t": t, "X": X, "err": err, "conf": conf, "step": step}
 
 
 def data_root(folder):
@@ -244,9 +275,34 @@ def calibrations(root):
     return sorted(out, key=lambda x: x[0])
 
 
+def session_of(folder):
+    """data/<date>/<subject>/<trial> -> data/<date>/<subject>."""
+    return os.path.dirname(os.path.normpath(folder))
+
+
+def self_calibration(session):
+    """(path, dict) of the session's camera self-calibration, or None."""
+    p = os.path.join(session, SELF_SUBDIR, CAL_FILE)
+    try:
+        with open(p, encoding="utf-8") as f:
+            return p, json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
 def calibration_for(folder):
-    """The camera calibration that applies to a recording: the last one that passed its checks and was recorded
-    before (or with) it, from any date and participant. (path, dict) or None."""
+    """The camera calibration that applies to a recording: the session's self-calibration when it passed its checks
+    and is switched on for the session (default; 2026-12-12: cameras may be moved between sessions, so a
+    self-calibration is never used outside its own session), else the last board calibration that passed its checks
+    and was recorded before (or with) it, from any date and participant. (path, dict) or None."""
+    sc = self_calibration(session_of(folder))
+    if sc and sc[1].get("ok") and sc[1].get("use_for_session", True):
+        return sc
+    return board_calibration_for(folder)
+
+
+def board_calibration_for(folder):
+    """The last passing board calibration recorded before (or with) the recording. (path, dict) or None."""
     t = recorded_at(folder)
     best = None
     for tc, p, cal in calibrations(data_root(folder)):
@@ -268,7 +324,8 @@ def cal_summary(path, cal, folder):
             "created": cal.get("created"), "recorded": cal.get("recorded"),
             "from_trial": cal.get("trial"), "cams": sorted((cal.get("extrinsics") or {}).keys()),
             "rms_px": {c: v.get("rms_px") for c, v in intr.items()}, "scale_err_pct": sc.get("max_abs_err_pct"),
-            "checks": cal.get("checks")}
+            "checks": cal.get("checks"), "method": cal.get("method", "board"),
+            "metric": bool((cal.get("scale") or {"metric": True}).get("metric", True))}
 
 
 def usable_cams(cal, aligned_cams, serials):
@@ -315,6 +372,7 @@ class Poser:
         self.worker = WORKER                   # tests put stand-ins here
         self.cal_worker = CAL_WORKER
         self.pose3d_worker = POSE3D_WORKER
+        self.selfcal_worker = SELFCAL_WORKER
         self.ready = env_ready
 
     def state(self, folder):
@@ -392,6 +450,13 @@ class Poser:
                 ck = res["checks"]
                 self.log("info" if ck["ok"] else "warn", f"{trial}: camera calibration saved ({res['summary']})", "video")
                 return
+            if kind == "selfcal":
+                res = self.run_selfcal(folder, video, lambda **kv: self._set(folder, **kv))
+                with self.lock:
+                    self.jobs.pop(folder, None)
+                self.log("info" if res["ok"] else "warn", f"{os.path.basename(folder)}: camera self-calibration saved "
+                         f"({res['summary']})", "video")
+                return
             if kind == "pose3d":
                 pj = self.rerun_3d(folder, video, lambda **kv: self._set(folder, **kv))
             else:
@@ -411,7 +476,7 @@ class Poser:
                 self.log("info", f"{trial}: video pose cancelled", "video")
                 return
             self._set(folder, state="error", error=str(e) or type(e).__name__)
-            what = "camera calibration" if kind == "calibration" else "video pose"
+            what = {"calibration": "camera calibration", "selfcal": "camera self-calibration"}.get(kind, "video pose")
             self.log("warn", f"{trial}: {what} not made: {e}", "video")
 
     # ---- shared steps ----
@@ -572,8 +637,9 @@ class Poser:
         odir = os.path.join(folder, "video", SUBDIR)
         pts, ang = os.path.join(odir, f"{trial}_pose3d.csv"), os.path.join(odir, f"{trial}_trunk_angles.csv")
         kp = json.dumps([[cam, os.path.join(odir, out[cam]["file"])] for cam in use])
+        trc = os.path.join(odir, f"{trial}_pose3d.trc")
         cmd = [exe, self.pose3d_worker, "--cal", path, "--kp", kp, "--out-points", pts + ".part",
-               "--out-angles", ang + ".part"]
+               "--out-angles", ang + ".part", "--trial", trial, "--trc", trc]
         try:
             done = self._worker(cmd, pts + ".part", lambda m: None)
         except RuntimeError as e:
@@ -584,7 +650,8 @@ class Poser:
         os.replace(ang + ".part", ang)
         rel = os.path.relpath(path, folder).replace("\\", "/")
         return dict(done, cams=use, excluded=why, points=os.path.basename(pts), angles=os.path.basename(ang),
-                    calibration=rel, calibration_created=cal.get("created"))
+                    meta=f"{trial}_pose3d.json", calibration=rel, calibration_created=cal.get("created"),
+                    calibration_method=cal.get("method", "board"))
 
     # ---- camera calibration (a trial that recorded the ChArUco board) ----
     def run_calibration(self, folder, video, set_state=lambda **kv: None):
@@ -623,6 +690,137 @@ class Poser:
             ("; placement of every camera found" if checks["placement_ok"] else "; board NOT seen still on the floor by every camera")
         summ += "; used for the recordings from now on" if checks["ok"] else "; NOT used (a check failed)"
         return {"checks": checks, "summary": summ, "file": dst}
+
+    # ---- camera self-calibration of a session from the participant's keypoints (2026-12-12) ----
+    def selfcal_trials(self, session):
+        """Trials of the session with 2D keypoints in which >= 2 cameras saw the trunk often enough:
+        [(folder, pose.json)], and the reasons the others are left out."""
+        use, why = [], {}
+        for d in sorted(glob.glob(os.path.join(session, "*", "video", SUBDIR, "pose.json"))):
+            folder = os.path.dirname(os.path.dirname(os.path.dirname(d)))
+            name = os.path.basename(folder)
+            try:
+                with open(d, encoding="utf-8") as f:
+                    pj = json.load(f)
+            except (OSError, ValueError):
+                why[name] = "pose.json unreadable"
+                continue
+            good = [c for c, v in pj.get("cams", {}).items() if (v.get("trunk_ok_pct") or 0) >= SELF_MIN_TRUNK_PCT]
+            if len(good) < 2:
+                why[name] = (f"trunk seen in >= {SELF_MIN_TRUNK_PCT:g} % of the frames by {len(good)} camera(s) "
+                             "(nobody in view?)")
+                continue
+            use.append((folder, pj))
+        return use, why
+
+    def selfcal_state(self, session):
+        with self.lock:
+            j = dict(self.jobs.get(session) or {})
+        sc = self_calibration(session)
+        cal = None
+        if sc:
+            p, c = sc
+            cal = {"file": os.path.relpath(p, session).replace("\\", "/"), "created": c.get("created"),
+                   "ok": c.get("ok"), "use_for_session": c.get("use_for_session", True), "checks": c.get("checks"),
+                   "quality": c.get("quality"), "scale": c.get("scale"), "sync": c.get("sync"), "world": c.get("world"),
+                   "trials": c.get("trials"), "lens": c.get("lens"),
+                   "cams": {n: {"center": e.get("center"), "R": e.get("R"), "rms_px": e.get("rms_px"),
+                                "K": (c.get("intrinsics") or {}).get(n, {}).get("K"),
+                                "size": (c.get("intrinsics") or {}).get(n, {}).get("size"),
+                                "source": (c.get("intrinsics") or {}).get(n, {}).get("source")}
+                            for n, e in (c.get("extrinsics") or {}).items()}}
+        trials, why = self.selfcal_trials(session)
+        names = sorted({c for _, pj in trials for c in pj.get("cams", {})})
+        return {"job": j or {"state": "none"}, "calibration": cal, "cams": names,
+                "trials": [os.path.basename(f) for f, _ in trials], "left_out": why}
+
+    def set_selfcal_use(self, session, on):
+        sc = self_calibration(session)
+        if not sc:
+            raise ValueError("no self-calibration in this session")
+        p, c = sc
+        c["use_for_session"] = bool(on)
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(c, f, indent=2)
+        return self.selfcal_state(session)
+
+    def run_selfcal(self, session, job, set_state=lambda **kv: None):
+        """job: {"videos": {folder: video dict}, "opts": {"lens": "auto" | "self", "scale": None | {...},
+        "refine_k1": bool, "trials": [names] or None}}. Calibrates from the session's trials with a person in view,
+        then makes the 3D of every trial of the session that has 2D keypoints."""
+        opts = job.get("opts") or {}
+        trials, why = self.selfcal_trials(session)
+        if opts.get("trials"):
+            trials = [(f, pj) for f, pj in trials if os.path.basename(f) in opts["trials"]]
+        if not trials:
+            raise ValueError("no trial of this session has a person in view of two or more cameras: "
+                             + "; ".join(f"{k}: {v}" for k, v in why.items()))
+        # cameras: in every trial, with a video start better than the timestamp window (as for the 3D step)
+        cams = None
+        for f, pj in trials:
+            ok = [c for c, v in pj["aligned"]["cams"].items() if c in pj["cams"]
+                  and not str(v.get("offset_src") or "").startswith(("timestamps", "unknown"))]
+            cams = ok if cams is None else [c for c in cams if c in ok]
+        cams = sorted(cams or [])
+        if len(cams) < 2:
+            raise ValueError("fewer than 2 cameras have keypoints and a known video start in all these trials")
+        exe = self._env(set_state)
+        spec = [[os.path.basename(f), [[c, os.path.join(f, "video", SUBDIR, pj["cams"][c]["file"])] for c in cams]]
+                for f, pj in trials]
+        sdir = os.path.join(session, SELF_SUBDIR)
+        os.makedirs(sdir, exist_ok=True)
+        dst = os.path.join(sdir, CAL_FILE)
+        fps = float(trials[0][1]["aligned"]["fps"])
+        w, h = trials[0][1]["cams"][cams[0]].get("width") or 1920, trials[0][1]["cams"][cams[0]].get("height") or 1080
+        cmd = [exe, self.selfcal_worker, "--kp", json.dumps(spec), "--out", dst + ".part", "--fps", repr(fps),
+               "--size", f"{w}x{h}"]
+        lens = {"source": "self-calibration (estimated focal length)"}
+        board = latest_calibration(data_root(trials[0][0])) if opts.get("lens", "auto") == "auto" else None
+        serials = {}
+        for f, _ in trials:
+            for c in (job.get("videos") or {}).get(f, {}).get("cams", []):
+                if c.get("serial"):
+                    serials[c["name"]] = c["serial"]
+        if board and all(c in (board[1].get("intrinsics") or {}) for c in cams) and all(
+                not serials.get(c) or not (board[1].get("serials") or {}).get(c) or serials[c] == board[1]["serials"][c]
+                for c in cams):
+            cmd += ["--intrinsics", board[0]]
+            lens = {"source": "board lens calibration (measured, fixed)",
+                    "file": os.path.relpath(board[0], data_root(trials[0][0])).replace("\\", "/")}
+        if opts.get("refine_k1"):
+            cmd.append("--refine-k1")
+        if opts.get("scale"):
+            cmd += ["--scale", json.dumps(opts["scale"])]
+        set_state(step="self-calibration: " + ", ".join(t for t, _ in spec), pct=2)
+        self._worker(cmd, dst + ".part", lambda m: set_state(step=str(m.get("progress", "")), pct=int(0.8 * m.get("pct", 0))))
+        with open(dst + ".part", encoding="utf-8") as f:
+            cal = json.load(f)
+        os.remove(dst + ".part")
+        t_rec = recorded_at(trials[0][0])
+        cal.update(session=os.path.basename(os.path.dirname(session)) + "/" + os.path.basename(session),
+                   lens=lens, left_out=why, use_for_session=True, recorded_unix=t_rec,
+                   serials={c: serials.get(c) for c in cams if serials.get(c)})
+        _keep_old(dst)
+        with open(dst, "w", encoding="utf-8") as f:
+            json.dump(cal, f, indent=2)
+        # 3D of every trial of the session that has 2D keypoints, with this calibration
+        done3d, failed = [], {}
+        allp = sorted(glob.glob(os.path.join(session, "*", "video", SUBDIR, "pose.json")))
+        for i, d in enumerate(allp):
+            folder = os.path.dirname(os.path.dirname(os.path.dirname(d)))
+            set_state(step=f"3D: {os.path.basename(folder)}", pct=80 + int(20 * i / max(1, len(allp))))
+            try:
+                self.rerun_3d(folder, (job.get("videos") or {}).get(folder) or {"cams": []})
+                done3d.append(os.path.basename(folder))
+            except Exception as e:  # noqa: BLE001  (one trial must not stop the others)
+                failed[os.path.basename(folder)] = str(e)
+        rep = (cal.get("quality") or {}).get("reprojection") or {}
+        summ = ("checks passed" if cal.get("ok") else "a check FAILED: " + ", ".join(
+            k for k, v in (cal.get("checks") or {}).items() if not v.get("ok"))) + "; reprojection " + ", ".join(
+            f"{c} {v.get('median_px')} px" for c, v in rep.items()) + ("; metric" if (cal.get("scale") or {}).get("metric")
+                                                                      else "; scale arbitrary") + \
+            f"; 3D made for {len(done3d)} trial(s)" + (f", failed for {len(failed)}" if failed else "")
+        return {"ok": bool(cal.get("ok")), "summary": summ, "file": dst, "3d": done3d, "3d_failed": failed}
 
 
 def _keep_old(path):

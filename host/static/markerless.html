@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3D markerless · IMU Wireless</title>
+<link rel="icon" href="/favicon.ico">
+<script src="/static/theme.js"></script>
+<link rel="stylesheet" href="/static/themes.css">
+<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/workflow.css">
+<link rel="stylesheet" href="/static/review.css">
+<link rel="stylesheet" href="/static/markerless.css">
+<link rel="stylesheet" href="/static/ui.css">
+</head>
+<body>
+<!-- Step 7 (user, 2026-12-12: "make another tab for this separately after data review"): camera self-calibration of a
+     session, Video pose / 3D of its trials, the 3D skeleton with the cameras next to the aligned video, exports. -->
+<header class="topbar">
+  <div class="tblead"><div class="brand" title="IMU Wireless, SID Lab"><svg class="brandlogo" viewBox="5 5 644 150" role="img" aria-label="SIDLAB, IMU Wireless"><use href="/static/img/sidlab_logo.svg#logo"/></svg></div></div>
+  <nav class="flownav" id="flowNav" aria-label="Experiment steps"></nav>
+  <div class="spacer"></div>
+  <span class="hint rvtitle" id="mkTitle">Pick a session on the left</span>
+</header>
+
+<div class="rv-shell">
+  <aside class="card rv-list">
+    <div class="fileshead"><h2>Sessions with video</h2><span class="hint" id="mkCount"></span><div class="spacer"></div>
+      <button class="btn small ghost iconly" id="mkRefresh" title="Reload the list" aria-label="Reload the list"><i class="ic ic-refresh" aria-hidden="true"></i></button></div>
+    <div class="rv-sessions" id="mkSessions"></div>
+    <p class="cap">One session = one date and participant. The cameras' placement is found once per session from the participant's own
+      keypoints (no board) and used for every trial of that session.</p>
+  </aside>
+
+  <main class="rv-main">
+    <div class="rv-empty card" id="mkEmpty">
+      <b>No session open</b>
+      <p>Choose a session on the left: self-calibrate its cameras, make the 3D of its trials and watch the 3D skeleton next to the video.</p>
+    </div>
+
+    <div class="rv-body hidden" id="mkBody">
+      <section class="card mk-card">
+        <div class="fileshead"><h2>Camera self-calibration (no board)</h2><span class="hint" id="mkCalHint"></span></div>
+        <div id="mkCal"></div>
+      </section>
+
+      <section class="card mk-card">
+        <div class="fileshead"><h2>Trials</h2><span class="hint" id="mkTrialsHint"></span><div class="spacer"></div>
+          <button class="btn small ghost" id="mkPoseAll" type="button">Pose all</button></div>
+        <div id="mkPoseAllBox"></div>
+        <div class="mk-tablewrap"><table class="rv-magt mk-trials" id="mkTrials"></table></div>
+      </section>
+
+      <section class="card mk-card hidden" id="mkView">
+        <div class="fileshead"><h2 id="mkViewName">—</h2><span class="hint" id="mkViewHint"></span><div class="spacer"></div><span class="hint mono" id="mkTime"></span></div>
+        <div class="mk-panes">
+          <div class="mk-pane">
+            <canvas id="mkSk3" class="mk-sk3" title="Drag to turn, wheel to zoom, double-click to reset. Joint colour = mean 2D confidence of the cameras used (green ≥ 0.7, amber ≥ 0.5, red below)"></canvas>
+            <div class="mk-legend">3D skeleton and cameras · drag to turn, wheel to zoom</div>
+          </div>
+          <div class="mk-pane">
+            <div class="mk-vidbox"><video id="mkVid" muted playsinline preload="auto"></video><canvas id="mkOv"></canvas><div class="mk-vidmsg hidden" id="mkVidMsg"></div></div>
+            <div class="mk-legend mk-vidbar">
+              <select id="mkCam" aria-label="Camera"></select>
+              <label class="rv-check"><input type="checkbox" id="mk2d" checked> <span class="mk-sw mk-sw2d"></span> 2D keypoints</label>
+              <label class="rv-check"><input type="checkbox" id="mk3d" checked> <span class="mk-sw mk-sw3d"></span> 3D drawn back on the video</label>
+            </div>
+          </div>
+        </div>
+        <div class="mk-transport">
+          <button class="rv-play" id="mkPlay" type="button" aria-label="Play">▶</button>
+          <input type="range" id="mkSeek" min="0" max="1000" step="1" value="0" aria-label="Time">
+          <select id="mkSpeed" aria-label="Speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option></select>
+        </div>
+        <p class="cap mono" id="mkFrameNote"></p>
+        <p class="cap" id="mkNote"></p>
+        <p class="cap" id="mkFiles"></p>
+      </section>
+    </div>
+  </main>
+</div>
+
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+<script src="/static/markerless.js"></script>
+<script src="/static/flownav.js"></script>
+<script>FlowNav.mount(document.getElementById("flowNav"), "markerless");</script>
+</body>
+</html>

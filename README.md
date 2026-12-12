@@ -122,7 +122,7 @@ Control Utility itself is Windows only).
 
 | Document | What is in it |
 |---|---|
-| [docs/gui.md](docs/gui.md) | the six steps of a session, what a recording contains, Settings, GoPro cameras, Delsys EMG, when the WiFi drops |
+| [docs/gui.md](docs/gui.md) | the steps of a session (1 to 6, and 7 · 3D markerless after the experiment), what a recording contains, Settings, GoPro cameras, Delsys EMG, when the WiFi drops |
 | [docs/hardware.md](docs/hardware.md) | wiring, uploading the firmware, how the firmware runs the IMUs, hardware reset, after an IMU restart, USB dongle, I2C budget |
 | [docs/develop.md](docs/develop.md) | working on the project with Claude, folder map, tests, command-line tools, link protocol |
 | [CLAUDE.md](CLAUDE.md) | the project description for Claude Code: structure, commands, rules of the project |
