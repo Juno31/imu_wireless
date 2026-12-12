@@ -22,6 +22,7 @@ spine panel (left, wide screens), the live IMU cards, Saved recordings (right) a
 | **4 · Task recording** | Live signals first: slim status and trial header, all IMUs and the EMG traces below. task (from `tasks.json`) and trial, **Space** = start / stop, **M** = marker, **Z** = zero the display. The step counts as done once every task has 3 saved trials for this date and participant (or a task's own `"trials"` in `tasks.json`); each task button's tooltip shows the count. |
 | **5 · MVC / RVC** | **After the task trials. EMG only (Delsys), no IMU board.** Pick a test from the editable protocol (default, lab protocol: in this order: RVC obliques, RVC erector spinae + multifidus, MVC obliques right, MVC obliques left, MVC erector spinae + multifidus; 3 reps each), the live EMG is the main view (live view starts on entering, ready / contract phases shaded on the traces); *Start rep* (**Space**) begins the EMG recording and *Stop rep* (**Space**) ends it: nothing starts or stops by itself, and all sensors' traces fit on one screen. The whole recording counts as the contraction (for an RVC, start once the hold is steady and stop before release). A rest timer follows as a guide. Per rep and sensor: MVC = peak RMS in a moving 0.5 s window inside the hold, RVC = RMS over the recording without its first and last 0.5 s. References: MVC = the largest over all MVC tests, RVC = mean of the reps (untick a rep to leave it out) → `data/<date>/<subject>/mvc_rvc/normalization.json / .csv`, written into every task trial of the participant with EMG after each rep (`emg_normalization.json`). Method and sources: *Method and sources* on the page, `host/mvc.py`. |
 | **6 · Data review** | `/review`, the IMU DAQ GUI's Review page: each IMU's angles (and acc / gyro), events, 3D replay with the **key spine angles** at the cursor (6-IMU set: flexion / lateral bend / axial rotation of upper thorax T1–T7, lower thorax T7–T12, upper lumbar T12–L3 and lower lumbar L3–L5, each upper sensor relative to the lower one and 0 in the still hold; **kyphosis** T1–T12 and **lordosis** T12–S2 as the sagittal angle between the two sensors' surfaces, standing curvature included when the calibration has a jig alignment, otherwise shown as Δ from the still hold; *Angles CSV* saves every frame), the GoPro video in step with the cursor (and *Fetch video* for a video still on the camera), the EMG-only recordings too (EMG offset, MVC and RVC reps from `mvc_rvc/`, tagged *EMG only*). The recordings list shows only the date and participant chosen in step 2 (*Only &lt;date · subject&gt;*, ticked on every page load; untick it, or press *Show all participants* in an empty list, to see everyone; a link with `?rel=` to another participant's recording unticks it). A change of participant in step 2 in another tab updates the list at once. *Only task recordings* (kept between page loads) leaves only the step 4 task trials in the list and hides the calibrations (jig, still hold, forward bend, re-zero) and the EMG-only recordings (EMG offset, MVC, RVC). For trials with EMG it shows the **EMG** card (raw envelope / 100 ms RMS / % of the MVC reference / *Processed*, time from `emg_sync_tap.json` or the PC clock) and the **EMG analysis** card (see *EMG post-processing* below). |
+| **7 · 3D markerless** | `/markerless`, after the experiment: camera self-calibration of a session from the participant's keypoints, Video pose / 3D of its trials, the 3D skeleton with the cameras next to the aligned video (2D keypoints and the 3D drawn back on the image), exports (CSV, JSON, OpenSim TRC). Details: *Step 7 · 3D markerless* under GoPro cameras. |
 
 **Six-face sensor calibration (hidden from the GUI since 2026-12-04):** its result (`jig_calibration.json`) is not
 applied to the recordings by the GUI (only by the command-line tool `host/sensor_correction.py`, accelerometer /
@@ -432,6 +433,69 @@ found from the PC's own address on that network, no setup. Press *Connect* in Se
   marked (plan V9, a lab threshold). Synthetic checks (`tests/test_pose3d.py`): exact projections give the points to
   1e-6 m and the angles to 1°, 2 px keypoint noise gives 0.23° RMS error in flexion. **Not verified yet:** any real
   trial; accuracy against the IMU on participants.
+- **Camera self-calibration, no board** (step 7 *3D markerless*, see below; `host/mvgeom.py`,
+  `host/selfcal_worker.py`, added 2026-12-12 at the user's request for calibration-free 3D markerless capture). The
+  participant is the calibration target (method of Lee et al. 2022, IEEE RA-L, doi 10.1109/LRA.2022.3192629; time
+  offsets as Takahashi et al. 2018, CVPR Workshops). Needs *Video pose* on at least one trial of the session in
+  which the participant walks through the capture area and is seen by two or more cameras (trials whose trunk is seen
+  in fewer than 20 % of the frames by two cameras are left out, with the reason shown). Steps: detector jumps out
+  (a 2D keypoint more than 25 px from its 7-frame running median), up to 400 frames with movement, start from the
+  essential matrix of the best camera pair and PnP for the others, sparse bundle adjustment (SciPy, soft-L1 loss,
+  confidence-weighted, one free length per bone with a 3 % prior and a 5 % left/right symmetry prior; the reference
+  camera and the distance of the start pair fix the gauge), then the time offset of every camera from the epipolar
+  error of all camera pairs (solved jointly, sub-frame), repeated up to 5 rounds. Lens: the board lens values when a
+  board calibration of the same cameras (same serials) exists (*Lens: board lens values when they exist*), else the
+  focal length is estimated (range search 500 to 3000 px, then refined with its standard error); k1 only when ticked.
+  **Scale:** without a measured length positions are in arbitrary units (angles are unaffected) and no OpenSim file
+  is written; *camera distance* (a measured camera-to-camera distance, measured scale) or *participant height*
+  (approximate: the heel-to-head keypoint height is ASSUMED equal to stature, no source). **World:** floor from the
+  foot keypoints in stance (one height per keypoint type), Z up, origin between the heels in the quietest upright
+  0.5 s, X from the right hip to the left hip; standing only gives an ASSUMED floor. Checks (lab thresholds, no
+  source): median reprojection ≤ 5 px per camera, ≥ 100 frames, widest camera-pair angle ≥ 5°, segment-length
+  variability ≤ 5 %, focal standard error ≤ 3 %. Saved in `data/<date>/<subject>/selfcal/camera_calibration.json`
+  (a replaced one is kept, renamed with its time); then the 3D of every trial of the session is made again with it.
+  A passing self-calibration is used for its own session's trials while *Use for the 3D of this session's trials* is
+  ticked; otherwise the board calibration rule above applies. The 3D step now drops detector jumps, rejects a camera
+  whose reprojection error is above 15 px when others agree, applies the stored time offsets (self-calibration) or
+  reports estimated ones (board), and writes `<trial>_pose3d.json` (units, metric or not, offsets, reprojection per
+  camera, segment-length variability, share of frames in 3D per keypoint) and, only with a metric scale,
+  `<trial>_pose3d.trc` (OpenSim, mm, X forward, Y up, Z right). Step 7 *3D markerless* shows the 3D skeleton with
+  the cameras next to the video, with the export links.
+  Synthetic checks (`tests/test_selfcal.py`, S1 to S10, criteria set before the code; 3 cameras, 2 px noise):
+  camera rotation ≤ 0.03°, position ≤ 0.1 % of the camera distance, MPJPE 9 to 12 mm; focal length unknown: within
+  0.1 % (SE 1.3 to 2.1 px); time offsets of 14.2 and -29.1 ms found within 0.3 ms; trunk angle RMSE ≤ 1.04°; with 20 %
+  keypoints missing and 5 % jumps of 50 to 200 px: all jumps caught, trunk in 3D in 100 % of the frames after gap
+  filling; 2 cameras only: MPJPE 9.9 mm; standing still refused; cameras on one line fail the checks; segment lengths
+  within 0.4 % with either scale; vertical within 0.2°. The synthetic cameras stand at different heights, which makes
+  the focal length identifiable; cameras at one height with level optical axes are a known weak case. Run on the
+  simulator through the Review page. **Real recordings (2026-12-12, run in the cloud container on keypoints made on
+  juno): both FAILED the checks.** S999_lifting_trial05 (3 HERO13, 7.4 s, lifting in place, no walk): focal range
+  search flat (3.4 to 4.6 px over 500 to 3000 px), estimate 2500 to 2940 px, shoulder-width variability 26 %; with
+  the focal fixed at 967 px (GoPro HERO13 manual p. 119: Linear = 19 mm equivalent, converted on the image
+  diagonal, an assumption) still 5.3 px median reprojection and 25 % shoulder-width variability. A two-camera clip
+  (1280 × 720, 30 fps, 33 s, unknown cameras): 0.94 px median reprojection, focal 577 ± 16 px, but shoulder-width
+  variability 11 % (limit 5 %). Left/right keypoint swaps were tested as a cause and ruled out for the S999 trial.
+  A four-camera treadmill clip (portrait, 60 fps, 100 frames, unknown cameras): 5.1 to 6.2 px median reprojection
+  (limit 5 px, failed), segment-length variability 4.9 %, focal standard error 1.8 %, shoulder-width variability
+  1.5 %; floor ASSUMED (standing only in the frames used). The user accepted this result and asked for the merge
+  (2026-12-12). **Not verified yet:** a recording with the participant walking through the capture area, accuracy
+  against a board calibration or OptiTrack, run time on juno (cloud CPU: 4 to 12 min per run).
+- **Step 7 · 3D markerless** (`/markerless`: `static/markerless.html`, `markerless.js`, `markerless.css`; user,
+  2026-12-12: "make another tab for this separately after data review"). Left: the sessions (date · participant)
+  with camera video. For the open session: the camera self-calibration (options, *Self-calibrate*, checks against
+  their limits, per camera reprojection, focal length and position, scale, floor, time offsets, *Use for the 3D of
+  this session's trials*); the trials with their 2D keypoint and 3D state and *Video pose* / *3D again* / *Open*, and
+  *Pose all*. *Open* shows the 3D skeleton with the cameras (drag to turn, wheel to zoom, double-click to reset; the
+  chosen camera in the accent colour) next to that camera's aligned video
+  (`video/aligned/<trial>_<cam>_aligned.mp4`) with the 2D keypoints in green and the 3D keypoints drawn back onto
+  the image through the camera's calibration (OpenCV model, as `mvgeom.project`) in red dashes; play / pause (space),
+  frame steps (← →), 0.25× to 1×. When the 3D was made with time offsets, camera c is shown at the 3D time minus its
+  offset (the frame the 3D used). A line under the video gives the median 2D-to-3D distance in pixels for the frame
+  shown; it uses the filtered 3D of `pose3d.csv` against the nearest video frame, so it is larger than the trial's
+  reprojection figure (unfiltered triangulation at the shifted camera time): synthetic trial on the simulator,
+  2026-12-12: 2.2 to 4.3 px per frame against 1.3 px reported, and the page's projection agreed with Python's
+  `mvgeom.project` to 0.06 px. Display only, nothing is written. Checked in a browser (Playwright) on the simulator
+  with a synthetic trial and aligned test videos made for the check; **not checked on juno or with a real trial.**
 - **Without a camera:** `start.bat --sim --sim-gopro 2` adds two simulated cameras (`host/sim_gopro.py`);
   `--sim-gopro-mp4 FILE` makes them record a real MP4 (to try the player); `--sim-gopro-wifi` makes them WiFi cameras
   that are not set up yet (any network name, password `simwifi`) with a simulated hotspot `SIM-HOTSPOT` (off at

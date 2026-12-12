@@ -15,6 +15,14 @@ Segment frames (world: X, Y along the floor board, Z up; body axes as the Review
   thorax  X = right shoulder -> left shoulder; Z = hip midpoint -> shoulder midpoint, made orthogonal to X
   pelvis  X = right hip -> left hip; Z = world vertical, made orthogonal to X. The hip keypoints lie on one line,
           so rotation about the hip axis (pelvic tilt) is not observable and is 0 by construction.
+Robust triangulation (2026-12-12, camera self-calibration work): mvgeom.triangulate leaves out a camera that
+disagrees by more than ROBUST_PX when three see the point; a point seen by two that still disagree is dropped. The
+cameras' time offsets can be refined from the keypoints first (--sync refine; mvgeom.estimate_offsets): the default
+for a self-calibration (which also stores the offsets it found for the trials it was made from), report-only for a
+board calibration. Outputs besides the CSVs: <points>.json (units, scale status, cameras, offsets, quality:
+reprojection per camera, segment-length variability, reconstruction success) and, when the calibration is metric,
+an OpenSim marker file (.trc, millimetres, OpenSim axes X forward, Y up, Z right).
+
 Angles = rotation since the reference (the mean keypoint positions over the first REF_S of the trial), expressed in
 the body frame at the reference (X = left from the hips, Z = up), intrinsic X-Y-Z: flexion (+ forward), lateral bend
 (+ left), axial rotation (+ left), as the IMU angles in Review (static/spinemath.js eulerXYZ).
@@ -22,6 +30,7 @@ the body frame at the reference (X = left from the hips, Z = up), intrinsic X-Y-
 import argparse
 import csv
 import json
+import os
 import sys
 import warnings
 
@@ -31,6 +40,8 @@ MIN_SCORE = 0.3          # lab: keypoints below this confidence do not take part
 MAX_GAP = 10             # lab: frames (83 ms at 119.88 fps) filled linearly; longer gaps stay empty
 CUTOFF_HZ = 6.0          # lab: low-pass cut-off for the 3D coordinates
 REF_S = 0.5              # lab: reference = first 0.5 s of the trial (the participant stands still at the start)
+ROBUST_PX = 15.0         # lab (2026-12-12): with 3 cameras, a camera whose reprojection error at a point is above this
+                         # is left out of that point (mvgeom.triangulate); 2-camera points above it are dropped
 L_SH, R_SH, L_HIP, R_HIP = 5, 6, 11, 12
 
 
@@ -46,7 +57,7 @@ def read_kp(path):
     a = np.full((len(rows), len(names), 3), np.nan)
     for i, x in enumerate(rows):
         if x[3]:
-            a[i] = np.array(x[3:], float).reshape(-1, 3)
+            a[i] = np.array([float(v) if v else np.nan for v in x[3:]]).reshape(-1, 3)   # a cell may be empty
     return names, t, fr, a
 
 
@@ -185,17 +196,49 @@ def angles(P, fps):
     return out
 
 
+def offsets_for(cal, trial, names):
+    """Offsets (s) a self-calibration found for this trial, or None."""
+    tr = ((cal.get("sync") or {}).get("trials") or {}).get(trial)
+    if not tr:
+        return None
+    return [float((tr.get(nm) or {}).get("offset_s") or 0.0) for nm in names]
+
+
+def write_trc(path, t, names, X, fps):
+    """OpenSim marker file: tab separated, millimetres; world (X left, Y posterior, Z up) -> OpenSim (X forward,
+    Y up, Z right) = (-Y, Z, -X). Format as in the OpenSim documentation "Marker (.trc) Files"."""
+    n = len(t)
+    Xo = np.stack([-X[..., 1], X[..., 2], -X[..., 0]], axis=-1) * 1000.0
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        f.write(f"PathFileType\t4\t(X/Y/Z)\t{os.path.basename(path)}\n")
+        f.write("DataRate\tCameraRate\tNumFrames\tNumMarkers\tUnits\tOrigDataRate\tOrigDataStartFrame\tOrigNumFrames\n")
+        f.write(f"{fps:.5f}\t{fps:.5f}\t{n}\t{len(names)}\tmm\t{fps:.5f}\t1\t{n}\n")
+        f.write("Frame#\tTime\t" + "\t\t\t".join(names) + "\t\t\n")
+        f.write("\t\t" + "\t".join(f"X{i + 1}\tY{i + 1}\tZ{i + 1}" for i in range(len(names))) + "\n\n")
+        for r in range(n):
+            vals = []
+            for i in range(len(names)):
+                vals += ["" if not np.isfinite(Xo[r, i, 0]) else f"{v:.3f}" for v in Xo[r, i]]
+            f.write(f"{r + 1}\t{t[r] - t[0]:.6f}\t" + "\t".join(vals) + "\n")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--cal", required=True)
     ap.add_argument("--kp", required=True, help='json [["cam1", "path.csv"], ...]')
     ap.add_argument("--out-points", required=True)
     ap.add_argument("--out-angles", required=True)
+    ap.add_argument("--trial", default="", help="trial name (offsets stored by a self-calibration)")
+    ap.add_argument("--sync", choices=["auto", "refine", "keep"], default="auto",
+                    help="auto: refine for a self-calibration, keep (report only) for a board calibration")
+    ap.add_argument("--trc", help="OpenSim .trc path (written only with a metric calibration)")
     a = ap.parse_args(argv)
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import mvgeom as mg
     with open(a.cal, encoding="utf-8") as f:
         cal = json.load(f)
     pairs = json.loads(a.kp)
-    names, t, fr, arrs, cams = None, None, None, [], []
+    names, t, fr, arrs, cams, cnames = None, None, None, [], [], []
     for cam, path in pairs:
         nm, tt, ff, arr = read_kp(path)
         if names is None:
@@ -203,20 +246,53 @@ def main(argv=None):
         elif len(tt) != len(t) or np.max(np.abs(tt - t)) > 1e-6:
             raise SystemExit(f"{cam}: its keypoints are not on the same time base as {pairs[0][0]}")
         I, E = cal["intrinsics"][cam], cal["extrinsics"][cam]
-        cams.append((I["K"], I["dist"], E["R"], E["t"]))
+        cams.append(dict(K=np.asarray(I["K"], float), dist=np.asarray(I["dist"], float), R=np.asarray(E["R"], float),
+                         t=np.asarray(E["t"], float)))
+        cnames.append(cam)
         arrs.append(arr)
     n, k, c = len(t), len(names), len(cams)
     fps = 1.0 / np.median(np.diff(t)) if n > 1 else 1.0
-    pix = np.stack([x[:, :, :2] for x in arrs], axis=2)            # [n, k, c, 2]
-    score = np.stack([x[:, :, 2] for x in arrs], axis=2)           # [n, k, c]
+    obs = np.stack(arrs, axis=2)                                   # [n, k, c, 3]
+    obs, jumps = mg.drop_jumps(obs)                                # detector jumps (mvgeom.jump_mask) out first
+    is_self = cal.get("method") == "self"
+    metric = bool((cal.get("scale") or {"metric": True}).get("metric", True))
+    # time offsets
+    sync = {"mode": a.sync, "applied_s": None, "estimated_s": None}
+    stored = offsets_for(cal, a.trial, cnames) if is_self else None
+    if c >= 2 and n > 50:
+        try:
+            est = mg.estimate_offsets(obs, cams, ref=0, max_frames=6.0, min_score=MIN_SCORE)
+            sync["estimated_s"] = {cnames[j]: (None if e is None else round(-e["offset_frames"] / fps, 5))
+                                   for j, e in est.items()}
+            sync["estimated_at_search_edge"] = [cnames[j] for j, e in est.items() if e and e["at_edge"]]
+        except Exception as e:  # noqa: BLE001  (too little data in the trial)
+            sync["estimate_error"] = str(e)
+            est = {}
+    else:
+        est = {}
+    apply = a.sync == "refine" or (a.sync == "auto" and is_self)
+    if apply:
+        if stored is not None:
+            offs = stored
+            sync["source"] = "stored by the self-calibration for this trial"
+        else:
+            offs = [0.0] * c
+            for j, e in est.items():
+                if e is not None and not e["at_edge"]:
+                    offs[j] = -e["offset_frames"] / fps
+            sync["source"] = "estimated now from the keypoints (epipolar error)"
+        for j in range(c):
+            if offs[j]:
+                obs[:, :, j] = mg.shift_track(obs[:, :, j], -offs[j] * fps)
+        sync["applied_s"] = {cnames[j]: round(offs[j], 5) for j in range(c)}
+    score = obs[..., 2]
     w = np.where(np.isfinite(score) & (score >= MIN_SCORE), np.nan_to_num(score), 0.0)
-    uv = np.empty_like(pix)
-    for j, (K, dist, _, _) in enumerate(cams):
-        uv[:, :, j] = undistort(K, dist, pix[:, :, j].reshape(-1, 2)).reshape(n, k, 2)
-    P = np.stack([np.hstack([np.asarray(R, float), np.asarray(tt_, float).reshape(3, 1)]) for _, _, R, tt_ in cams])
-    X = triangulate(P, uv.reshape(n * k, c, 2), w.reshape(n * k, c))
-    err = reproj_px(cams, X, pix.reshape(n * k, c, 2), w.reshape(n * k, c)).reshape(n, k)
-    used = (w > 0).sum(axis=2)
+    X, used_m, err = mg.triangulate(cams, obs[..., :2].reshape(n * k, c, 2), w.reshape(n * k, c), max_px=ROBUST_PX)
+    err = err.reshape(n, k)
+    used_m = used_m.reshape(n, k, c)
+    used = used_m.sum(axis=2)
+    with np.errstate(invalid="ignore"):
+        conf = np.where(used > 0, np.sum(np.where(used_m, np.nan_to_num(score), 0), axis=2) / np.maximum(used, 1), np.nan)
     X = X.reshape(n, k, 3)
     raw_ok = np.isfinite(X[:, :, 0])
     Xf = np.empty_like(X)
@@ -225,15 +301,16 @@ def main(argv=None):
             Xf[:, i, d] = fill_and_filter(X[:, i, d], fps)
     with open(a.out_points, "w", newline="", encoding="utf-8") as f:
         wr = csv.writer(f)
-        wr.writerow(["frame", "t_imu_s"] + [f"{nm}_{s}" for nm in names for s in ("X", "Y", "Z", "cams", "err_px")])
+        wr.writerow(["frame", "t_imu_s"] + [f"{nm}_{s}" for nm in names for s in ("X", "Y", "Z", "cams", "err_px", "conf")])
         for r in range(n):
             row = [int(fr[r]), f"{t[r]:.6f}"]
             for i in range(k):
+                ce = "" if not np.isfinite(err[r, i]) else f"{err[r, i]:.2f}"
+                cf = "" if not np.isfinite(conf[r, i]) else f"{conf[r, i]:.3f}"
                 if np.isfinite(Xf[r, i, 0]):
-                    row += [f"{Xf[r, i, 0]:.5f}", f"{Xf[r, i, 1]:.5f}", f"{Xf[r, i, 2]:.5f}", int(used[r, i]),
-                            "" if not np.isfinite(err[r, i]) else f"{err[r, i]:.2f}"]
+                    row += [f"{Xf[r, i, 0]:.5f}", f"{Xf[r, i, 1]:.5f}", f"{Xf[r, i, 2]:.5f}", int(used[r, i]), ce, cf]
                 else:
-                    row += ["", "", "", int(used[r, i]), ""]
+                    row += ["", "", "", int(used[r, i]), ce, cf]
             wr.writerow(row)
     ang = angles(Xf, fps)
     cols = list(ang)
@@ -244,11 +321,40 @@ def main(argv=None):
             wr.writerow([int(fr[r]), f"{t[r]:.6f}"] + ["" if not np.isfinite(ang[c_][r]) else f"{ang[c_][r]:.3f}" for c_ in cols])
     trunk = [L_SH, R_SH, L_HIP, R_HIP]
     e = err[:, trunk]
-    print(json.dumps({"done": {
+    rep = {}
+    for j in range(c):
+        p = mg.project(X.reshape(-1, 3), cams[j]).reshape(n, k, 2)
+        d = np.linalg.norm(p - obs[:, :, j, :2], axis=2)[used_m[:, :, j]]
+        d = d[np.isfinite(d)]                       # a point seen by this camera alone has no 3D (cams column = 1)
+        rep[cnames[j]] = None if not len(d) else {"rmse_px": round(float(np.sqrt(np.mean(d ** 2))), 2),
+                                                  "median_px": round(float(np.median(d)), 2), "points": int(len(d))}
+    cv = mg.segment_cv(X)
+    units = "m" if metric else "arbitrary (no measured length in the self-calibration)"
+    trc = None
+    if a.trc:
+        if metric:
+            write_trc(a.trc, t, names, Xf, fps)
+            trc = os.path.basename(a.trc)
+        else:
+            trc = "not written: the calibration has no metric scale (enter a measured length and calibrate again)"
+    done = {
         "frames": n, "cameras": [p[0] for p in pairs],
         "trunk_frames_3d_pct": round(100.0 * float(np.mean(np.all(raw_ok[:, trunk], axis=1))), 1),
         "trunk_reproj_px_median": None if not np.isfinite(e).any() else round(float(np.nanmedian(e)), 2),
-        "min_score": MIN_SCORE, "max_gap_frames": MAX_GAP, "cutoff_hz": CUTOFF_HZ, "ref_s": REF_S}}), flush=True)
+        "min_score": MIN_SCORE, "max_gap_frames": MAX_GAP, "cutoff_hz": CUTOFF_HZ, "ref_s": REF_S,
+        "robust_px": ROBUST_PX, "jumps_removed": jumps, "jump_px": mg.JUMP_PX, "calibration_method": cal.get("method", "board"), "units": units, "metric": metric,
+        "sync": sync, "trc": trc}
+    meta = dict(done, reprojection=rep, segment_cv_pct={f"{names[a_]}-{names[b_]}": round(v, 2) for (a_, b_), v in cv.items()},
+                keypoints_3d_pct={nm: round(100.0 * float(np.mean(raw_ok[:, i])), 1) for i, nm in enumerate(names)},
+                columns="<kp>_X/_Y/_Z world (X left at the reference... see calibration 'world'), _cams = cameras "
+                        "used, _err_px = mean reprojection error of those cameras, _conf = their mean 2D confidence",
+                world=cal.get("world") or cal.get("world_note") or "board on the floor (camcal_worker)")
+    root, _ = os.path.splitext(a.out_points)
+    if root.endswith(".csv"):
+        root = root[:-4]
+    with open(root + ".json", "w", encoding="utf-8") as f:
+        json.dump(meta, f, indent=2)
+    print(json.dumps({"done": done}), flush=True)
 
 
 if __name__ == "__main__":

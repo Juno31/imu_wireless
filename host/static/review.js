@@ -59,6 +59,8 @@ const ofSel = (s, sel) => !!sel && sameDay(s, sel.day) && (s.subject_id || s.sub
 const CAL_TASKS = new Set(["jigcal", "calstill", "calbend", "calrezero", "static_cal"]);
 const isTaskRec = (s) => !!s.task && !s.emg_only && !CAL_TASKS.has(s.task) && !String(s.task).startsWith("emg_");
 const SD_SHOWN = new Set();   // recordings whose card was clicked: their Fetch SD copy button shows even without missing frames
+// camera self-calibration panel and 3D view state: declared up here because renderList runs at load, before the
+// functions further down (a const used there before its line throws)
 function renderList() {
   const box = $("rvSessions"), q = $("rvSearch").value.trim().toLowerCase(), showCal = $("rvShowCal").checked, onlyTask = $("rvOnlyTask").checked;
   const sel = selected(), only = !!sel && $("rvOnlySel").checked;
@@ -1047,6 +1049,12 @@ function poseText(j) {
 }
 // the camera calibration that applies to this recording: the last one that passed, recorded before it (any day)
 function calText(c) {
+  if (c && c.method === "self") {
+    const ck = c.checks || {}, bad = Object.entries(ck).filter(([, v]) => v && v.ok === false).map(([k]) => k);
+    return `Camera calibration used: self-calibration of this session from the participant's keypoints (${c.created}); `
+      + `${c.metric ? "metric scale" : "no metric scale (angles valid, positions in arbitrary units)"}`
+      + (bad.length ? ` — check failed: ${bad.join(", ")}.` : " — checks passed.") + " Details and the 3D skeleton: step 7, 3D markerless.";
+  }
   if (!c) return "No camera calibration recorded before this recording, so no 3D angles: record one in the Camera calibration tab of the recorder (board in front of each camera, then flat on the floor).";
   const ck = c.checks || {}, rms = Object.entries(c.rms_px || {}).map(([k, v]) => `${k} ${v} px`).join(", ");
   const bad = [ck.lens_rms_ok === false && "lens error above 1 px", ck.placement_ok === false && "not every camera saw the board still on the floor",
@@ -1634,3 +1642,6 @@ function drawMag(R) {
   });
 }
 window.addEventListener("resize", () => { if (!$("rvMagCard").classList.contains("hidden")) loadMag(LS.get("last", ""), loadSeq); });
+
+// The camera self-calibration of a session and the 3D skeleton view moved to their own page, step 7 "3D markerless"
+// (markerless.html / markerless.js; user, 2026-12-12: "make another tab for this separately after data review").
