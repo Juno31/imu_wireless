@@ -13,7 +13,10 @@ them (README, *Set up the program*).
 
 The pages follow the IMU DAQ GUI's layout: the step strip in the top bar, one page per step, and on Task recording
 (windows 1280 px wide or more) three columns: devices, trial setup, Saved recordings and the event log (left), the live
-IMU and EMG signals (middle), the spine panel over the whole height (right), and the transport bar at the bottom.
+IMU and EMG signals (middle), the spine panel over the whole height (right), and the transport bar at the bottom. The
+spine panel can be closed with its × button or with *Settings → IMU recording → Show the spine view in Task recording*
+(saved in this browser; the switch brings it back). Closed, the 3D view stops rendering and Saved recordings and the
+event log take the right column. Recordings are the same either way.
 
 | Step | What you do |
 |---|---|
