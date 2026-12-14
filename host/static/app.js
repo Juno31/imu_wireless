@@ -151,9 +151,14 @@
   const dateId = (d) => d.replace(/-/g, "").slice(2);
   let TASKS = [];
   function taskKey() { return $("taskSel").value || "task"; }
+  // The chosen date + participant are kept in localStorage (wl.date / wl.subject) for the next load and for Review.
+  // Only a choice made in this window writes them (saveWho). Until 2026-12-14 updateWho wrote them, and it runs on
+  // every status update: a second open GUI tab (start.bat opens one per start) or the Settings frame in Review wrote
+  // its own, older participant back about once a second, so a reload or a visit to Review brought the wrong
+  // participant back (user, 2026-12-14: "participant keep on changing to wrong one"; reproduced on --sim).
+  function saveWho() { const w = who(); LS.set("date", w.date); LS.set("subject", w.subject); }
   function updateWho() {
     const w = who();
-    LS.set("date", w.date); LS.set("subject", w.subject);
     $("piWho").textContent = `${w.date} · ${w.subject}`;
     if (document.activeElement !== $("pi_subject")) $("pi_subject").value = w.subject;
     const tr = String($("trial").value || 1).padStart(2, "0");
@@ -163,7 +168,18 @@
     const t = TASKS.find((x) => x.key === taskKey());
     $("taskInfo").textContent = t ? `${t.method}${t.start ? " · start: " + t.start : ""}` : "";
   }
-  for (const id of ["date", "subject"]) $(id).addEventListener("change", () => { updateWho(); loadInfo(); refreshTrial(); loadFiles(); });
+  for (const id of ["date", "subject"]) $(id).addEventListener("change", () => { saveWho(); whoChanged(); });
+  function whoChanged() { updateWho(); loadInfo(); refreshTrial(); loadFiles(); renderParticipants(); }
+  // A choice made in another tab of the GUI is taken over here, so every open tab shows the same participant and the
+  // last choice wins. Not during a recording in this tab (its folder is fixed until Stop).
+  window.addEventListener("storage", (e) => {
+    if (e.key !== "wl.date" && e.key !== "wl.subject") return;
+    if (S && S.rec) return;
+    const d = LS.get("date", $("date").value), sub = LS.get("subject", $("subject").value);
+    if (d === $("date").value && sub === $("subject").value) return;
+    $("date").value = d; $("subject").value = sub;
+    whoChanged();
+  });
   $("taskSel").addEventListener("change", () => { LS.set("task", $("taskSel").value); updateWho(); refreshTrial(); });
   $("trial").addEventListener("input", updateWho);
   $("tpTake").onclick = () => { location.hash = "record"; setTimeout(() => $("trial").focus(), 50); };
@@ -313,6 +329,7 @@
     if (S && S.rec) { toast("Stop the recording first", true); $("pi_subject").value = who().subject; return false; }
     const typed = { ...read(PART), notes: $("notes").value };
     $("subject").value = id;
+    saveWho();
     updateWho();
     const pd = await loadInfo();
     refreshTrial(); loadFiles();
