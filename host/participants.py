@@ -9,6 +9,8 @@ Plain .xlsx (Office Open XML) written and read with the standard library only (z
 
 list_participants(root) -> {"items": [...], "file": path, "error": None | text}
 upsert(root, subject, data, date) -> None, or an error text (e.g. the file is open in Excel)
+participant_data(root, subject) -> what exists for the subject (delete popup)
+delete_participant(root, subject) -> moves the subject's folders to data/_deleted/, removes the row
 """
 import glob
 import json
@@ -267,7 +269,10 @@ def list_participants(root):
         seen.add(subj)
         items.append(d)
     for subj in recs:                          # recorded but never saved in step 2
-        if subj not in seen:
+        # a subject folder that holds only camera / jig calibrations (kept when its participant was deleted, or a
+        # "jig" subject for the boards) is not a participant
+        only_shared = recs[subj]["tasks"] and recs[subj]["tasks"] <= set(SHARED_TASKS)
+        if subj not in seen and not only_shared:
             items.append({"subject": subj, "unregistered": True})
     for d in items:
         r = recs.get(d["subject"], {})
@@ -290,9 +295,167 @@ def subject_order(subject):
     return (0 if any(c.isdigit() for c in s) else 1, parts, s)
 
 
-def next_subject_id(items, prefix="sub"):
-    nums = [int(m.group(1)) for d in items if (m := re.fullmatch(rf"{prefix}(\d+)", str(d.get("subject", ""))))]
-    return f"{prefix}{(max(nums) + 1 if nums else 1):02d}"
+# Subject IDs (user, 2026-12-14): "S" + three digits, e.g. S021. New participants get the next number. S900 to S999
+# are kept for test recordings (S999 is the lab's test subject, S998 / S887 were used for tests): lab convention, no
+# source. Older IDs of another form (MAGTEST, sub01) stay usable for the participants that already have them.
+SUBJECT_RE = re.compile(r"S\d{3}")
+TEST_FROM = 900
+
+
+def valid_subject_id(subject):
+    return bool(SUBJECT_RE.fullmatch(str(subject or "")))
+
+
+def normalize_subject_id(text):
+    """What the operator typed -> S + 3 digits when it is clearly one ("s21", "21", "S0021" -> "S021"), else the text."""
+    t = str(text or "").strip()
+    m = re.fullmatch(r"[sS]?0*(\d{1,3})", t)
+    return f"S{int(m.group(1)):03d}" if m else t
+
+
+def next_subject_id(items):
+    """Highest S### below the test range + 1 (S001 when there is none); None when S899 is taken."""
+    nums = [int(str(d.get("subject"))[1:]) for d in items if valid_subject_id(d.get("subject"))]
+    nums = [n for n in nums if n < TEST_FROM]
+    n = max(nums, default=0) + 1
+    return f"S{n:03d}" if n < TEST_FROM else None
+
+
+# ---------------- delete (moved to data/_deleted/, never erased) ----------------
+TRASH = "_deleted"
+# recordings that belong to the cameras or the boards, not to the participant: other participants' recordings use them
+SHARED_TASKS = {"camcal": "camera calibration", "camlens": "camera lens calibration", "jigcal": "six-face jig calibration"}
+_SAFE_ID = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def _subject_dirs(root, subject):
+    """data/<date>/<subject>/ of every session day (date folders = 6 digits)."""
+    return sorted(d for d in glob.glob(os.path.join(root, "*", subject))
+                  if os.path.isdir(d) and re.fullmatch(r"\d{6}", os.path.basename(os.path.dirname(d))))
+
+
+def _task_of(subject, name):
+    m = re.match(rf"{re.escape(subject)}_(.+)_trial\d+$", name)
+    return m.group(1) if m else ""
+
+
+def participant_data(root, subject):
+    """What exists for this subject: per session day the recordings by kind, files and bytes. Used by the delete popup."""
+    if not _SAFE_ID.fullmatch(str(subject or "")):
+        raise ValueError("bad Subject ID")
+    days, tot = [], {"recordings": 0, "tasks": 0, "calibration": 0, "mvc": 0, "shared": 0, "files": 0, "bytes": 0}
+    shared = []
+    for d in _subject_dirs(root, subject):
+        day = {"date": _date_of(d), "rel": os.path.relpath(d, root).replace(os.sep, "/"),
+               "recordings": 0, "tasks": 0, "calibration": 0, "mvc": 0, "shared": 0, "files": 0, "bytes": 0}
+        for e in sorted(os.scandir(d), key=lambda e: e.name):
+            if not e.is_dir():
+                continue
+            if os.path.isfile(os.path.join(e.path, "summary.json")):
+                task = _task_of(subject, e.name)
+                day["recordings"] += 1
+                if task in SHARED_TASKS:
+                    day["shared"] += 1
+                    shared.append({"rel": os.path.relpath(e.path, root).replace(os.sep, "/"), "kind": SHARED_TASKS[task]})
+                elif task.startswith("cal") or task == "static":
+                    day["calibration"] += 1
+                else:
+                    day["tasks"] += 1
+            elif e.name == "mvc_rvc":
+                day["mvc"] += len(glob.glob(os.path.join(e.path, "*", "mvc.json")))
+        for base, _dirs, files in os.walk(d):
+            for f in files:
+                day["files"] += 1
+                try:
+                    day["bytes"] += os.path.getsize(os.path.join(base, f))
+                except OSError:
+                    pass
+        days.append(day)
+        for k in tot:
+            tot[k] += day[k]
+    try:
+        headers, rows = _load(root)
+    except (OSError, zipfile.BadZipFile, ET.ParseError, KeyError):
+        headers, rows = [], []
+    sid = headers.index("Subject ID") if "Subject ID" in headers else None
+    in_sheet = sid is not None and any(str(r[sid]).strip() == subject for r in rows)
+    return dict(tot, subject=subject, days=days, shared_list=shared, in_sheet=in_sheet, trash=TRASH)
+
+
+def delete_participant(root, subject, keep_shared=True):
+    """Delete a participant from the GUI: their row leaves participants.xlsx and every data/<date>/<subject>/ folder is
+    MOVED to data/_deleted/<YYYYmmdd-HHMMSS>_<subject>/<date>/<subject>/ (rule 4: recorded data is never erased by the
+    GUI; to undo, move the folders back and save the participant again). keep_shared leaves camera / jig calibration
+    recordings where they are, because other participants' recordings use them. All or nothing: if a folder cannot be
+    moved (a file open in another program) or the sheet cannot be written, what was moved is moved back.
+    Returns {"ok", "trash", "moved", "kept", "row"} or raises OSError / ValueError with the reason."""
+    if not _SAFE_ID.fullmatch(str(subject or "")):
+        raise ValueError("bad Subject ID")
+    info = participant_data(root, subject)
+    if not info["days"] and not info["in_sheet"]:
+        raise ValueError(f"{subject}: nothing to delete")
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    trash = os.path.join(root, TRASH, f"{stamp}_{subject}")
+    keep = {os.path.normpath(os.path.join(root, s["rel"])) for s in info["shared_list"]} if keep_shared else set()
+    moves = []                                   # (from, to), in order, for the roll-back
+    try:
+        for d in _subject_dirs(root, subject):
+            dst = os.path.join(trash, os.path.basename(os.path.dirname(d)), subject)
+            kept_here = [k for k in keep if os.path.dirname(k) == os.path.normpath(d)]
+            if not kept_here:
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                os.rename(d, dst)
+                moves.append((d, dst))
+            else:                                # move everything but the shared calibration recordings
+                os.makedirs(dst, exist_ok=True)
+                for e in sorted(os.listdir(d)):
+                    src = os.path.join(d, e)
+                    if os.path.normpath(src) in keep:
+                        continue
+                    os.rename(src, os.path.join(dst, e))
+                    moves.append((src, os.path.join(dst, e)))
+        row = _remove_row(root, subject)
+    except OSError:
+        for src, dst in reversed(moves):
+            try:
+                os.makedirs(os.path.dirname(src), exist_ok=True)
+                os.rename(dst, src)
+            except OSError:
+                pass
+        for base, _dirs, _files in sorted(os.walk(trash), key=lambda x: -len(x[0])):   # empty folders left by the roll-back
+            try:
+                os.rmdir(base)
+            except OSError:
+                pass
+        raise
+    os.makedirs(trash, exist_ok=True)
+    with open(os.path.join(trash, "deleted.json"), "w", encoding="utf-8") as f:
+        json.dump({"subject": subject, "deleted": time.strftime("%Y-%m-%d %H:%M:%S"), "participants_xlsx_row": row,
+                   "moved": [os.path.relpath(s, root).replace(os.sep, "/") for s, _ in moves],
+                   "kept": sorted(os.path.relpath(k, root).replace(os.sep, "/") for k in keep),
+                   "counts": {k: info[k] for k in ("recordings", "tasks", "calibration", "mvc", "shared", "files", "bytes")}},
+                  f, indent=1, ensure_ascii=False)
+    return {"ok": True, "trash": os.path.relpath(trash, root).replace(os.sep, "/"), "moved": len(moves),
+            "kept": len(keep), "row": row}
+
+
+def _remove_row(root, subject):
+    """Take the subject's row out of participants.xlsx; returns it as {header: value} (None when it had none)."""
+    p = path_of(root)
+    if not os.path.isfile(p):
+        return None
+    headers, rows = read_xlsx(p)
+    if "Subject ID" not in headers:
+        return None
+    sid = headers.index("Subject ID")
+    gone = [r for r in rows if str(r[sid]).strip() == subject]
+    if not gone:
+        return None
+    try:
+        write_xlsx(p, headers, [r for r in rows if str(r[sid]).strip() != subject])
+    except PermissionError as e:
+        raise PermissionError(f"{FILE} is open in another program (Excel?): close it and delete again") from e
+    return dict(zip(headers, gone[0]))
 
 
 def upsert(root, subject, data, date):
