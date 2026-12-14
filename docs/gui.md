@@ -11,8 +11,9 @@ Python standard library plus numpy and pandas; pyserial is needed only for the U
 their versions are fixed in `environment.yml` (conda) and `requirements.txt` (without conda); `setup.bat` installs
 them (README, *Set up the program*).
 
-The pages follow the IMU DAQ GUI's layout: the step strip in the top bar, one page per step, and on Task recording the
-spine panel (left, wide screens), the live IMU cards, Saved recordings (right) and the transport bar at the bottom.
+The pages follow the IMU DAQ GUI's layout: the step strip in the top bar, one page per step, and on Task recording
+(windows 1280 px wide or more) three columns: devices, trial setup, Saved recordings and the event log (left), the live
+IMU and EMG signals (middle), the spine panel over the whole height (right), and the transport bar at the bottom.
 
 | Step | What you do |
 |---|---|

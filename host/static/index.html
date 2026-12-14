@@ -18,7 +18,7 @@
 </head>
 <body data-route="connect">
 <!-- Layout follows the IMU DAQ GUI (host/static/index.html): step strip in the top bar, one view per step,
-     Task recording with the spine panel (left), live sections, saved recordings (right) and the transport bar. -->
+     Task recording with saved recordings (left, under the trial setup), live sections, the spine panel (right) and the transport bar. -->
 <header class="topbar">
   <div class="tblead"><div class="brand" title="IMU Wireless, SID Lab"><svg class="brandlogo" viewBox="5 5 644 150" role="img" aria-label="SIDLAB, IMU Wireless"><use href="/static/img/sidlab_logo.svg#logo"/></svg></div>
   <div class="chip" id="connChip"><span class="dot" id="connDot"></span><span id="connText">Connecting…</span></div></div>
@@ -61,7 +61,7 @@
 </div>
 
 <div class="shell">
-<!-- Spine rendering (Task recording only, screens >= 1280 px: under the devices + trial setup column) -->
+<!-- Spine rendering (Task recording only, screens >= 1280 px: column 3, the whole height; 2026-12-14, user) -->
 <aside class="spinepanel card imu-only" id="spinePanel">
   <div class="fileshead"><h2>Spine</h2><span class="hint" id="spineHint"></span><div class="spacer"></div>
     <a class="btn small ghost" href="#cal" title="Jig alignment, still hold, forward bend">Calibrate</a></div>
@@ -500,8 +500,9 @@
 
   <!-- ================= 4 · Task recording ================= -->
   <section class="view" data-view="record">
-    <!-- Three columns on screens >= 1280 px (2026-12-04, user): 1 devices + trial setup over the spine view (the spine
-         panel is a sibling in .shell, placed under this column by CSS), 2 live signals, 3 saved recordings (#filesPanel). -->
+    <!-- Three columns on screens >= 1280 px (2026-12-04, user): 1 devices + trial setup over the saved recordings
+         (#filesPanel) and the event log, 2 live signals, 3 the spine view (#spinePanel; both panels are siblings in
+         .shell, placed by CSS). -->
     <div class="rec-left">
     <div class="slot" data-slot="tiles"></div>
     <section class="card stepcard recmain">
@@ -527,7 +528,7 @@
     <div class="slot" data-slot="imu"></div>
     <div class="slot" data-slot="emg"></div>
     </div>
-    <!-- three-column layout: the event log sits under the saved recordings, so IMU + EMG fill column 2 -->
+    <!-- three-column layout: the event log sits under the saved recordings (column 1), so IMU + EMG fill column 2 -->
     <div class="slot rec-log" data-slot="log"></div>
     <div class="viewnext"><a class="btn ghost" href="#cal">‹ 3 · Calibration</a><a class="btn" href="#mvc">Next: 5 · MVC / RVC ›</a></div>
   </section>
@@ -612,7 +613,7 @@
   </section>
 </main>
 
-<!-- Saved recordings (right side on wide screens, Task recording page only) -->
+<!-- Saved recordings (Task recording page only; column 1 under the trial setup on wide screens) -->
 <aside class="files card" id="filesPanel">
   <div class="fileshead">
     <h2>Saved recordings</h2><span class="hint" id="filesCount"></span>
