@@ -12,7 +12,8 @@ hardware: the board simulator (sim_board.py) sends the firmware's lines.
   L8  I2C clock while streaming: 100 / 200 / 400 kHz is sent as #S1 / #S2 / #S4 and read back from @info; a wrong
       value and firmware 2.3 are refused
   L9  an excluded IMU: logged, but no warning line
-  L11 firmware 2.7: where the fault was (nomux / noimu / errs) and the IMU's own reset cause ("@imuid") reach the CSV
+  L11 firmware 2.7: where the fault was (nomux / noimu / errs) and the IMU's own reset cause ("@imuid") reach the CSV;
+      the cause row is counted as the IMU's answer (power-on or not), not as another restart
   L12 firmware 2.7 supply monitor: "@stat .. vmin=" and "@vdip" reach the CSV
   L13 an imu_restart_log.csv with the old columns is kept aside and a new one started; incidents group close rows
   L14 calibration phase: jig alignment saved and no still hold since = "jig->still"
@@ -156,8 +157,10 @@ class RestartLog(Base):
                                  ("imu_lost", "T12", "silent", "", ""), ("imu_restart", "T12", "silent", "0", "unknown")]))
         self.assertTrue(all(r["fw"] == "2.5" and r["i2c_khz"] == "400" and r["link"] == "wifi" for r in rows))
         s = self.app.status()["conn"]["restarts"]
-        self.assertEqual(s["per"]["T1"], {"i2c": 1, "silent": 0, "selfreset": 0, "other": 0, "kept": 1, "restarted": 0})
-        self.assertEqual(s["per"]["T12"], {"i2c": 0, "silent": 1, "selfreset": 0, "other": 0, "kept": 0, "restarted": 1})
+        self.assertEqual(s["per"]["T1"], {"i2c": 1, "silent": 0, "selfreset": 0, "other": 0, "kept": 1, "restarted": 0,
+                                           "said_power_on": 0, "said_other": 0})
+        self.assertEqual(s["per"]["T12"], {"i2c": 0, "silent": 1, "selfreset": 0, "other": 0, "kept": 0, "restarted": 1,
+                                            "said_power_on": 0, "said_other": 0})
         self.assertTrue(s["fw_reports"])
         self.assertEqual(s["i2c_khz"], 400)
         self.assertIn("power-up", s["boot_cause"])
@@ -230,6 +233,15 @@ class FaultLogging(Base):
         self.assertIn("3.2.13", cause["note"])
         self.assertEqual(self.rows("imu_restart", "T7")[-1].get("imu_cause"), 1)
         self.assertTrue(self.logged("power-on reset"))
+        # the cause row is the answer about that restart, not a second one (2026-12-14: the card counted it twice)
+        per = self.app.restart_summary()["per"]["T7"]
+        self.assertEqual((per["restarted"], per["said_power_on"], per["said_other"]), (1, 1, 0))
+        self.sim.lose(2, why="i2c", kept=False, reset_by="self", down_ms=480, extra=" nomux=0 noimu=1 errs=0")
+        self.assertTrue(wait_for(lambda: self.rows("imu_restart", "T12")))
+        self.sim.say("@imuid T12 cause=2 sw=3.2.13")
+        self.assertTrue(wait_for(lambda: self.rows("imu_cause", "T12")))
+        per = self.app.restart_summary()["per"]["T12"]
+        self.assertEqual((per["restarted"], per["said_power_on"], per["said_other"]), (1, 0, 1))
         self.sim.say("@imuid T1 cause=255 sw=0.0.0")                  # not known: no row
         time.sleep(0.3)
         self.assertFalse(self.rows("imu_cause", "T1"))

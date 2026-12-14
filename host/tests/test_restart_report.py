@@ -4,6 +4,8 @@
   R2 a Teensy start logged late is placed at pc_time - teensy_up_s, in the incident where the bus dropped
   R3 firmware 2.7 columns: nomux > 0 = mux_unreachable, noimu only = imu_unreachable; the IMU's power-on cause counts
   R4 an old log (15 columns) and a new one are read together; --csv writes the incident table
+  R5 restarted by itself but the IMU says internal / other (not power-on) = bus_selfreset / imu_selfreset; one power-on
+     answer keeps bus_power
 
     python -m unittest host.tests.test_restart_report -v        (from the top folder)
 """
@@ -101,3 +103,22 @@ class Report(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SelfReset(Report):
+    def test_cause_not_power_on(self):                                         # R5
+        p = self.write("a.csv", [
+            row(0, "imu_lost", "T7", cause="i2c"), row(0.1, "imu_lost", "T12", cause="i2c"),
+            row(0.5, "imu_restart", "T7", reset_by="self"), row(0.5, "imu_restart", "T12", reset_by="self"),
+            row(0.6, "imu_cause", "T7", cause="internal", imu_reset_cause="2"),
+            row(0.6, "imu_cause", "T12", cause="other", imu_reset_cause="5"),
+            row(20, "imu_lost", "L3", cause="i2c"), row(20.5, "imu_restart", "L3", reset_by="self"),
+            row(20.6, "imu_cause", "L3", cause="internal", imu_reset_cause="2"),
+            row(40, "imu_lost", "T1", cause="i2c"), row(40.1, "imu_lost", "T7", cause="i2c"),
+            row(40.5, "imu_restart", "T1", reset_by="self"), row(40.5, "imu_restart", "T7", reset_by="self"),
+            row(40.6, "imu_cause", "T1", cause="power_on", imu_reset_cause="1"),
+            row(40.6, "imu_cause", "T7", cause="internal", imu_reset_cause="2"),
+            row(60, "imu_lost", "S2", cause="i2c"), row(60.5, "imu_restart", "S2", reset_by="self"),   # no answer
+        ])
+        self.assertEqual([x["class"] for x in self.classes(p)],
+                         ["bus_selfreset", "imu_selfreset", "bus_power", "imu_power"])
