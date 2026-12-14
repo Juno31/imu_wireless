@@ -18,7 +18,7 @@
 </head>
 <body data-route="connect">
 <!-- Layout follows the IMU DAQ GUI (host/static/index.html): step strip in the top bar, one view per step,
-     Task recording with the spine panel (left), live sections, saved recordings (right) and the transport bar. -->
+     Task recording with saved recordings (left, under the trial setup), live sections, the spine panel (right) and the transport bar. -->
 <header class="topbar">
   <div class="tblead"><div class="brand" title="IMU Wireless, SID Lab"><svg class="brandlogo" viewBox="5 5 644 150" role="img" aria-label="SIDLAB, IMU Wireless"><use href="/static/img/sidlab_logo.svg#logo"/></svg></div>
   <div class="chip" id="connChip"><span class="dot" id="connDot"></span><span id="connText">Connecting…</span></div></div>
@@ -61,10 +61,11 @@
 </div>
 
 <div class="shell">
-<!-- Spine rendering (Task recording only, screens >= 1280 px: under the devices + trial setup column) -->
+<!-- Spine rendering (Task recording only, screens >= 1280 px: column 3, the whole height; 2026-12-14, user) -->
 <aside class="spinepanel card imu-only" id="spinePanel">
   <div class="fileshead"><h2>Spine</h2><span class="hint" id="spineHint"></span><div class="spacer"></div>
-    <a class="btn small ghost" href="#cal" title="Jig alignment, still hold, forward bend">Calibrate</a></div>
+    <a class="btn small ghost" href="#cal" title="Jig alignment, still hold, forward bend">Calibrate</a>
+    <button class="btn small ghost iconly" id="btnSpineHide" title="Hide the spine view (Settings → IMU recording → Show the spine view brings it back)" aria-label="Hide the spine view"><i class="ic ic-x" aria-hidden="true"></i></button></div>
   <iframe id="spineFrame" title="Spine rendering" scrolling="no"></iframe>
   <div class="spinetools" id="spineTools">
     <div class="seg" id="spView" title="Camera">
@@ -500,8 +501,9 @@
 
   <!-- ================= 4 · Task recording ================= -->
   <section class="view" data-view="record">
-    <!-- Three columns on screens >= 1280 px (2026-12-04, user): 1 devices + trial setup over the spine view (the spine
-         panel is a sibling in .shell, placed under this column by CSS), 2 live signals, 3 saved recordings (#filesPanel). -->
+    <!-- Three columns on screens >= 1280 px (2026-12-04, user): 1 devices + trial setup over the saved recordings
+         (#filesPanel) and the event log, 2 live signals, 3 the spine view (#spinePanel; both panels are siblings in
+         .shell, placed by CSS). -->
     <div class="rec-left">
     <div class="slot" data-slot="tiles"></div>
     <section class="card stepcard recmain">
@@ -527,7 +529,7 @@
     <div class="slot" data-slot="imu"></div>
     <div class="slot" data-slot="emg"></div>
     </div>
-    <!-- three-column layout: the event log sits under the saved recordings, so IMU + EMG fill column 2 -->
+    <!-- three-column layout: the event log sits under the saved recordings (column 1), so IMU + EMG fill column 2 -->
     <div class="slot rec-log" data-slot="log"></div>
     <div class="viewnext"><a class="btn ghost" href="#cal">‹ 3 · Calibration</a><a class="btn" href="#mvc">Next: 5 · MVC / RVC ›</a></div>
   </section>
@@ -612,7 +614,7 @@
   </section>
 </main>
 
-<!-- Saved recordings (right side on wide screens, Task recording page only) -->
+<!-- Saved recordings (Task recording page only; column 1 under the trial setup on wide screens) -->
 <aside class="files card" id="filesPanel">
   <div class="fileshead">
     <h2>Saved recordings</h2><span class="hint" id="filesCount"></span>
@@ -643,6 +645,7 @@
     <label class="switch"><input type="checkbox" id="optFill"><span></span> Fill missing frames from the SD copy after Stop</label>
     <label class="switch" title="Off (default): after an IMU restart the bar at the top waits for its Start button, then takes a 3 s still stand. On: the still stand starts by itself as soon as an IMU is flagged (not while a trial records)."><input type="checkbox" id="optRezero"><span></span> Start the 3 s still stand by itself after an IMU restart</label>
     <label class="switch"><input type="checkbox" id="optAuto"><span></span> Reconnect to the last board when the server starts</label>
+    <label class="switch" title="The 3D spine panel on the right of Task recording (wide windows). Off: the panel is closed (the 3D view stops rendering) and Saved recordings and the event log take its column. Only the display: recordings and calibrations are the same either way. Saved in this browser."><input type="checkbox" id="optSpinePanel"><span></span> Show the spine view in Task recording</label>
     <div class="row magrow">
       <label class="inl" title="Also record each BNO085's rotation vector (its fusion WITH the magnetometer: heading against magnetic north, the same after every restart) and its magnetic field, next to the game rotation vector (no magnetometer). Nothing else changes: imu.csv, the spine model and every angle keep using the game rotation vector. Each trial gets mag.csv and mag_compare.json, and Review shows how far the two disagree about the relative heading of neighbouring IMUs. Needs Teensy firmware 2.5. Every extra report costs I2C time: start with 10 Hz and watch the Frames rate.">Magnetometer comparison
         <select id="optMag"><option value="0">Off</option><option value="10">10 Hz</option><option value="50">50 Hz</option><option value="100">100 Hz</option></select></label>
