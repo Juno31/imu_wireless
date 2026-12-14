@@ -773,15 +773,19 @@ recording guard, cancel and resume, broken download retried, stale aligned copie
 
 - **The SD card always has every frame.** When frames go missing on the link, the GUI fetches the SD file after
   *Stop* and fills the gaps (option in ⚙ Settings → IMU recording, on by default; or *Fetch SD* per recording).
-- **All SD copies of a session at once.** In *Data review*, the first step of **Sync session · n** (see *After the
-  experiment*; until 2026-12-11 its own button *Fetch all SD*) downloads the SD file of every board recording of that
-  session that has no copy in its folder yet (task trials, calibration holds, jig recordings), oldest first, one after
+- **All SD copies of a session at once.** In *Data review*, the button **Fetch all SD · n** in the session head
+  (n = board recordings of that session without an SD copy on the PC; back as its own button since 2026-12-14, before
+  that only inside *Sync session*), and the first step of **Sync session · n** (see *After the experiment*), download
+  the SD file of every board recording of that session that has no copy in its folder yet (task trials, calibration holds, jig recordings), oldest first, one after
   the other, and skips the ones already there. A recording cannot start while it runs. Each copy is
   checked against the frames that arrived over the link (`summary.json` → `sd_check`: common frames, time stamp and
   quaternion mismatches, frames missing in the SD file itself) before the gaps are filled. A file that holds another
   recording under the same number (card cleared or swapped since) is not used: it is kept as `wrong_sd_TRIALnnn.CSV`
-  and reported. The result under the session head lists every recording whose SD copy is still
-  missing, with the reason. No firmware change (uses `#Fnnn`, firmware 2.3 or newer).
+  and reported. While *Fetch all SD* runs it becomes *Cancel · k / n* (the copies already fetched stay; pressing it
+  again later fetches the rest), the box under the session head shows the file being copied with a progress bar of its
+  bytes, and *Sync session* waits; at the end the button reads **SD n / n** when every copy is on the PC. Use it when
+  only the IMU data is wanted or the cameras are not connected. The result under the session head lists every
+  recording whose SD copy is still missing, with the reason. No firmware change (uses `#Fnnn`, firmware 2.3 or newer).
   `tests/test_sd_fetch_all.py`.
   *Fetch SD* works for any recording whose file is still on the card, not only the newest: the PC asks for the file
   by its number (`#F007` → `TRIAL007.CSV`, the name in `summary.json`). This needs firmware 2.3 (`@info … fetch=1`).
