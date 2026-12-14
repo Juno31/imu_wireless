@@ -3212,6 +3212,8 @@ class Handler(BaseHTTPRequestHandler):
                 out = participants.list_participants(APP.data_dir)
                 out["next_id"] = participants.next_subject_id(out["items"])
                 return self._json(out)
+            if path == "/api/participant_data":        # step 2 delete popup: what exists for this subject
+                return self._json(participants.participant_data(APP.data_dir, q.get("subject")))
             if path == "/api/mvc":                     # step 5: protocol, this participant's trials, references
                 return self._json(mvc.overview(APP.data_dir, q.get("date"), q.get("subject"), APP.mvc))
             if path == "/api/camcal":                  # Camera calibration tab
@@ -3638,6 +3640,11 @@ class Handler(BaseHTTPRequestHandler):
                 if kind not in ("record", "session_info", "participant", "jig_alignment"):
                     raise ValueError("unknown info kind")
                 d = recorder.subject_dir(APP.data_dir, b.get("date"), b.get("subject"))
+                if kind in ("record", "participant") and not participants.valid_subject_id(os.path.basename(d)):
+                    # Subject IDs are S + 3 digits (user, 2026-12-14); participants that already have another ID keep it
+                    known = {str(x.get("subject")) for x in participants.list_participants(APP.data_dir)["items"]}
+                    if os.path.basename(d) not in known:
+                        raise ValueError(f"Subject ID {os.path.basename(d)}: use S and three digits, e.g. S021")
                 os.makedirs(d, exist_ok=True)
                 data = dict(b.get("data") or {}, saved=time.strftime("%Y-%m-%d %H:%M:%S"))
                 if kind == "jig_alignment":
@@ -3671,6 +3678,16 @@ class Handler(BaseHTTPRequestHandler):
                         return self._json({"ok": True, "warning": err})
                     APP.log("ok", f"{participants.FILE}: {subj} updated")
                 return self._json({"ok": True})
+            if path == "/api/participant_delete":      # step 2 Delete: folders to data/_deleted/, row out of the sheet
+                subj = str(b.get("subject") or "")
+                if APP.rec is not None and not APP.rec.closed:
+                    raise ValueError("stop the recording first")
+                if str(b.get("confirm") or "") != subj:
+                    raise ValueError("type the Subject ID to confirm")
+                out = participants.delete_participant(APP.data_dir, subj, keep_shared=bool(b.get("keep_shared", True)))
+                APP.log("ok", f"participant {subj} deleted: {out['moved']} folder(s) moved to data/{out['trash']}/"
+                              + (f", {out['kept']} camera / jig calibration recording(s) kept in place" if out["kept"] else ""))
+                return self._json(out)
             if path == "/api/open_participants":
                 p = participants.path_of(APP.data_dir)
                 if not os.path.isfile(p):
