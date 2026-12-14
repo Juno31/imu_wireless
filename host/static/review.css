@@ -194,6 +194,8 @@
 .rv-sessions .sessgroup { flex-wrap: wrap; row-gap: 4px; }
 .rv-sessions .sessgroup .rv-poseall { margin-left: 0; }
 .rv-sessions .sessgroup .rv-sync + .rv-poseall { margin-left: 0; }
+/* Fetch all SD before Sync session (2026-12-14): only the first button of the head is pushed to the right */
+.rv-sessions .sessgroup .rv-sdfetch + .rv-sync { margin-left: 0; }
 #rvEmgaTable td { white-space: nowrap; }
 #rvEmgaTable td:last-child { white-space: normal; text-align: left; font-family: inherit; }
 

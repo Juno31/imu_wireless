@@ -130,7 +130,7 @@ function renderList() {
 }
 
 // ---------------- every SD copy of one session (date + subject) ----------------
-// The Teensy's SD card holds every frame of every board recording; the session sync (below) fetches all copies that
+// The Teensy's SD card holds every frame of every board recording; Fetch all SD and the session sync (below) fetch all copies that
 // are not in their folders yet, one after the other (server: fetch_sd_all), checks each against the frames that
 // arrived over the link and fills the gaps. BATCH = the server's running / last run (state.sd_batch); a run the sync
 // started (BATCH.sync) is shown in the sync's own summary.
@@ -138,12 +138,51 @@ let BATCH = null, batchPoll = false, batchHide = "";
 const sdHas = (s) => (s.files || []).some((f) => f.name.startsWith("sd_"));
 const batchKey = (b) => `${b.date}|${b.subject}|${b.t0}`;
 function sdGroupUi(box, head, date, subject) {
-  syncGroupUi(box, head, date, subject);             // the head's button: Sync session (SD + video + aligned)
-  poseGroupUi(box, head, date, subject);             // and Pose all (Video pose of every trial)
   const recs = SESS.filter((s) => s.date === date && s.subject_id === subject && s.sd_file && s.rel);
   const mine = BATCH && BATCH.date === date && BATCH.subject === subject && !BATCH.sync ? BATCH : null;
+  if (recs.length) sdAllButton(head, date, subject, recs, mine);   // the head's buttons: Fetch all SD,
+  syncGroupUi(box, head, date, subject);             // Sync session (SD + video + aligned)
+  poseGroupUi(box, head, date, subject);             // and Pose all (Video pose of every trial)
   if (!recs.length || !mine || batchHide === batchKey(mine)) return;
   sdBatchSummary(box, mine);
+}
+// Fetch all SD on its own (user, 2026-12-14: "make fetch SD copy all button"): the SD step of Sync session without the
+// camera videos and aligned copies, for when only the IMU data is wanted or the cameras are not connected. Same server
+// run as before 2026-12-11 (fetch_sd_all): copies already on the PC are skipped, refused while recording.
+function sdAllButton(head, date, subject, recs, mine) {
+  const todo = recs.filter((s) => !sdHas(s)).length;
+  const b = document.createElement("button");
+  b.className = "btn small ghost rv-sdall rv-sdfetch";
+  if (mine && mine.running) {
+    const n = mine.items.filter((i) => i.state !== "have").length, k = mine.items.filter((i) => ["fetched", "filled", "failed", "not_fetched"].includes(i.state)).length;
+    b.dataset.run = "1";
+    b.title = "Stop after aborting the running download; the copies already fetched stay";
+    b.textContent = mine.cancel ? "Cancelling…" : `Cancel · ${Math.min(k + 1, n)} / ${n}`;
+    b.disabled = !!mine.cancel;
+    b.onclick = async () => { b.disabled = true; b.textContent = "Cancelling…"; try { await fetch("/api/fetch_sd_all/cancel", { method: "POST" }); } catch { /* the poll shows it */ } };
+  } else if (todo) {
+    b.title = `Download the Teensy's SD copy of the ${todo} board recording${todo > 1 ? "s" : ""} of this session that ${todo > 1 ? "have" : "has"} none on the PC yet, ` +
+      "one after the other, check each against the frames that arrived over the link and fill the missing frames. " +
+      "Copies already on the PC are skipped. The board must be connected; nothing can be recorded while it runs. " +
+      "(Sync session does the same and then also the camera videos.)";
+    b.innerHTML = `<i class="ic ic-download" aria-hidden="true"></i>`; b.append(`Fetch all SD · ${todo}`);
+    b.disabled = !!(BATCH && BATCH.running) || !!(SYNC && SYNC.running);
+    b.onclick = () => fetchSdAll(date, subject, b);
+  } else {
+    b.disabled = true;
+    b.title = `The SD copy of all ${recs.length} board recordings of this session is on the PC`;
+    b.innerHTML = `<i class="ic ic-check" aria-hidden="true"></i>`; b.append(`SD ${recs.length} / ${recs.length}`);
+  }
+  head.appendChild(b);
+}
+async function fetchSdAll(date, subject, b) {
+  b.disabled = true;
+  let j;
+  try { j = await (await fetch("/api/fetch_sd_all", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ date, subject }) })).json(); }
+  catch { j = { ok: false, error: "server not reachable" }; }
+  if (!j.ok) { toast(j.error || "SD fetch could not start", true); b.disabled = false; return; }
+  batchHide = "";
+  watchBatch();
 }
 function sdBatchSummary(box, mine) {
   // progress while it runs, then the result (until closed or the server restarts)
@@ -155,6 +194,8 @@ function sdBatchSummary(box, mine) {
     const cur = it.find((i) => i.rel === mine.current);
     line(cur ? `${cur.state === "fill" ? "Filling" : "Fetching"} ${cur.sd_file} · ${cur.name}` : "Working…", "t").id = "rvSdNow";
     line(`${n("fetched", "filled")} done · ${n("failed")} failed · ${n("todo", "fill")} to go`);
+    const pb = newProg(); pb.id = "rvSdBar"; el.appendChild(pb);
+    progBar(pb, null);
   } else {
     const x = document.createElement("button"); x.className = "tx"; x.textContent = "×"; x.title = "Close";
     x.onclick = () => { batchHide = batchKey(mine); renderList(); };
@@ -439,6 +480,7 @@ async function watchBatch() {                  // also on page load: a run start
       if (now !== sig) { sig = now; await loadList(); }
       const d = st.dump, el = $("rvSdNow"), cur = BATCH.items.find((i) => i.rel === BATCH.current);
       if (el && cur && d && d.rel === cur.rel && d.size) el.textContent = `Fetching ${cur.sd_file} · ${Math.round(100 * (d.got || 0) / d.size)} % · ${cur.name}`;
+      progBar($("rvSdBar"), cur && d && d.rel === cur.rel && d.size ? 100 * (d.got || 0) / d.size : null);
       await new Promise((r) => setTimeout(r, 700));
     }
   } finally { batchPoll = false; }
