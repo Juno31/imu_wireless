@@ -680,7 +680,7 @@
   function renderRestarts() {
     const R = (S.conn && S.conn.restarts) || { per: {}, events: [], boots: 0 }, conn = S.link && S.link.connected;
     const names = S.board_pods && S.board_pods.length ? S.board_pods : ["T1", "T7", "T12", "L3", "L5", "S2"];
-    const z = { i2c: 0, silent: 0, selfreset: 0, other: 0, kept: 0, restarted: 0 };
+    const z = { i2c: 0, silent: 0, selfreset: 0, other: 0, kept: 0, restarted: 0, said_power_on: 0, said_other: 0 };
     const cell = (v, cls) => `<td class="${v ? cls : "zero"}">${v}</td>`;
     let tot = { ...z };
     const body = names.map((n, i) => {
@@ -709,7 +709,12 @@
     const hints = [];
     if (!R.fw_reports && conn) hints.push("This Teensy firmware resets an IMU on every loss and gives no cause: upload firmware 2.4 (firmware/teensy_imu_wifi).");
     if (R.boots) hints.push(`The Teensy itself started ${R.boots} time(s): every IMU restarts with it. “power-up” = its 5 V supply dropped or was switched (battery, USB cable, power bank cutting out); a firmware upload reads the same.`);
-    if (tot.selfreset) hints.push("Chip restarted: the BNO085 itself started again. A dip of its 3.3 V does that, so check the red / black wires of its cable and the connector first (not SDA / SCL).");
+    // what the IMUs said about their own start (firmware 2.7). juno log 2026-12-11 .. 2026-12-14: 258 answers, none
+    // "power-on" (252 internal, 3 watchdog, 3 other), so a restart by itself is not proof of a supply dropout.
+    const said = (k) => names.reduce((a, n) => a + ((R.per[n] || z)[k] || 0), 0);
+    if (said("said_power_on")) hints.push(`Power-on reset reported ${said("said_power_on")} time(s): that IMU's 3.3 V dropped out. Check the red / black wires of its cable and the connector (all IMUs of a bus at once = the Teensy → mux cable).`);
+    if (said("said_other")) hints.push(`${said("said_other")} restart(s) where the IMU itself said “internal”, “watchdog” or “other”, not power-on: its supply did not drop out fully. They come with I2C errors, so look at the SDA / SCL contacts of that cable (or a short dip in the supply), not only power.`);
+    else if (tot.selfreset && !said("said_power_on")) hints.push("Chip restarted: the BNO085 itself started again. Its reset cause (firmware 2.7) says whether its supply dropped out.");
     if (busOf("A") + busOf("B")) hints.push(`I2C errors: bus A ${busOf("A")}, bus B ${busOf("B")}. All three IMUs of a bus at the same moment = the cable or connector between the Teensy and that mux; one IMU = its own cable.` +
       (R.i2c_khz === 400 ? " To test the signal itself, switch to 100 kHz and repeat the same movement." : ""));
     const ht = hints.join(" ");

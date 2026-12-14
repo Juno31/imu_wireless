@@ -7,6 +7,13 @@ rows (lost, back / restarted, the IMU's reset cause, a bus freed, the Teensy's s
   bus_power        2+ IMUs of one bus restarted by themselves (reset=self / IMU says power-on reset): the power or GND
                    path all of them share (Teensy -> mux cable, connectors, mux board)
   imu_power        one IMU restarted by itself: its own cable / connector, or its board
+  bus_selfreset    as bus_power, but every IMU that answered said internal / watchdog / other (2 / 3 / 5), none power-on
+  imu_selfreset    as imu_power, likewise: the IMU reset itself without its supply (VDDIO) falling below its power-on
+                   threshold (0.99 V falling, BNO080 / BNO085 data sheet 1000-3927 rev 1.3, 6.4 Figure 6-3). With I2C
+                   errors at the same moment: a fault on SDA / SCL of that cable or a short partial dip, not a dropout.
+                   (juno log 2026-12-11 17:28 .. 2026-12-14 17:16 KST: 258 answers, 252 internal, 3 watchdog, 3 other, no
+                   power-on; until 2026-12-14 these incidents were called imu_power.)
+                   Without an answer (firmware before 2.7, or none came) the class stays bus_power / imu_power.
   mux_unreachable  the mux did not answer while the IMUs were down (firmware 2.7 nomux > 0): Teensy -> mux cable / mux
   imu_unreachable  the mux answered but the IMU did not (2.7 noimu > 0, nomux = 0), heading kept: mux -> IMU cable
   data_contact     every IMU came back with its heading (no reset): an SDA / SCL contact or a stuck bus, power was fine
@@ -111,6 +118,12 @@ def classify(g):
     power_imus = {r["target"] for r in restarted if r.get("reset_by") == "self"}
     power_imus |= {r["target"] for r in rs if r["kind"] == "imu_cause" and r.get("imu_reset_cause") == "1"}
     power_imus |= {r["target"] for r in rs if r["kind"] == "imu_lost" and r.get("cause") == "selfreset"}
+    said = collections.defaultdict(set)                  # what each IMU said about its start: "1" power-on, else not
+    for r in rs:
+        if r["kind"] == "imu_cause" and r["target"] in power_imus:
+            c = str(r.get("imu_reset_cause") or "").split(".")[0]
+            said[r["target"]].add("1" if c == "1" or r.get("cause") == "power_on" else c or r.get("cause") or "?")
+    no_pon = bool(said) and all("1" not in said[n] for n in power_imus) and all(n in said for n in power_imus)
     nomux = sum(int(num(r.get("nomux"), 0)) for r in rs)
     noimu = sum(int(num(r.get("noimu"), 0)) for r in rs)
     host = {r["target"] for r in restarted if r.get("reset_by") == "host"}
@@ -120,9 +133,9 @@ def classify(g):
     elif kinds["vdip"]:
         cls = "supply_dip"
     elif any(c >= 2 for c in buses.values()):
-        cls = "bus_power"
+        cls = "bus_selfreset" if no_pon else "bus_power"
     elif power_imus:
-        cls = "imu_power"
+        cls = "imu_selfreset" if no_pon else "imu_power"
     elif nomux:
         cls = "mux_unreachable"
     elif noimu and back:
@@ -165,6 +178,10 @@ ADVICE = {
     "bus_power": "the power or GND path shared by that bus: Teensy -> mux cable and its connectors, the mux board's "
                  "3.3 V / GND pads",
     "imu_power": "that IMU's own cable / connector, or its board",
+    "bus_selfreset": "the IMUs of that bus reset themselves without a power-on reset: SDA / SCL of the Teensy -> mux "
+                     "cable and its connectors (or a short partial dip of that bus's supply)",
+    "imu_selfreset": "that IMU reset itself without a power-on reset: SDA / SCL of its own cable and connectors (or a "
+                     "short partial dip), then its board",
     "mux_unreachable": "Teensy -> mux cable (SDA / SCL / power) or the mux",
     "imu_unreachable": "mux -> IMU cable or connector",
     "data_contact": "an SDA / SCL contact or a stuck bus; the supply was fine (heading kept)",

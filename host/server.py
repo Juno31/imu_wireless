@@ -808,7 +808,7 @@ class App:
         self.log(level, text, "board")
 
     LOST_WHY = {"i2c": "I2C errors (wiring / contact)", "silent": "it answered but stopped reporting",
-                "selfreset": "the IMU chip restarted by itself (a dip of its 3.3 V does that)"}
+                "selfreset": "the IMU chip restarted by itself (its reset cause row says why: only power-on = its 3.3 V dropped out)"}
     RESET_BY = {"self": "the IMU chip restarted by itself", "host": "the board had to reset it",
                 "unknown": "it had to be set up again, so it may have restarted", "none": "not reset"}
 
@@ -1041,12 +1041,18 @@ class App:
                 continue
             if not e["kind"].startswith("imu_"):
                 continue
-            d = per.setdefault(e["target"], {"i2c": 0, "silent": 0, "selfreset": 0, "other": 0, "kept": 0, "restarted": 0})
+            d = per.setdefault(e["target"], {"i2c": 0, "silent": 0, "selfreset": 0, "other": 0, "kept": 0, "restarted": 0,
+                                             "said_power_on": 0, "said_other": 0})
             if e["kind"] == "imu_lost":
                 d[e["cause"] if e["cause"] in d else "other"] += 1
             elif e["kind"] == "imu_back":
                 d["kept"] += 1
-            else:
+            elif e["kind"] == "imu_cause":
+                # the IMU's own answer to "why did you start" (2.7), one per restart: not a second restart. Until
+                # 2026-12-14 it fell into "restarted" and the card counted every restart twice (and six more at
+                # each Teensy start). Power-on (1) = its supply fell below the POR threshold; 2 / 3 / 5 = it did not.
+                d["said_power_on" if e["cause"] == "power_on" else "said_other"] += 1
+            elif e["kind"] == "imu_restart":
                 d["restarted"] += 1
         return {"since": self.restart_since, "per": per, "boots": boots, "boot_cause": self._srsr_text(),
                 "events": list(self.restart_log)[-40:], "fw_reports": self.info.get("resume") == "1",
