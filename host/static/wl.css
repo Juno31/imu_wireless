@@ -92,6 +92,25 @@ h2 .subn { margin-right: 4px; }
 .pp-row:hover td { background: var(--surface-2); }
 .pp-row.on td { background: color-mix(in srgb, var(--accent-soft) 60%, transparent); }
 .pp-row .pill { margin-left: 6px; }
+.pp-act { text-align: right; }
+.pp-act .btn + .btn { margin-left: 6px; }
+.pp-del:hover { color: var(--bad); border-color: var(--bad); }
+/* step 2 delete popup (app.js askDelete) */
+.pp-del-dialog { width: min(560px, 94vw); padding: 18px 20px; border: 1px solid var(--border-strong); border-radius: 14px;
+  background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+.pp-del-dialog::backdrop { background: rgba(0, 0, 0, .45); }
+.pp-del-dialog h2 { margin: 0 0 10px; font-size: 16px; }
+.pp-del-counts { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 8px; }
+.pp-del-counts td { padding: 3px 6px; border-top: 1px solid var(--border); }
+.pp-del-counts td:last-child { text-align: right; }
+.pp-del-days { margin: 6px 0 10px; }
+.pp-del-dialog #ppDelType { display: grid; gap: 6px; margin: 8px 0; }
+.pp-del-dialog .pp-del-keep { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; font-size: 13px; }
+.pp-del-dialog .pp-del-keep label { display: inline; margin: 0; }
+.pp-del-dialog .pp-del-keep input { width: auto; margin-top: 2px; flex: none; }
+.pp-del-dialog .pp-del-keep.hidden, .pp-del-dialog #ppDelType.hidden { display: none; }
+.pp-del-go { background: var(--bad); border-color: var(--bad); color: #fff; }
+.pp-del-go:disabled { opacity: .45; }
 .pp-recs td { background: var(--surface-2); white-space: normal; }
 .pp-rec { display: inline-flex; gap: 6px; margin: 2px 10px 2px 0; padding: 3px 8px; border: 1px solid var(--border); border-radius: 7px; font-size: 12px; color: inherit; text-decoration: none; }
 .pp-rec:hover { border-color: var(--accent); color: var(--accent); }
@@ -195,3 +214,5 @@ body:not([data-route="record"]) .shell > .layout { grid-column: 1; }
 .cc-camrow { display: flex; gap: 6px; }
 .cc-camrow .btn { flex: 1; }
 .cc-cam .cc-lensst { margin: 0; min-height: 3em; }   /* same tile height whatever the status says (no layout shift) */
+.pp-del-dialog .applyrow { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
+.pp-del-dialog .applyrow .spacer { flex: 1; }

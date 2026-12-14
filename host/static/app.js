@@ -146,8 +146,8 @@
   // ---------------- date / subject / task ----------------
   const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
   $("date").value = LS.get("date", today());
-  $("subject").value = LS.get("subject", "sub01");
-  const who = () => ({ date: $("date").value || today(), subject: ($("subject").value || "").trim() || "sub01" });
+  $("subject").value = LS.get("subject", "S999");          // S999 = the lab's test subject until one is chosen
+  const who = () => ({ date: $("date").value || today(), subject: ($("subject").value || "").trim() || "S999" });
   const dateId = (d) => d.replace(/-/g, "").slice(2);
   let TASKS = [];
   function taskKey() { return $("taskSel").value || "task"; }
@@ -272,7 +272,8 @@
   }
   // Session and participant are one record (data/<date>/<subject>/session_record.json), saved by the one Save button.
   async function saveRecord() {
-    if (cleanId($("pi_subject").value) !== who().subject && !(await applySubjectField())) return;
+    if (normId($("pi_subject").value) !== who().subject && !(await applySubjectField())) return;
+    if (!idOk(who().subject)) { toast(`Subject ID "${who().subject}": use S and three digits, e.g. ${(PP && PP.next_id) || "S021"}`, true); return; }
     const w = who(), p = read(PART);
     const session = { ...(REC.session || {}), date: w.date, subject: w.subject };
     const participant = { ...(REC.participant || {}), ...p, bmi: bmiOf(p.height_cm, p.weight_kg), trial_notes: $("notes").value, subject: w.subject };
@@ -289,11 +290,25 @@
   $("pi_subject").addEventListener("input", () => {
     const el = $("pi_subject"), c = cleanId(el.value);
     if (c !== el.value) { const p = el.selectionStart - (el.value.length - c.length); el.value = c; el.setSelectionRange(p, p); }
-    $("piIdHint").textContent = c ? `Folder: data/${dateId(who().date)}/${c}/` : "Subject ID is needed: it names the recordings' folder.";
+    const n = normId(c);
+    $("piIdHint").textContent = !c ? "Subject ID is needed: it names the recordings' folder." :
+      idOk(n) ? `Folder: data/${dateId(who().date)}/${n}/` : `Subject ID: S and three digits, e.g. ${(PP && PP.next_id) || "S021"}`;
   });
+  // Subject IDs are S + three digits (user, 2026-12-14): "s21" or "21" becomes S021. An ID of another form is
+  // accepted only for a participant that already has it (older IDs such as MAGTEST); the server checks the same.
+  const SUBJ_RE = /^S\d{3}$/;
+  const normId = (t) => { const m = /^[sS]?0*(\d{1,3})$/.exec((t || "").trim()); return m ? "S" + m[1].padStart(3, "0") : cleanId(t); };
+  const idOk = (id) => SUBJ_RE.test(id) || !!(PP && PP.items.some((p) => p.subject === id));
   async function applySubjectField() {
-    const id = cleanId($("pi_subject").value);
+    const id = normId($("pi_subject").value);
     if (!id) { $("pi_subject").value = who().subject; return false; }
+    if (!idOk(id)) {
+      toast(`Subject ID "${id}": use S and three digits, e.g. ${(PP && PP.next_id) || "S021"}`, true);
+      $("pi_subject").value = who().subject;
+      $("piIdHint").textContent = `data/${dateId(who().date)}/${who().subject}/`;
+      return false;
+    }
+    $("pi_subject").value = id;
     if (id === who().subject) return true;
     if (S && S.rec) { toast("Stop the recording first", true); $("pi_subject").value = who().subject; return false; }
     const typed = { ...read(PART), notes: $("notes").value };
@@ -349,7 +364,8 @@
         `<td class="pp-name">${esc(p.name || "")}</td><td>${num(p.age)}</td><td>${esc(p.sex || "—")}</td><td>${num(p.height_cm, 1)}</td><td>${num(p.weight_kg, 1)}</td>` +
         `<td>${esc(p.group || "—")}</td><td class="mono">${esc(p.last_seen || "—")}</td>` +
         `<td><button class="btn small ghost pp-tg" type="button" title="Show the recordings">${p.recordings} <i class="ic ic-${open ? "chev-up" : "chev-down"}" aria-hidden="true"></i></button></td>` +
-        `<td>${on ? "" : '<button class="btn small pp-sel" type="button">Select</button>'}</td></tr>` + recs;
+        `<td class="pp-act">${on ? "" : '<button class="btn small pp-sel" type="button">Select</button>'}` +
+        `<button class="btn small ghost pp-del" type="button" title="Delete ${esc(p.subject)}: shows what exists first; folders are moved to data/_deleted/">Delete</button></td></tr>` + recs;
     }).join("");
     $("ppList").innerHTML = `<table class="pp-table"><thead><tr><th>Subject ID</th><th>Name</th><th>Age</th><th>Sex</th><th>Height cm</th><th>Weight kg</th>` +
       `<th>Group</th><th>Last session</th><th>Recordings</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
@@ -358,10 +374,11 @@
       tr.querySelector(".pp-tg").onclick = (e) => { e.stopPropagation(); ppOpen = ppOpen === id ? null : id; renderParticipants(); };
       const sel = tr.querySelector(".pp-sel");
       if (sel) sel.onclick = (e) => { e.stopPropagation(); setSubject(id); toast(`${id} selected: recordings go to data/${dateId(who().date)}/${id}/`); };
+      tr.querySelector(".pp-del").onclick = (e) => { e.stopPropagation(); askDelete(id); };
       tr.ondblclick = () => setSubject(id);
     }
     $("ppFoot").textContent = `Select a participant to record them: it sets the Subject ID and fills the form below. ` +
-      `Next free ID: ${PP.next_id} · ${PP.file}`;
+      `Next free ID: ${PP.next_id || "none below S900"} · ${PP.file}`;
   }
   const taskName = (k) => (k === "jigcal" ? "Six-face jig calibration" : k === "static" ? "Static (quiet standing)" : k === "calstill" ? "Calibration · still hold" : k === "calbend" ? "Calibration · forward bend" : k === "calrezero" ? "Calibration · heading re-zero" : k === "camcal" ? "Camera calibration" : (TASKS.find((t) => t.key === k) || {}).name || k);
   $("ppSearch").addEventListener("input", renderParticipants);
@@ -370,9 +387,58 @@
   $("btnPpNew").onclick = async () => {
     await loadParticipants();
     if (!PP) return;
+    if (!PP.next_id) { toast("No free Subject ID below S900 (S900–S999 are kept for tests)", true); return; }
     setSubject(PP.next_id);
     toast(`New participant ${PP.next_id}: fill the form and press Save`);
     setTimeout(() => $("pi_name").focus(), 300);
+  };
+
+  // Delete a participant (user, 2026-12-14). The popup first shows what exists for the Subject ID (recordings per
+  // kind, session days, files, size). Nothing is erased: the server moves data/<date>/<subject>/ to
+  // data/_deleted/<time>_<subject>/ and takes the row out of participants.xlsx. With recordings, the ID must be typed.
+  let DEL = null;
+  const mb = (b) => (b >= 1e9 ? (b / 1e9).toFixed(2) + " GB" : b >= 1e6 ? (b / 1e6).toFixed(1) + " MB" : Math.round(b / 1e3) + " kB");
+  async function askDelete(id) {
+    if (S && S.rec) { toast("Stop the recording first", true); return; }
+    const j = await tryApi(`/api/participant_data?subject=${encodeURIComponent(id)}`);
+    if (!j) return;
+    DEL = j;
+    const p = ppRow(id) || {}, dlg = $("ppDel");
+    $("ppDelTitle").textContent = `Delete participant ${id}${p.name ? " · " + p.name : ""}?`;
+    const rows = [["Recordings", j.recordings], ["· task trials", j.tasks], ["· sensor calibration (still hold, bend, static)", j.calibration],
+      ["· camera / jig calibration", j.shared], ["MVC / RVC repetitions", j.mvc], ["Session days", j.days.length],
+      ["Files", j.files], ["Size", mb(j.bytes)], ["Row in participants.xlsx", j.in_sheet ? "yes" : "no"]];
+    $("ppDelCounts").innerHTML = rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="mono">${esc(String(v))}</td></tr>`).join("");
+    $("ppDelDays").innerHTML = j.days.length ? j.days.map((d) => `<span class="pp-rec"><span class="mono">data/${esc(d.rel)}/</span> ${d.recordings} rec · ${mb(d.bytes)}</span>`).join("")
+      : '<span class="hint">No folders in the data folder.</span>';
+    $("ppDelShared").classList.toggle("hidden", !j.shared);
+    $("ppDelKeep").checked = true;
+    $("ppDelSharedTxt").textContent = j.shared ? `Keep the ${j.shared} camera / jig calibration recording${j.shared > 1 ? "s" : ""} in place: other participants' recordings use them.` : "";
+    const typed = j.recordings > 0 || j.mvc > 0;
+    $("ppDelType").classList.toggle("hidden", !typed);
+    $("ppDelConfirm").value = "";
+    $("ppDelConfirm").placeholder = `type ${id}`;
+    $("ppDelTypeTxt").textContent = `This participant has data. Type ${id} to confirm.`;
+    $("ppDelWhere").textContent = `Nothing is erased: the folders are moved to data/${j.trash}/<time>_${id}/ and the row leaves participants.xlsx. To undo, move the folders back and press Save in step 2.`;
+    $("ppDelGo").disabled = typed;
+    dlg.showModal();
+    if (typed) setTimeout(() => $("ppDelConfirm").focus(), 50);
+  }
+  $("ppDelConfirm").addEventListener("input", () => { $("ppDelGo").disabled = DEL && $("ppDelConfirm").value.trim() !== DEL.subject; });
+  $("ppDelCancel").onclick = () => $("ppDel").close();
+  $("ppDelGo").onclick = async () => {
+    if (!DEL) return;
+    const id = DEL.subject;
+    $("ppDelGo").disabled = true;
+    const j = await tryApi("/api/participant_delete", { subject: id, confirm: id, keep_shared: $("ppDelKeep").checked });
+    $("ppDelGo").disabled = false;
+    if (!j) return;
+    $("ppDel").close();
+    toast(`${id} deleted · ${j.moved} folder${j.moved === 1 ? "" : "s"} moved to data/${j.trash}/` + (j.kept ? ` · ${j.kept} calibration recording${j.kept > 1 ? "s" : ""} kept` : ""));
+    if (ppOpen === id) ppOpen = null;
+    await loadParticipants();
+    if (who().subject === id && PP) setSubject(PP.next_id || "S999");
+    else loadFiles();
   };
 
   // ---------------- 1 · connect ----------------

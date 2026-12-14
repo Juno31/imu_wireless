@@ -322,8 +322,8 @@
         <input id="subject" type="hidden">
         <div class="recfields">
           <label>Test date<input id="date" type="date" title="Folder for the day"></label>
-          <label>Subject ID<input id="pi_subject" placeholder="sub01" autocomplete="off" spellcheck="false"
-            title="Folder name of this participant's recordings (letters, digits, _ and -)"></label>
+          <label>Subject ID<input id="pi_subject" placeholder="S021" autocomplete="off" spellcheck="false"
+            title="S and three digits (e.g. S021; S900–S999 for tests). Names the folder of this participant's recordings. + New participant gives the next free ID."></label>
           <label>Name<input id="pi_name" placeholder="optional" autocomplete="off"
             title="Kept in session_record.json and participants.xlsx; file and folder names use the Subject ID only"></label>
           <label>Group<input id="pi_group" placeholder="e.g. healthy, LBP" autocomplete="off" list="piGroups"></label>
@@ -832,6 +832,18 @@
   </section>
 </template>
 
+<!-- Step 2 · delete a participant: what exists first, folders moved to data/_deleted/ (app.js askDelete) -->
+<dialog class="pp-del-dialog" id="ppDel" aria-labelledby="ppDelTitle">
+  <h2 id="ppDelTitle">Delete participant?</h2>
+  <table class="pp-del-counts"><tbody id="ppDelCounts"></tbody></table>
+  <div class="pp-del-days" id="ppDelDays"></div>
+  <div class="pp-del-keep hidden" id="ppDelShared"><input type="checkbox" id="ppDelKeep" checked><label for="ppDelKeep" id="ppDelSharedTxt"></label></div>
+  <p class="cap" id="ppDelWhere"></p>
+  <label class="hidden" id="ppDelType"><span id="ppDelTypeTxt"></span><input id="ppDelConfirm" class="mono" autocomplete="off" spellcheck="false"></label>
+  <div class="applyrow"><span class="spacer"></span>
+    <button class="btn ghost" id="ppDelCancel" type="button">Cancel</button>
+    <button class="btn pp-del-go" id="ppDelGo" type="button">Delete</button></div>
+</dialog>
 <!-- Hardware diagnose over the Teensy's USB cable (hwdiag.js, host/hwdiag.py): five pages in one dialog of fixed size -->
 <dialog class="hd-dialog" id="hwDiag" aria-labelledby="hdTitle">
   <div class="hd-head"><h2 id="hdTitle">Hardware diagnose · Teensy on USB</h2><span class="spacer"></span>
