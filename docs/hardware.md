@@ -95,9 +95,22 @@ How the Teensy firmware runs the IMUs (`bno085.cpp`, `pca9546a.h`):
     saved and no still hold since, `calibrated`, `recording`). Radio link lost / back rows timestamp a body-module
     power loss. A log with the old columns is kept as `imu_restart_log_until_<time>.csv`.
   - `python tools/restart_report.py [--day 2026-12-08] [--list] [--csv out.csv]` groups the rows into incidents and
-    names each one: `teensy_power`, `bus_power` (2+ IMUs of a bus restarted by themselves = their shared power / GND
-    path), `imu_power`, `mux_unreachable`, `imu_unreachable`, `data_contact` (heading kept: SDA / SCL), `supply_dip`,
-    with counts per calibration phase and per IMU.
+    names each one: `teensy_power`, `bus_power` (2+ IMUs of a bus restarted by themselves and at least one said
+    power-on, or none answered = their shared power / GND path), `imu_power`, `bus_selfreset` / `imu_selfreset` (they
+    restarted by themselves but every answer was internal / watchdog / other: the supply did not fall below the
+    BNO085's power-on threshold, 0.99 V falling on VDDIO, data sheet 1000-3927 rev 1.3, 6.4 Figure 6-3),
+    `mux_unreachable`, `imu_unreachable`, `data_contact` (heading kept: SDA / SCL), `supply_dip`, with counts per
+    calibration phase and per IMU.
+  - **What the IMUs answered (juno, 2026-12-11 17:28 to 2026-12-14 17:16 KST, firmware 2.8):** 258 answers, 252
+    internal, 3 watchdog, 3 other, **no power-on reset**. On 2026-12-14 (12:17 to 17:16) 60 headings were lost, 58 by
+    the IMU itself (the board sent no reset); 57 of them began as a loss on I2C errors, and the IMU was back with its
+    start-up message after a median 0.51 s (46 under 0.7 s). 22 fell between jig alignment and still hold, 21 after calibration, 14 before the
+    jig, 3 in recordings; T7 20, T12 13, T1 11, L3 7, L5 6, S2 3; bus A's SDA was found held low twice. So these
+    restarts are not full supply dropouts, as was assumed until then. Which of the two remaining causes it is, a
+    disturbance on SDA / SCL that the BNO085 answers with an internal reset or a short partial dip of its supply, the
+    log cannot tell; the optional supply wires (pins 14 / 15, `@vdip`) and the *I2C clock while streaming* test
+    (repeat the same handling at 200 or 100 kHz) separate them. Until that date the GUI card also counted every
+    restart twice (the answer row was counted as a second restart).
 - **I2C clock test:** `#S1` / `#S2` / `#S4` (GUI: *I2C clock while streaming* in the IMU restarts card) set the
   streaming clock to 100 / 200 / 400 kHz until the next power-up. A test for the wiring, not a setting to record
   with: at 100 kHz the six IMUs no longer fit the 10 ms frame (see *I2C budget*).
