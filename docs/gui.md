@@ -582,7 +582,11 @@ range, a router restart.
   once per new reason; a camera that "does not see the network" is tried again after 5 min (lab choice), not every
   minute. A camera that does not answer at its saved address is first looked up by its MAC in this PC's neighbour
   table (`arp -a`; on the Windows hotspot every client is listed), so a new address from the hotspot is found
-  without Bluetooth (seen 2026-12-11: two cameras rejoined JUNO31 at new addresses while Bluetooth to them failed). Tested on the simulator (`tests/test_gopro_hotspot.py`); not yet on the real cameras and
+  without Bluetooth (seen 2026-12-11: two cameras rejoined JUNO31 at new addresses while Bluetooth to them failed).
+  A camera that already knows the network is first asked to join with its own saved entry; when that ends in "could
+  not associate with the access point" or "wrong WiFi password", the GUI asks once more with the saved key, which
+  replaces the camera's entry (seen 2026-12-14 on the lab laptop: all three cameras failed with their saved entry for
+  JUNO31 for 15 min, each associating for about 1 s, and one joined at once when given the key again). Tested on the simulator (`tests/test_gopro_hotspot.py`); not yet on the real cameras and
   the lab laptop's hotspot.
 - **5 GHz:** the IMU link (ESP32 WiFi / ESP-NOW) uses 2.4 GHz, so use a network on 5 GHz for the cameras where
   possible (a hotspot set to 2.4 GHz so the bridge can join it puts both on one band; not measured). The

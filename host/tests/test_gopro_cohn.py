@@ -5,6 +5,10 @@ API, with simulated cameras (sim_gopro.py, HTTPS). Pass criteria, written before
       certificate answer equal the tutorial's byte examples; the setup sequence against a simulated camera ends with
       certificate, credentials and address, joins a new network with RequestConnectNew (password, bypass_eula_check)
       and a known one with RequestConnect, and fails with a readable text on a wrong password / an unseen network
+  C1b a known network whose saved entry no longer works on the camera (RequestConnect ends in "could not associate"
+      or "wrong password"; seen on the lab PC 2026-12-14 with all three cameras on the laptop hotspot, while
+      RequestConnectNew with the same password joined at once) is joined again with RequestConnectNew when a
+      password is known; without a password the first error is kept
   C2  HTTPS: a COHN camera is reached only with the camera's root certificate and its Basic credentials; wrong
       credentials (HTTP 401) or another certificate leave it offline with the reason; nothing is sent unencrypted
   C3  a recording over WiFi meets V1 to V3 of test_gopro.py (order, events.csv rows, byte-for-byte copy), and
@@ -47,7 +51,7 @@ class BleCamera:
     """The camera's side of the Bluetooth talk, enough for gopro_cohn.Session: it answers on the characteristic
     that belongs to the request and notifies the scan / connection / COHN states as the specification describes."""
 
-    def __init__(self, networks=None, wifi_password="secret", provisioned=False, on=None):
+    def __init__(self, networks=None, wifi_password="secret", provisioned=False, on=None, known_fails=None):
         self.networks = networks if networks is not None else [("LabCams", 5180, 0x01), ("HY-WiFi", 2437, 0x01)]
         self.wifi_password = wifi_password
         self.provisioned = provisioned
@@ -57,6 +61,7 @@ class BleCamera:
         self.got = []                              # (feature, action, fields) of every request
         self.clock = None
         self.enabled = 1
+        self.known_fails = known_fails             # provisioning state RequestConnect ends in (stale saved entry)
 
     # io interface of Session
     async def write(self, uuid, packet):
@@ -106,6 +111,8 @@ class BleCamera:
             self.say(gc.NET_RSP, 0x02, 0x0C, [(1, 2)])
             if a == 0x05 and d[2][0].decode() != self.wifi_password:
                 self.say(gc.NET_RSP, 0x02, 0x0C, [(1, 8)])
+            elif a == 0x04 and self.known_fails:
+                self.say(gc.NET_RSP, 0x02, 0x0C, [(1, self.known_fails)])
             else:
                 self.on = ssid
                 self.say(gc.NET_RSP, 0x02, 0x0C, [(1, 5 if a == 0x05 else 6)])
@@ -201,6 +208,23 @@ class C1_BluetoothBytes(unittest.TestCase):
         run(gc.Session(cam2).provision("LabCams", "", renew=True))
         acts = cam2.actions()
         self.assertLess(acts.index((0xF1, 0x66)), acts.index((0xF1, 0x67)))
+
+    def test_stale_known_network_joins_again_with_the_password(self):
+        for state in (7, 8):
+            cam = BleCamera(networks=[("JUNO31", 5220, 0x27)], wifi_password="hotspot-key", known_fails=state)
+            said = []
+            r = run(gc.Session(cam, log=said.append).provision("JUNO31", "hotspot-key"))
+            acts = [x for x in cam.actions() if x[0] == 0x02 and x[1] in (0x04, 0x05)]
+            self.assertEqual(acts, [(0x02, 0x04), (0x02, 0x05)])          # known first, then new with the password
+            self.assertEqual(r["ssid"], "JUNO31")
+            self.assertTrue(any("again with the password" in t for t in said), said)
+        cam = BleCamera(networks=[("JUNO31", 5220, 0x03)], known_fails=7)
+        with self.assertRaisesRegex(RuntimeError, "could not associate"):          # no password: nothing to retry with
+            run(gc.Session(cam).provision("JUNO31", ""))
+        self.assertNotIn((0x02, 0x05), cam.actions())
+        cam = BleCamera(networks=[("JUNO31", 5220, 0x03)], wifi_password="right", known_fails=7)
+        with self.assertRaisesRegex(RuntimeError, "wrong WiFi password"):          # the retry's own error is shown
+            run(gc.Session(cam).provision("JUNO31", "wrong"))
 
     def test_one_name_on_both_bands(self):
         cam = BleCamera(networks=[("Lab", 2427, 0x01), ("Lab", 5745, 0x01)])

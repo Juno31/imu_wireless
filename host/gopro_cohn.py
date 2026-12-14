@@ -9,7 +9,8 @@ all of it over BLE, so a camera needs no cable at any point:
     1. connect and pair                       (first time: camera in pairing mode, Connections > Connect Device > Quik App)
     2. set the camera clock with the time zone (the camera makes the certificate with its own clock)
     3. ask the COHN status; a camera that is already on the wanted network keeps its certificate (step 6)
-    4. scan for access points, connect to the wanted one (RequestConnectNew, or RequestConnect when the camera knows it)
+    4. scan for access points, connect to the wanted one (RequestConnectNew, or RequestConnect when the camera knows it; a known
+       entry that fails is replaced with RequestConnectNew)
     5. create the certificate when the camera has none
     6. read the certificate, wait for the status "network connected" with the IP address and the credentials
 
@@ -226,6 +227,12 @@ def connect_new_request(ssid, password):
 
 
 # ---------------- the session with one camera ----------------
+class _JoinFailed(RuntimeError):
+    def __init__(self, state, text):
+        super().__init__(text)
+        self.state = state
+
+
 class Session:
     """The setup talk with one camera. `io` has write(uuid, packet) and next(timeout) -> (uuid, message), so the
     sequence can be run against a simulated camera too (tests)."""
@@ -312,6 +319,21 @@ class Session:
         known = bool(ap["flags"] & SCAN_FLAG_CONFIGURED)
         self.log(f"joining '{ssid}' ({' / '.join(map(str, ap['mhz_all']))} MHz"
                  + (", known to the camera)" if known else ")"))
+        try:
+            await self._connect(ssid, password, known)
+        except _JoinFailed as e:
+            # 2026-12-14, lab PC: all three cameras knew 'JUNO31' (the laptop's mobile hotspot); RequestConnect with the
+            # saved entry associated for about 1 s (Windows WLAN log) and ended in state 7 at every try for 15 min,
+            # while RequestConnectNew with the same password joined at once. So a saved entry that fails is replaced.
+            if not (known and password and e.state in (7, 8)):
+                raise
+            self.log(f"the camera's saved entry for '{ssid}' failed ({PROVISIONING.get(e.state, e.state)}): "
+                     "joining again with the password")
+            await self._connect(ssid, password, False)
+        return ap
+
+    async def _connect(self, ssid, password, known):
+        """RequestConnect (known network) or RequestConnectNew; returns when connected, raises _JoinFailed."""
         await self._send(NET, request(F_NET, A_CONNECT, [(1, ssid)]) if known else connect_new_request(ssid, password))
         timeout = 40.0
         while True:
@@ -325,9 +347,9 @@ class Session:
             else:
                 state = _first(d, 1, 0)
             if state in PROV_OK:
-                return ap
+                return
             if state not in (PROV_STARTED, 0, 1):
-                raise RuntimeError(f"the camera could not join '{ssid}': {PROVISIONING.get(state, state)}")
+                raise _JoinFailed(state, f"the camera could not join '{ssid}': {PROVISIONING.get(state, state)}")
 
     async def certificate(self):
         await self._send(QRY, request(F_QRY, A_GET_CERT))
