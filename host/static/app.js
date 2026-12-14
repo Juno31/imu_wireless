@@ -2576,8 +2576,20 @@
 
   // ---------------- spine panel (left, wide screens, Task recording only) ----------------
   const mq = matchMedia("(min-width: 1280px)"), fr = $("spineFrame");   // = the three-column Task recording layout (app.css)
+  // Show / hide the spine panel (2026-12-14, user: "enable to turn off spine view"). A display choice of this browser,
+  // so localStorage, not the server's settings; off unloads the 3D page as well (spineApply).
+  const spineShown = () => { try { return localStorage.getItem("showSpinePanel") !== "false"; } catch { return true; } };
+  function spineVis() {
+    const on = spineShown();
+    $("optSpinePanel").checked = on;
+    if (document.body.classList.contains("spine-off") === on) {
+      document.body.classList.toggle("spine-off", !on);
+      setTimeout(() => window.dispatchEvent(new Event("resize")), 0);   // IMU / EMG canvases follow the new column widths
+    }
+    spineApply();
+  }
   function spineApply() {
-    const want = mq.matches && ROUTE === "record" && !imuOff();
+    const want = mq.matches && ROUTE === "record" && !imuOff() && spineShown();
     if (want && fr.dataset.on !== "1") { fr.dataset.on = "1"; fr.src = "/spine?embed=1"; }
     else if (!want && fr.dataset.on === "1") { fr.dataset.on = "0"; fr.src = "about:blank"; }
   }
@@ -2597,6 +2609,11 @@
   $("spTrail").onchange = () => { put("showTrail", $("spTrail").checked); send({ trail: $("spTrail").checked }); };
   $("spAxes").onchange = () => { put("showAxes", $("spAxes").checked); send({ axes: $("spAxes").checked }); };
   fr.addEventListener("load", () => send({ view: opt("spineView", "iso") }));
+  const setSpineShown = (on) => { put("showSpinePanel", on); spineVis(); };
+  $("optSpinePanel").onchange = () => setSpineShown($("optSpinePanel").checked);
+  $("btnSpineHide").onclick = () => { setSpineShown(false); toast("Spine view hidden. Settings → IMU recording → Show the spine view brings it back."); };
+  window.addEventListener("storage", (e) => { if (e.key === "showSpinePanel") spineVis(); });   // the Settings frame of another page
+  spineVis();
 
   // ---------------- keys ----------------
   document.addEventListener("keydown", (e) => {

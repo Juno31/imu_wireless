@@ -999,10 +999,12 @@ body[data-route="record"] .recmain .tpick svg { width: 28px; height: 28px; }
   /* column 1: saved recordings under the trial setup, event log under them */
   body[data-route="record"] .rec-log { grid-column: 1; grid-row: 3; min-width: 0; }
   body[data-route="record"] .rec-log .log { height: 150px; }
-  /* Record IMU off (no spine panel): saved recordings and the event log go back to column 3 */
-  body.imu-off[data-route="record"] .rec-left { grid-row: 1 / 4; }
-  body.imu-off[data-route="record"] .files, body.imu-off[data-route="record"] .files.card { grid-column: 3; grid-row: 1 / 3; }
-  body.imu-off[data-route="record"] .rec-log { grid-column: 3; grid-row: 3; }
+  /* Record IMU off, or the spine view switched off (no spine panel): saved recordings and the event log go back to column 3 */
+  body.imu-off[data-route="record"] .shell, body.spine-off[data-route="record"] .shell {
+    grid-template-columns: minmax(310px, .745fr) minmax(0, 2fr) minmax(270px, .72fr); }   /* the widths from before the spine moved */
+  body.imu-off[data-route="record"] .rec-left, body.spine-off[data-route="record"] .rec-left { grid-row: 1 / 4; }
+  body.imu-off[data-route="record"] .files, body.imu-off[data-route="record"] .files.card, body.spine-off[data-route="record"] .files, body.spine-off[data-route="record"] .files.card { grid-column: 3; grid-row: 1 / 3; }
+  body.imu-off[data-route="record"] .rec-log, body.spine-off[data-route="record"] .rec-log { grid-column: 3; grid-row: 3; }
 }
 @media (min-width: 1280px) and (min-height: 960px) {
   /* One grid for all three columns (2026-12-04, user: "align component height like grid"; spine moved 2026-12-14):
@@ -1021,7 +1023,7 @@ body[data-route="record"] .recmain .tpick svg { width: 28px; height: 28px; }
   body.imu-off[data-route="record"] .rec-mid .slot[data-slot="emg"] { grid-row: 1 / 4; }   /* IMU off in Settings: EMG takes the column */
   body[data-route="record"] .spinepanel { grid-row: 1 / 4; }
   body[data-route="record"] .files, body[data-route="record"] .files.card { grid-row: 2; contain: size; }
-  body.imu-off[data-route="record"] .files, body.imu-off[data-route="record"] .files.card { grid-row: 1 / 3; }
+  body.imu-off[data-route="record"] .files, body.imu-off[data-route="record"] .files.card, body.spine-off[data-route="record"] .files, body.spine-off[data-route="record"] .files.card { grid-row: 1 / 3; }
   body[data-route="record"] .rec-log { min-height: 0; }
   body[data-route="record"] .rec-log .log { height: clamp(110px, 13vh, 190px); }   /* the rest of column 1 goes to the recordings list */
   body[data-route="record"] .rec-log #foldLog.open { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
@@ -1062,6 +1064,8 @@ body[data-route="record"] .recmain .tpick svg { width: 28px; height: 28px; }
 /* Record IMU off (Settings > IMU recording; app.js sets body.imu-off): parts that only serve the IMU set are hidden,
    notes for that mode are shown. The same idea as the EMG section, which is hidden while Record EMG is off. */
 body.imu-off .imu-only { display: none !important; }
+/* Settings > IMU recording > Show the spine view (2026-12-14, user: "enable to turn off spine view"); app.js sets body.spine-off */
+body.spine-off .spinepanel { display: none !important; }
 body:not(.imu-off) .imuoff-only { display: none !important; }
 body.imu-off .cxrow { grid-template-columns: minmax(0, 1fr); }
 .imuoff-note { margin-bottom: 14px; }
