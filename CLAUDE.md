@@ -23,10 +23,11 @@ prefix here.
   pins 16 / 17: T1 T7 T12; bus B = Wire, pins 19 / 18: L3 L5 S2) → Teensy 4.1 (SD card) → Serial2, 1 Mbaud → XIAO
   ESP32-S3 → WiFi (TCP 3333) or ESP-NOW → XIAO ESP32-C3 USB dongle → PC. Delsys Trigno base through the Trigno
   Control Utility (TCP 50040 commands, 50043 EMG, 50044 AUX). GoPro cameras on USB (Open GoPro HTTP).
-- **Second body module** (perfboard, 2026-12-15, Teensy serial 21155840): SparkFun TCA9548A muxes + SparkFun BNO086
-  (0x4B), bus A = Wire2 (24 / 25), bus B = Wire1 (16 / 17), no RST / power-switch wires. Same firmware build; the
-  wiring of each module is in `firmware/teensy_imu_wifi/board_profile.h`, picked by the Teensy's serial number
-  (`@info board=`). Never hard-code a pin in the sketch: put it in the profile.
+- **IMUs since 2026-12-15:** SparkFun BNO086 (0x4B) on the same Adafruit muxes; the firmware finds 0x4A or 0x4B.
+- **Second body module** (perfboard, Teensy serial 21155840): since firmware 2.11 the same pins as the first module,
+  through two Adafruit 5961 STEMMA QT breakouts, no RST / power-switch / supply-monitor wires. Same firmware build;
+  each module's wiring is in `firmware/teensy_imu_wifi/board_profile.h` (`first` / `perfboard`), picked by the Teensy's
+  serial number (`@info board=`). Never hard-code a pin in the sketch: put it in the profile.
 - **Firmware** (`firmware/`): `teensy_imu_wifi` (version in `FW_VERSION`), `esp32_wifi_bridge`,
   `esp32_espnow_dongle`. `espnow_link.h` / `espnow_radio.h` exist in both ESP32 sketches and must stay identical.
 - **Host** (`host/`): `server.py` (HTTP API, state, start / stop sequence), `link.py` (packet link),
