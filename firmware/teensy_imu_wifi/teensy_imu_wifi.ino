@@ -3,12 +3,17 @@
 //  Records every frame to the built-in SD card and streams it to the XIAO ESP32-S3 WiFi bridge (Serial2) and USB.
 //  Rewritten from scratch for the Adafruit parts (2026-11-28); the PC protocol is unchanged.
 //
+//  BOARDS (2.10): two modules run this sketch; board_profile.h holds what differs (I2C ports, optional wires) and
+//  picks it from the Teensy's serial number. The wiring below is the "adafruit" module. The "sparkfun" perfboard
+//  module: bus A = Wire2 (24 SCL2 / 25 SDA2), bus B = Wire1 (16 SCL1 / 17 SDA1), SparkFun TCA9548A muxes at 0x70,
+//  SparkFun BNO086 at 0x4B, no RST / power switch / supply monitor wires.
+//
 //  WIRING (pin-level drawing: hardware/wiring.html)
 //   Bus A = Wire1: pin 16 SCL1, pin 17 SDA1 -> Mux A (PCA9546A, 0x70) IN; ch0 T1, ch1 T7, ch2 T12 (ch3 free)
 //   Bus B = Wire : pin 19 SCL,  pin 18 SDA  -> Mux B (PCA9546A, 0x70) IN; ch0 L3, ch1 L5, ch2 S2 (ch3 free)
 //   STEMMA QT cables: red 3.3 V (Teensy 3V3), black GND. BNO085 at 0x4A (DI pad open). Mux A0-A2 open.
 //   pin 8 (TX2) -> XIAO D7 (RX) | pin 7 (RX2) <- XIAO D6 (TX) | VIN (5 V) -> XIAO 5V | GND -> XIAO GND
-//   RESET WIRES (set IMU_RST / MUX_RST / BUS_PWR below; -1 = not wired, everything else still works):
+//   RESET WIRES (set in board_profile.h: imuRst / muxRst / busPwr; -1 = not wired, everything else still works):
 //   - each BNO085 RST pad -> pins 2 3 4 (T1 T7 T12) and 5 6 9 (L3 L5 S2): hard reset of one IMU, even one that no
 //     longer answers on I2C. Used automatically on every retry.
 //   - each mux RST pad -> pin 20 (A) / 21 (B): all channels off, the mux's I2C state cleared.
@@ -105,6 +110,7 @@
 #include <Wire.h>
 #include <stdarg.h>
 #include "bno085.h"
+#include "board_profile.h"
 
 // ---------------- settings ----------------
 #ifndef FRAME_PERIOD_US
@@ -139,7 +145,7 @@
 #define USE_SD 0
 #endif
 #define FW_NAME "teensy_imu_wifi"
-#define FW_VERSION "2.8"
+#define FW_VERSION "2.10"
 #ifndef BUS_PWR_ON
 #define BUS_PWR_ON LOW               // gate level that switches the bus on (P-MOSFET: low)
 #endif
@@ -148,12 +154,6 @@
 #endif
 #ifndef AUTO_RESET
 #define AUTO_RESET 1
-#endif
-#ifndef VMON_A
-#define VMON_A 14                    // A0 <- mux A's 3.3 V pad (optional wire, 2.7; -1 = never read)
-#endif
-#ifndef VMON_B
-#define VMON_B 15                    // A1 <- mux B's 3.3 V pad
 #endif
 #ifndef VDIP_PCT
 #define VDIP_PCT 90                  // a dip = below this % of 3.3 V (lab choice, not a datasheet value)
@@ -166,17 +166,22 @@ const uint32_t FRAME_US = FRAME_PERIOD_US;
 const int LED_PIN = 13;
 // optional wires (-1 = not connected), in IMU order T1 T7 T12 L3 L5 S2
 const int8_t IMU_INT[6] = {-1, -1, -1, -1, -1, -1};
-const int8_t IMU_RST[6] = {2, 3, 4, 5, 6, 9};             // BNO085 RST pads
-const int8_t MUX_RST[2] = {20, 21};                       // Mux A, Mux B RST pads
-const int8_t BUS_PWR[2] = {22, 23};                       // power switch gate of bus A, bus B
-const uint8_t BUS_SDA[2] = {17, 18}, BUS_SCL[2] = {16, 19};
+// The wiring of this module (I2C ports and their pins, BNO085 RST pads, mux RST pads, bus power switch gates, supply
+// monitor pins; -1 = not wired) comes from its board profile (board_profile.h, 2.10), set in setup() by applyBoard().
+int8_t MUX_RST[2] = {-1, -1};                              // Mux A, Mux B RST pads
+int8_t BUS_PWR[2] = {-1, -1};                              // power switch gate of bus A, bus B
+uint8_t BUS_SDA[2] = {17, 18}, BUS_SCL[2] = {16, 19};
+int8_t VMON[2] = {-1, -1};                                 // A0 / A1 <- mux A's / B's 3.3 V pad (optional wire, 2.7)
+const BoardProfile* board = &BOARD_PROFILES[0];
+const char* boardBy = "unknown";
+uint32_t boardSn = 0;
 
 // ---------------- buses and IMUs ----------------
-I2cBus busA = {&Wire1, "A", {}, I2C_RUN_HZ, I2C_BOOT_HZ};
+I2cBus busA = {&Wire1, "A", {}, I2C_RUN_HZ, I2C_BOOT_HZ};   // port set by applyBoard()
 I2cBus busB = {&Wire, "B", {}, I2C_RUN_HZ, I2C_BOOT_HZ};
 Bno085 imus[] = {
-  {"T1", &busA, 0, IMU_INT[0], IMU_RST[0]}, {"T7", &busA, 1, IMU_INT[1], IMU_RST[1]}, {"T12", &busA, 2, IMU_INT[2], IMU_RST[2]},
-  {"L3", &busB, 0, IMU_INT[3], IMU_RST[3]}, {"L5", &busB, 1, IMU_INT[4], IMU_RST[4]}, {"S2", &busB, 2, IMU_INT[5], IMU_RST[5]},
+  {"T1", &busA, 0, IMU_INT[0]}, {"T7", &busA, 1, IMU_INT[1]}, {"T12", &busA, 2, IMU_INT[2]},
+  {"L3", &busB, 0, IMU_INT[3]}, {"L5", &busB, 1, IMU_INT[4]}, {"S2", &busB, 2, IMU_INT[5]},
 };
 const int NIMU = sizeof(imus) / sizeof(imus[0]);
 static_assert(NIMU <= 8, "ok/fresh bits are one byte");
@@ -327,7 +332,6 @@ void causeLine(Bno085& m) {
 }
 
 // ---------------- supply monitor (optional wires, 2.7) ----------------
-const int8_t VMON[2] = {VMON_A, VMON_B};
 struct VMon { bool wired = false, inDip = false; uint16_t minWin = 0xFFFF, dipMin = 0xFFFF; uint32_t dipStartMs = 0, dips = 0; };
 VMon vmon[2];
 uint8_t vmonNext = 0;
@@ -366,11 +370,12 @@ void printInfo() {
   // mag_us: interval of the rotation vector + magnetic field reports (0 = magnetometer comparison off, "#V")
   say("@info fw=%s ver=%s frame_us=%lu report_us=%lu extras_us=%lu npods=%d pods=%s sd=%d link_baud=%lu i2c=%lu extras=%d"
       " imu_rst=%s mux_rst=%d%d bus_pwr=%d%d auto_reset=%d boot_bus=%s fetch=1 srsr=%lX resume=%d mag_us=%lu diag=1"
-      " sd_ms=%lu,%lu,%lu,%lu sd_read=%d/%d", FW_NAME, FW_VERSION,
+      " sd_ms=%lu,%lu,%lu,%lu sd_read=%d/%d board=%s board_by=%s sn=%lu", FW_NAME, FW_VERSION,
       (unsigned long)FRAME_US, (unsigned long)Bno085::reportUs, (unsigned long)Bno085::extrasUs, NIMU, pl, USE_SD ? 1 : 0, (unsigned long)LINK_BAUD, (unsigned long)busA.runHz,
       Bno085::extras ? 1 : 0, rst, MUX_RST[0] >= 0, MUX_RST[1] >= 0, BUS_PWR[0] >= 0, BUS_PWR[1] >= 0, autoReset ? 1 : 0, bb,
       (unsigned long)resetCause, Bno085::resumeFirst ? 1 : 0, (unsigned long)Bno085::magUs,
-      (unsigned long)sdBootMs[0], (unsigned long)sdBootMs[1], (unsigned long)sdBootMs[2], (unsigned long)sdBootMs[3], repairRead, repairSeen);
+      (unsigned long)sdBootMs[0], (unsigned long)sdBootMs[1], (unsigned long)sdBootMs[2], (unsigned long)sdBootMs[3], repairRead, repairSeen,
+      board->name, boardBy, (unsigned long)boardSn);
 }
 
 void printStat(uint32_t winUs) {
@@ -867,8 +872,22 @@ void linkRx(uint8_t c) {
 }
 
 // ---------------- main ----------------
+// the module's wiring from its board profile (board_profile.h); before any pin or I2C port is touched
+void applyBoard() {
+  boardSn = teensySerial();
+  board = &pickBoard(boardSn, boardBy);
+  I2cBus* bs[2] = {&busA, &busB};
+  for (int k = 0; k < 2; k++) {
+    bs[k]->w = board->wire[k];
+    BUS_SDA[k] = board->sda[k]; BUS_SCL[k] = board->scl[k];
+    MUX_RST[k] = board->muxRst[k]; BUS_PWR[k] = board->busPwr[k]; VMON[k] = board->vmon[k];
+  }
+  for (int i = 0; i < NIMU; i++) imus[i].rstPin = board->imuRst[i];
+}
+
 void setup() {
   resetCause = SRC_SRSR; SRC_SRSR = resetCause;
+  applyBoard();
   Serial.begin(115200);
   Serial2.begin(LINK_BAUD); Serial2.addMemoryForWrite(linkTxMem, sizeof linkTxMem);
   pinMode(LED_PIN, OUTPUT);
@@ -895,8 +914,10 @@ void setup() {
     char why[40]; snprintf(why, sizeof why, "clocks:%u,%s", bootClk[k], bootRec[k] == 0 ? "sda-free" : bootRec[k] == 1 ? "sda-stuck" : "scl-stuck");
     resetSay("bus", BUSES[k]->name, bootRec[k] == 0 ? "recovered" : "stuck", "boot", why);
   }
-  say("# Teensy 4.1 IMU logger %s %s: %d x BNO085 on 2 x PCA9546A, %lu Hz frames", FW_NAME, FW_VERSION, NIMU,
+  say("# Teensy 4.1 IMU logger %s %s: %d x %s, %lu Hz frames", FW_NAME, FW_VERSION, NIMU, board->parts,
       (unsigned long)(1000000UL / FRAME_US));
+  say("# board %s (Teensy serial %lu, %s)", board->name, (unsigned long)boardSn,
+      !strcmp(boardBy, "serial") ? "found by serial number" : !strcmp(boardBy, "forced") ? "set by BOARD_PROFILE" : "serial number not in board_profile.h: adafruit wiring");
 #if USE_SD
   uint32_t t0 = millis(), t1 = t0, t2 = t0, t3 = t0;       // 2.8: how long each SD step takes at start (@info sd_ms=)
   sdOk = sd.begin(SdioConfig(FIFO_SDIO)); t1 = t2 = t3 = millis();

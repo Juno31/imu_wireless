@@ -212,6 +212,16 @@ bool Bno085::parse(uint32_t now) {
     i += rl;                                                   // another report kind: skip it
   }
   if (got) {
+    // firmware 2.9 (2026-12-15): learn this IMU's real quaternion interval, so the next look comes shortly before it.
+    // Empty header reads were about half the bus time (6 IMUs, 400 kHz, I2C budget in docs/hardware.md), and every
+    // transfer is exposed to a disturbed contact. Found at the very first look = maybe late: wait 5 % less next time.
+    if (phase == RUN && lastRepUs) {
+      uint32_t g = now - lastRepUs, est = gapEstUs ? gapEstUs : reportUs;
+      if (!emptySinceRep) est = est * 95 / 100;
+      else if (g < est * 3 / 2) est = (est * 7 + g) / 8;             // a missed report (double gap) does not count
+      gapEstUs = est < reportUs / 2 ? reportUs / 2 : est > reportUs * 2 ? reportUs * 2 : est;
+    } else gapEstUs = 0;
+    emptySinceRep = 0;
     lastRepUs = now; fresh = true;
     if (phase != RUN) {                                        // reports flow: it runs, whatever stage it was in
       phase = RUN; errRun = 0;
@@ -269,9 +279,10 @@ void Bno085::noData(uint32_t now) {
       break;
     case RUN: {
       if (now - lastRepUs > lostUs) { lost("silent", now); break; }
-      // after an accelerometer / gyroscope packet the next quaternion is still not due before 60 % of reportUs:
-      // wait for that instead of polling every 600 us (each empty poll is a header read on a blocking bus)
-      uint32_t due = lastRepUs + reportUs * 6 / 10;
+      // the next quaternion is not due before waitUs() (2.9: 85 % of its measured interval; 2.2-2.8: 60 % of
+      // reportUs): wait for that instead of polling every 600 us (each empty poll is a header read on a blocking bus)
+      emptySinceRep++;
+      uint32_t due = lastRepUs + waitUs();
       nextUs = (int32_t)(due - now) > 0 ? due : now + 600;   // else the report is due any moment
       break;
     }
@@ -396,7 +407,7 @@ bool Bno085::step(uint32_t now) {
       pending = 0; duds = 0; errRun = 0;
       gotAny = true; quietUs = now;
       bool rep = parse(now);
-      if (phase == RUN && rep) nextUs = lastRepUs + reportUs * 6 / 10;   // next report due in reportUs: look at 60 %
+      if (phase == RUN && rep) nextUs = lastRepUs + waitUs();          // next report: look shortly before it is due
       else nextUs = now + (phase == BOOT ? 500 : 300);                   // more may be queued
       return true;
     }

@@ -53,8 +53,18 @@ SD_MIN_MB = 500         # less free space than this on the SD card = warning (la
 WIGGLE_S = 30           # length of one wiggle window, s
 IDLE_END_S = 900        # the popup was left open and nothing pressed: close the run after this
 
-# Teensy pins of the two I2C buses (firmware teensy_imu_wifi.ino: bus A = Wire1, bus B = Wire)
-BUS_PINS = {"A": "pins 16 (SCL1) and 17 (SDA1), 3.3 V and GND", "B": "pins 19 (SCL) and 18 (SDA), 3.3 V and GND"}
+# Teensy pins of the two I2C buses per body module (firmware/teensy_imu_wifi/board_profile.h, firmware 2.10 reports
+# "board="; older firmware = the first, Adafruit module: bus A = Wire1, bus B = Wire)
+BOARD_BUS_PINS = {
+    "adafruit": {"A": "pins 16 (SCL1) and 17 (SDA1), 3.3 V and GND", "B": "pins 19 (SCL) and 18 (SDA), 3.3 V and GND"},
+    "sparkfun": {"A": "pins 24 (SCL2) and 25 (SDA2), 3.3 V and GND", "B": "pins 16 (SCL1) and 17 (SDA1), 3.3 V and GND"},
+}
+BUS_PINS = BOARD_BUS_PINS["adafruit"]
+
+
+def bus_pins(info, bus):
+    """The Teensy pins of bus A / B on the module the firmware reports (adafruit when it does not say)."""
+    return BOARD_BUS_PINS.get((info or {}).get("board"), BUS_PINS)[bus]
 # BNO085 reset cause, SH-2 Product ID Response (the firmware prints it as "@imuid .. cause=N", 2.7)
 CAUSES = {1: "power-on reset", 2: "internal reset (reset command)", 3: "watchdog", 4: "RST pin", 5: "other"}
 
@@ -494,7 +504,7 @@ class HwDiag:
             else:
                 items.append({"name": f"bus {bus} at power-up", "status": "fail", "text": f"SDA / SCL stuck low ({v})"})
                 adv.append(f"Bus {bus} was stuck low at power-up: a short between SDA / SCL and GND, or a device holding the "
-                           f"line ({BUS_PINS[bus]}).")
+                           f"line ({bus_pins(info, bus)}).")
         wires = (f"reset wires set in the firmware: IMU RST {info.get('imu_rst', '?')}, mux RST {info.get('mux_rst', '?')}, "
                  f"bus power switches {info.get('bus_pwr', '?')} (1 = set; whether the wire is really there is tested "
                  "only for the power switches)")
@@ -574,7 +584,7 @@ class HwDiag:
                               + (" (all its IMUs are excluded)" if unused else "")})
                 if not unused:
                     adv.append(f"Mux {bus} does not answer: the fault is between the Teensy and mux {bus}. Check the lead "
-                               f"and its plug at the mux IN socket, and the solder joints at Teensy {BUS_PINS[bus]}"
+                               f"and its plug at the mux IN socket, and the solder joints at Teensy {bus_pins(a.info, bus)}"
                                + (f", and power switch {bus}" if self._has_pwr(bus) else "") + ".")
                 for p in mine:
                     items.append({"name": p["name"], "status": "skip", "text": f"behind mux {bus}: not reachable"})
@@ -868,7 +878,7 @@ class HwDiag:
             elif head == "pod" and p and kv.get("state") == "ok" and "kept" in kv:
                 nomux, noimu = int(kv.get("nomux", 0) or 0), int(kv.get("noimu", 0) or 0)
                 if nomux or noimu:
-                    part = (f"Teensy -> mux {p['bus']} lead ({BUS_PINS[p['bus']]})" if nomux >= noimu
+                    part = (f"Teensy -> mux {p['bus']} lead ({bus_pins(self.app.info, p['bus'])})" if nomux >= noimu
                             else f"cable mux {p['bus']} ch{p['ch']} -> {name}")
                     why = (f"mux {p['bus']} did not answer {nomux}x" if nomux >= noimu else f"the mux answered, {name} did not {noimu}x")
                 else:
