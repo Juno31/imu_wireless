@@ -1582,9 +1582,27 @@
     }
     const t1 = L.t[L.t.length - 1], t0 = t1 - WIN;
     let i0 = 0; while (i0 < L.t.length && L.t[i0] < t0) i0++;
+    // Angles: roll and yaw jump between +180° and -180° when they cross the wrap, and the trace then ran from the top
+    // edge to the bottom (user, 2026-12-15, T12 card at roll ~172°). Draw each angle unwrapped instead: the latest
+    // sample keeps its value (it matches the number above the plot) and every earlier sample is moved by whole turns
+    // so it is within 180° of the sample after it. The scale then grows past ±180° where needed. Display only.
+    const ser = PLOT === "ang" ? [0, 1, 2].map((j) => {
+      const u = new Array(src.length).fill(null); let nx = null;
+      for (let i = src.length - 1; i >= i0; i--) {
+        const v = src[i] && src[i][j]; if (v == null) continue;
+        u[i] = nx == null ? v : nx + ((((v - nx) % 360) + 540) % 360 - 180); nx = u[i];
+      }
+      return u;
+    }) : null;
+    const val = (i, j) => (ser ? ser[j][i] : src[i] && src[i][j]);
     let m = PLOT === "acc" ? 12 : 30;
-    for (let i = i0; i < src.length; i++) if (src[i]) for (const v of src[i]) m = Math.max(m, Math.abs(v));
-    m = PLOT === "ang" ? Math.min(180, Math.ceil(m / 30) * 30) : Math.ceil(m);
+    for (let i = i0; i < src.length; i++) for (let j = 0; j < 3; j++) { const v = val(i, j); if (v != null) m = Math.max(m, Math.abs(v)); }
+    m = PLOT === "ang" ? Math.ceil(m / 30) * 30 : Math.ceil(m);
+    if (PLOT === "ang" && m > 180) {                          // where the ±180° wrap lies on the stretched scale
+      g.save(); g.setLineDash([3 * k, 3 * k]); g.beginPath();
+      for (const y of [h / 2 - 180 / m * (h / 2 - 2), h / 2 + 180 / m * (h / 2 - 2)]) { g.moveTo(0, y); g.lineTo(w, y); }
+      g.stroke(); g.restore();
+    }
     // More samples than pixels (30 s = 3000 samples): draw each pixel column's lowest and highest value. The columns are
     // fixed in time (not counted from the left edge), so a peak that is drawn once keeps its height while it scrolls;
     // taking every n-th sample from the left edge picked other samples at every redraw and the past trace kept changing.
@@ -1592,7 +1610,7 @@
     ["--roll", "--pitch", "--yaw"].forEach((cname, j) => {
       g.strokeStyle = css(cname); g.lineWidth = 1.5 * k; g.beginPath();
       const Y = (v) => h / 2 - v / m * (h / 2 - 2);
-      let prev = null, pen = false, b = null, lo = 0, hi = 0, loFirst = true, last = 0;
+      let pen = false, b = null, lo = 0, hi = 0, loFirst = true, last = 0;
       const flush = () => {
         if (b == null) return;
         const x = ((b + 0.5) * col - t0) / WIN * w;
@@ -1603,14 +1621,13 @@
         pen = true; b = null;
       };
       for (let i = i0; i < L.t.length; i++) {
-        const v = src[i] && src[i][j];
-        if (v == null) { flush(); pen = false; prev = null; continue; }
-        if (PLOT === "ang" && prev != null && Math.abs(v - prev) > 180) { flush(); pen = false; }   // ±180° wrap: no line across
+        const v = val(i, j);
+        if (v == null) { flush(); pen = false; continue; }
         const bi = Math.floor(L.t[i] / col);
         if (bi !== b) { flush(); b = bi; lo = hi = v; loFirst = true; }
         else if (v < lo) { lo = v; loFirst = false; }
         else if (v > hi) { hi = v; loFirst = true; }
-        last = v; prev = v;
+        last = v;
       }
       flush();
       g.stroke();

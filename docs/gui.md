@@ -75,6 +75,10 @@ recording with every IMU excluded is refused. A Delsys sensor slot that is paire
 **IMU cards** (Task recording, Calibration): the 3D board and roll / pitch / yaw show the jig-aligned orientation
 (`conj(offset) · q`) once a jig alignment exists, so boards that sit parallel read the same; the header says which
 frame is shown. Display only, the recorded quaternions are unchanged.
+The angle plot of each card draws roll, pitch and yaw unwrapped: an angle that crosses ±180° goes on past the
+edge instead of jumping from the top of the plot to the bottom. The newest sample keeps the value shown above the
+plot, older samples are moved by whole turns, the scale grows past ±180° when needed, and dashed lines then mark
+±180°. This is display only as well.
 
 ### Hardware diagnose (Teensy on USB)
 
