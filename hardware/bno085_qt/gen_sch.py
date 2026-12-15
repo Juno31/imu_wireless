@@ -65,9 +65,24 @@ LIBS, SYMPINS = {}, {}
 body = []
 
 
+def tps3808_drv():
+    """TPS3808 in the DRV (WSON-6) package: the KiCad DBV symbol with the pin numbers of TI SBVS050N Table 5-1
+    (VDD 1, SENSE 2, CT 3, MR 4, GND 5, RESET 6) and the thermal pad as pin 7 on top of GND."""
+    t = lib_symbol('Power_Supervisor', 'TPS3808DBV').replace('Power_Supervisor:TPS3808DBV', 'local:TPS3808DRV')
+    t = t.replace('"TPS3808DBV_', '"TPS3808DRV_')
+    dbv_to_drv = {'1': '6', '2': '5', '3': '4', '4': '3', '5': '2', '6': '1'}
+    t = re.sub(r'\(number "(\d)"', lambda m: f'(number "{dbv_to_drv[m.group(1)]}"', t)
+    gnd = re.search(r'\(pin (\w+) \w+ \(at ([-\d.]+) ([-\d.]+) (\d+)\) \(length ([\d.]+)\)(?: hide)?\s*\(name "GND"', t)
+    ep = (f'(pin passive line (at {gnd.group(2)} {gnd.group(3)} {gnd.group(4)}) (length {gnd.group(5)}) hide '
+          f'(name "EP" {F}) (number "7" {F}))')
+    i = t.rindex('(pin ')
+    return t[:i] + ep + ' ' + t[i:]
+
+
 def need(sym):
     if sym not in LIBS:
-        LIBS[sym] = bno_symbol() if sym == 'local:BNO085' else lib_symbol(*sym.split(':'))
+        LIBS[sym] = (bno_symbol() if sym == 'local:BNO085' else tps3808_drv() if sym == 'local:TPS3808DRV'
+                     else lib_symbol(*sym.split(':')))
         SYMPINS[sym] = pins_of(LIBS[sym])
 
 
@@ -122,45 +137,41 @@ def gx(n):
 box(gx(4), gx(6), gx(26), gx(30), 'STEMMA QT socket (only connection)')
 place('J1', gx(10), gx(14))
 text('3.3 V only: VDDIO absolute max 3.63 V\n(data sheet Fig. 6-1). Never 5 V.\nPin order as Adafruit 4754:\n1 GND, 2 V+, 3 SDA, 4 SCL', gx(5), gx(23), 1.1)
-place('C6', gx(22), gx(15))
 
-box(gx(4), gx(32), gx(26), gx(76), 'I2C, address, straps')
+box(gx(4), gx(32), gx(26), gx(76), 'Host I2C and straps')
 for i, r in enumerate(['R1', 'R2']):
     place(r, gx(8 + 7 * i), gx(40))
 text('Host pull-ups: data sheet note 7 (typ. 2-4 k).\n4.7 k || 10 k on the mux channel = 3.2 k', gx(5), gx(47), 1.1)
-place('R4', gx(8), gx(54)); place('JP1', gx(17), gx(53))
-text('SA0 low = 0x4A (default);\nbridge JP1 = 0x4B', gx(5), gx(60), 1.1)
-place('R3', gx(8), gx(67)); place('R8', gx(15), gx(67)); place('TP3', gx(21), gx(66))
-text('BOOTN 10 k pull-up (note 4); CSN high (I2C)', gx(5), gx(74), 1.1)
+place('R3', gx(8), gx(56))
+text('BOOTN 10 k pull-up (note 4).\nSA0 to GND: address 0x4A.\nH_CSN and H_INTN open (I2C, no INT wire).', gx(5), gx(64), 1.1)
 
 box(gx(28), gx(6), gx(70), gx(76), 'CEVA BNO085 (I2C mode: PS0 = PS1 = 0, crystal: CLKSEL0 = 0)')
 place('U1', gx(50), gx(40))
 place('C1', gx(32), gx(16)); place('C2', gx(37), gx(16)); place('C3', gx(65), gx(16))
-place('TP2', gx(33), gx(66))
 text('VDD + VDDIO from one 3.3 V rail: VDD not later than VDDIO\n(data sheet 6.3). C1 C2 0.1 uF as Fig. 1-11, C3 on CAP.', gx(29), gx(72), 1.1)
 
-box(gx(72), gx(6), gx(112), gx(30), '32.768 kHz crystal (required for BNO085)')
+box(gx(72), gx(6), gx(112), gx(30), '32.768 kHz crystal')
 place('Y1', gx(90), gx(14)); place('C4', gx(83), gx(21)); place('C5', gx(97), gx(21))
-text('50 ppm, 22 pF loading (data sheet Fig. 1-7, migration guide 2.1)', gx(73), gx(28), 1.1)
+text('50 ppm, CL 12.5 pF (data sheet 1.2.1), 22 pF as Fig. 1-11.\nPerformance (Fig. 6-14) is given with crystal / external clock only.', gx(73), gx(28), 1.1)
 box(gx(72), gx(32), gx(112), gx(46), 'Secondary I2C pull-ups (data sheet note 8)')
 place('R6', gx(80), gx(39)); place('R7', gx(90), gx(39))
 
-box(gx(72), gx(48), gx(158), gx(92), 'Stuck-SCL self-reset: SCL held low ~1 s -> NRST low for 12-28 ms (no RST wire needed)')
+box(gx(72), gx(48), gx(158), gx(92), 'Stuck-SCL self-reset: SCL held low ~1 s -> NRST low until SCL is high + 12-28 ms')
 place('U2', gx(82), gx(62)); place('C7', gx(92), gx(62))
 place('D1', gx(106), gx(58)); place('R10', gx(116), gx(56)); place('R9', gx(106), gx(68)); place('C9', gx(124), gx(68))
-place('U3', gx(140), gx(62)); place('C8', gx(152), gx(56)); place('R11', gx(148), gx(72)); place('R5', gx(155), gx(72)); place('TP1', gx(150), gx(80))
-text('SCL high: D1 + R10 keep SNS near 3.3 V (C9 recharges in < 1 ms).\n'
-     'SCL low: C9 discharges through R9 into U2 output: SNS < 0.405 V after\n'
-     't = R9 C9 ln(3.3 / 0.405) = 2.1 x 0.47 s = 0.99 s -> U3 pulls NRST low.\n'
+place('U3', gx(140), gx(62)); place('C8', gx(152), gx(56)); place('R5', gx(152), gx(72)); place('TP1', gx(146), gx(80))
+text('SCL high: D1 + R10 recharge C9 (time constant 13 us).\n'
+     'SCL low: C9 discharges through R9 into U2 output; SNS < 0.405 V after\n'
+     'about R9 C9 ln(3.3 / 0.405) = 1.07 s (0.63-1.36 s in the simulation corners) -> U3 pulls NRST low.\n'
      'After SCL is released U3 keeps NRST low for its delay (CT open: 12 / 20 / 28 ms).\n'
      'SDA is not watched: the firmware clocks a stuck SDA free without a reset.\n'
-     'Remove R11 to switch the self-reset off.', gx(74), gx(90), 1.1)
+     'Function check: sim_reset.py (ngspice). To switch the self-reset off, leave U3 unfitted.', gx(74), gx(90), 1.1)
 
 def main():
     sch = (f'(kicad_sch (version 20230121) (generator "gen_sch.py")\n(uuid {ROOT})\n(paper "A3")\n'
-           '(title_block (title "BNO085 STEMMA QT board") (date "2026-12-16") (rev "1") (company "SID Lab, Hanyang University")\n'
-           '  (comment 1 "CEVA BNO08X data sheet 1000-3927 v1.17 Fig. 1-11; BNO080/085 migration guide 1.6; TI TPS3808, SN74LVC1G17")\n'
-           '  (comment 2 "Outline, holes, chip and socket position: Adafruit 4754 (hardware/dimension/adafruit_bno085)"))\n'
+           '(title_block (title "BNO085 STEMMA QT board") (date "2026-12-16") (rev "2") (company "SID Lab, Hanyang University")\n'
+           '  (comment 1 "CEVA 1000-3927 v1.17; TI SBVS050N, SCES351Y; Diodes DS30097")\n'
+           '  (comment 2 "Rev 2: each part has a reason (design.py REASON)"))\n'
            '(lib_symbols\n' + '\n'.join(LIBS.values()) + '\n)\n' + '\n'.join(body) +
            '\n(sheet_instances (path "/" (page "1")))\n)\n')
     open(os.path.join(HERE, 'bno085_qt.kicad_sch'), 'w', encoding='utf-8').write(sch)

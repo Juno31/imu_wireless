@@ -9,7 +9,10 @@ track 0.15 mm, clearance 0.15 mm, via 0.3 mm drill / 0.6 mm pad, 1.6 mm FR-4, 2 
 """
 import os, subprocess, sys
 import pcbnew
-from design import P, NC, HOLES, HOLE_FP, BRD_W, BRD_H, CORNER_R, KL, LOCAL, nets
+from design import P, NC, HOLES, HOLE_FP, BRD_W, BRD_H, CORNER_R, KL, LOCAL, REV, nets
+
+# silkscreen labels (text, x, y, size, side); bottom text is mirrored
+SILK = [('BNO085 0x4A', 10.8, 10.9, 0.6, 'B'), (f'SID Lab r{REV}', 10.8, 11.7, 0.6, 'B')]   # free bottom area (2026-12-16 render)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OX, OY = 100.0, 100.0                          # board origin on the KiCad page (mm)
@@ -39,7 +42,7 @@ def build():
     ds.m_ViasMinSize = MM(VIA_D)
     ds.m_MinThroughDrill = MM(VIA_DRILL)
     ds.m_HoleClearance = MM(0.25)
-    ds.m_CopperEdgeClearance = MM(0.25)            # J1 mounting pads end 0.28 mm from the edge (as on Adafruit 4754)
+    ds.m_CopperEdgeClearance = MM(0.25)            # J1 mounting pads end 0.28 mm from the edge (J1 x in design.py)
     nc = ds.m_NetSettings.m_DefaultNetClass
     nc.SetClearance(MM(CLEAR)); nc.SetTrackWidth(MM(TRACK)); nc.SetViaDiameter(MM(VIA_D)); nc.SetViaDrill(MM(VIA_DRILL))
     ds.SetBoardThickness(MM(1.6))
@@ -52,7 +55,7 @@ def build():
         b.Add(ni)
         netinfo[name] = ni
 
-    # outline with 2.54 mm corner radius (Adafruit 4754 layer 20)
+    # rounded-rectangle outline
     r = CORNER_R
     segs = [((r, 0), (BRD_W - r, 0)), ((BRD_W, r), (BRD_W, BRD_H - r)), ((BRD_W - r, BRD_H), (r, BRD_H)), ((0, BRD_H - r), (0, r))]
     for (a, c) in segs:
@@ -104,18 +107,14 @@ def build():
         if mirror:
             s.SetMirrored(True)
         b.Add(s)
-    txt('BNO085 QT', 10.0, 21.6, 0.8)
-    txt('ADR', 16.6, 21.6, 0.8)                  # JP1 bridged = address 0x4B
-    txt('SID Lab rev 1', 12.7, 21.6, 0.8, pcbnew.B_SilkS, True)
-    txt('NRST', 9.0, 15.9, 0.8, pcbnew.B_SilkS, True)
-    txt('INT', 14.4, 16.8, 0.8, pcbnew.B_SilkS, True)
-    txt('BOOTN', 7.4, 8.4, 0.8, pcbnew.B_SilkS, True)
+    for (t, x, y, size, layer) in SILK:
+        txt(t, x, y, size, pcbnew.B_SilkS if layer == 'B' else pcbnew.F_SilkS, layer == 'B')
     return b, netinfo
 
 
 # GND stitching vias joining the two pours (candidates in open copper; any that break a rule are dropped by drc_clean)
-STITCH = [(5.0, 6.5), (3.2, 9.5), (6.0, 3.2), (17.6, 3.0), (20.4, 3.6), (3.2, 15.5), (6.0, 21.7), (21.6, 9.0), (21.8, 16.4),
-          (8.0, 14.0), (15.0, 4.0), (9.0, 3.0), (3.2, 12.5), (19.5, 4.6), (12.5, 21.9), (20.5, 21.6), (4.8, 18.8)]
+# candidates on a 1.4 mm grid inside the outline; any that break a rule are dropped by drc_clean
+STITCH = [(0.7 + 1.4 * i, 0.7 + 1.4 * j) for i in range(int((BRD_W - 1.0) / 1.4) + 1) for j in range(int((BRD_H - 1.0) / 1.4) + 1)] + [(0.8, 8.85)]
 
 
 def add_stitching(b, netinfo):
@@ -150,7 +149,7 @@ def add_zones(b, netinfo):
         z = pcbnew.ZONE(b)
         z.SetLayer(layer); z.SetNet(netinfo['GND'])
         z.SetLocalClearance(MM(0.2)); z.SetMinThickness(MM(0.2))
-        z.SetPadConnection(pcbnew.ZONE_CONNECTION_THERMAL)
+        z.SetPadConnection(pcbnew.ZONE_CONNECTION_FULL)          # solid: reflow assembly (the LGA needs it anyway)
         z.SetThermalReliefGap(MM(0.2)); z.SetThermalReliefSpokeWidth(MM(0.25))
         z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_ALWAYS)
         z.SetIsFilled(False)
@@ -193,16 +192,31 @@ def import_ses(b, ses):
             d.SetWidth(MM(VIA_D)); d.SetDrill(MM(VIA_DRILL)); d.SetLayerPair(pcbnew.F_Cu, pcbnew.B_Cu); b.Add(d)
 
 
-def route(jar):
+def drc_summary(b, path):
+    import re
+    pcbnew.WriteDRCReport(b, path, pcbnew.EDA_UNITS_MILLIMETRES, True)
+    txt = open(path).read()
+    errs = [bl for bl in re.split(r'\n(?=\[)', txt)[1:] if 'Severity: error' in bl and not bl.startswith('[unconnected')]
+    unc = int(re.search(r'Found (\d+) unconnected pads', txt).group(1))
+    return len(errs), unc
+
+
+def route_once(jar):
     b, ni = build()
     p = save(b)
     b = pcbnew.LoadBoard(p)
+    # the router works with 0.155 mm clearance, so widening its necked tracks to 0.15 mm below does not bring a gap
+    # under the 0.15 mm board rule (2026-12-16: 0.148 mm next to the WSON pad with 0.15; 0.165 left LGA pins unrouted)
+    nc = b.GetDesignSettings().m_NetSettings.m_DefaultNetClass
+    nc.SetClearance(MM(0.155))
     dsn, ses = os.path.join(HERE, 'build', 'bno085_qt.dsn'), os.path.join(HERE, 'build', 'bno085_qt.ses')
     os.makedirs(os.path.dirname(dsn), exist_ok=True)
     if not pcbnew.ExportSpecctraDSN(b, dsn):
         raise SystemExit('DSN export failed')
-    subprocess.run([os.environ.get('JAVA', 'java'), '-Djava.awt.headless=true', '-jar', jar, '-de', dsn, '-do', ses, '-mp', '40', '-da', '--gui.enabled=false'], check=True, timeout=900)
+    subprocess.run([os.environ.get('JAVA', 'java'), '-Djava.awt.headless=true', '-jar', jar, '-de', dsn, '-do', ses, '-mp', '40', '-da', '--gui.enabled=false'],
+                   check=True, timeout=900, capture_output=True)
     import_ses(b, ses)
+    nc.SetClearance(MM(CLEAR))
     for t in list(b.GetTracks()):                 # Freerouting necks tracks down at some pads (0.11 mm, under the fab minimum)
         if t.GetClass() == 'PCB_TRACK' and t.GetWidth() < MM(TRACK):
             if t.GetNetname() == 'GND':
@@ -213,9 +227,22 @@ def route(jar):
     vias = add_stitching(b, ni)
     add_zones(b, ni)
     drc_clean(b, vias)
-    save(b)
-    print('routed:', len(b.GetTracks()), 'track items')
+    return b
 
+
+def route(jar, attempts=6):
+    """Freerouting is not deterministic (multi-threaded); keep the first result that DRC passes with 0 errors and
+    0 unconnected pads (2026-12-16: on this board about half the runs leave one pad open or one 0.148 mm gap)."""
+    for i in range(attempts):
+        b = route_once(jar)
+        e, u = drc_summary(b, os.path.join(HERE, 'build', 'drc_route.rpt'))
+        print(f'attempt {i + 1}: {e} DRC errors, {u} unconnected pads', flush=True)
+        if e == 0 and u == 0:
+            save(b)
+            print('routed:', len(b.GetTracks()), 'track items')
+            return
+    save(b)
+    raise SystemExit('no clean routing in %d attempts (last one saved)' % attempts)
 
 if __name__ == '__main__':
     cmd = sys.argv[1] if len(sys.argv) > 1 else 'place'

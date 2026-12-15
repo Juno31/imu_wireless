@@ -127,7 +127,7 @@ Control Utility itself is Windows only).
 | [docs/develop.md](docs/develop.md) | working on the project with Claude, folder map, tests, command-line tools, link protocol |
 | [CLAUDE.md](CLAUDE.md) | the project description for Claude Code: structure, commands, rules of the project |
 | [hardware/wiring.html](hardware/wiring.html) | pin-level wiring drawing |
-| [hardware/bno085_qt/](hardware/bno085_qt/README.md) | own BNO085 board for the pods (KiCad, order files, not made yet) |
+| [hardware/bno085_qt/](hardware/bno085_qt/README.md) | own minimal BNO085 board, 14.4 × 12.3 mm, with stuck-SCL self-reset (KiCad, order files, not made yet) |
 
 To change or extend the program, open the folder with [Claude Code](https://code.claude.com/docs) and ask: it reads
 [CLAUDE.md](CLAUDE.md) by itself. Example questions are in [docs/develop.md](docs/develop.md#how-to-start-with-claude).

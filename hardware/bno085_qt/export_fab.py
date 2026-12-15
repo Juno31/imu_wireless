@@ -33,14 +33,25 @@ with open(os.path.join(OUT, 'bno085_qt_bom.csv'), 'w', newline='') as f:
         w.writerow([len(refs), ' '.join(sorted(refs, key=lambda r: (r.rstrip('0123456789'), int(r[len(r.rstrip('0123456789')):]) if False else r))), val, fp, mpn])
 run('sch', 'export', 'pdf', '-o', os.path.join(HERE, 'bno085_qt_schematic.pdf'), SCH)
 try:
+    import io
     import cairosvg
-    for name, layers in [('top', 'F.Cu,F.Mask,F.SilkS,Edge.Cuts'), ('bottom', 'B.Cu,B.Mask,B.SilkS,Edge.Cuts'),
-                         ('assembly', 'F.Fab,F.SilkS,Edge.Cuts')]:
-        svg = os.path.join(OUT, name + '.svg')
+    from PIL import Image
+
+    def png(layers, mirror, bg):
+        svg = os.path.join(OUT, 'view.svg')
         run('pcb', 'export', 'svg', '--layers', layers, '--page-size-mode', '2', '--exclude-drawing-sheet',
-            *(['--mirror'] if name == 'bottom' else []), '-o', svg, PCB)
-        cairosvg.svg2png(url=svg, write_to=os.path.join(HERE, f'bno085_qt_{name}.png'), output_width=1600, background_color='white')
+            *(['--mirror'] if mirror else []), '-o', svg, PCB)
+        im = Image.open(io.BytesIO(cairosvg.svg2png(url=svg, output_width=1600, background_color=bg))).convert('RGBA')
         os.remove(svg)
+        return im
+    # kicad-cli draws the bottom copper over the bottom silk whatever the layer order (2026-12-16: labels hidden),
+    # so the silk is drawn separately and laid on top
+    for name, layers, silk in [('top', 'F.Cu,F.Mask,Edge.Cuts', 'F.SilkS,Edge.Cuts'), ('bottom', 'B.Cu,B.Mask,Edge.Cuts', 'B.SilkS,Edge.Cuts'),
+                               ('assembly', 'F.Fab,F.SilkS,Edge.Cuts', None)]:
+        im = png(layers, name == 'bottom', 'white')
+        if silk:
+            im = Image.alpha_composite(im, png(silk, name == 'bottom', None).resize(im.size))
+        im.convert('RGB').save(os.path.join(HERE, f'bno085_qt_{name}.png'))
 except ImportError:
-    print('cairosvg missing: no PNG views')
+    print('cairosvg or Pillow missing: no PNG views')
 print('written:', OUT)

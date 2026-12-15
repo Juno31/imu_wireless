@@ -49,12 +49,13 @@ Teensy's serial number (see *Board profiles* below); `hardware/wiring.html` draw
   takes commands only as packets with a checksum.
 - Use the XIAO's external antenna (U.FL) if it came with one: the brace and the body block a lot of 2.4 GHz.
 
-**Own BNO085 board (rev 1, 2026-12-16, not made yet).** [hardware/bno085_qt/](../hardware/bno085_qt/README.md) is a
-KiCad design that can replace the Adafruit BNO085 breakout in a pod: same outline, holes, chip and socket position (it
-fits `hardware/imu_housing`), one STEMMA QT socket, 4.7 k pull-ups (3.2 k with the mux channel's 10 k, inside the
-data sheet's 2-4 k), address 0x4A (jumper ADR = 0x4B). It resets the BNO085 by itself when SCL stays low for about
-1 s, so a chip that holds the bus no longer needs the module's power pulled (remove R11 to turn this off). No firmware
-change is needed for either board profile; a self-reset shows up as an ordinary IMU restart.
+**Own BNO085 board (rev 2, 2026-12-16, not made yet).** [hardware/bno085_qt/](../hardware/bno085_qt/README.md) is a
+KiCad design of the smallest board for a pod: 14.4 × 12.3 mm, no holes, 22 parts, one STEMMA QT socket, 4.7 k
+pull-ups (3.2 k with the mux channel's 10 k, inside the data sheet's 2-4 k), address 0x4A fixed. It resets the BNO085
+by itself when SCL stays low for about 1 s (0.63-1.36 s over tolerances, simulated with `sim_reset.py`), so a chip
+that holds the bus no longer needs the module's power pulled; leave U3 unfitted to build it without. It does not fit
+`hardware/imu_housing` (rev 1 did): a new pocket is needed. No firmware change is needed for either board profile;
+a self-reset shows up as an ordinary IMU restart.
 
 ## Firmware (once per board, Arduino IDE 2)
 

@@ -137,7 +137,7 @@ arduino-cli compile --fqbn teensy:avr:teensy41:usb=serial firmware/teensy_imu_wi
 | Bench check of the hardware (USB) | `docs/gui.md` *Hardware diagnose*; `host/hwdiag.py`, `static/hwdiag.js`, `tests/test_hwdiag.py` |
 | Wiring | `hardware/wiring.html`, `hardware/schematic/`, `docs/system_diagram/`, `docs/connection_schematic/` (README picture: `node docs/connection_schematic/render.js` after a change to `connections.js`) |
 | Board dimensions for housings | `hardware/dimension/` (`sources.json`, `dimensions.csv`) |
-| Own BNO085 STEMMA QT board (KiCad, stuck-SCL self-reset) | `hardware/bno085_qt/README.md`; edit `design.py`, then `gen_sch.py`, `gen_pcb.py`, `check_board.py`, `export_fab.py` |
+| Own BNO085 STEMMA QT board (KiCad, 14.4 × 12.3 mm, stuck-SCL self-reset) | `hardware/bno085_qt/README.md`; edit `design.py`, then `gen_sch.py`, `gen_pcb.py`, `sim_reset.py` (function check), `check_board.py`, `export_fab.py` |
 
 ## Open hardware questions (as of 2026-12-08)
 
