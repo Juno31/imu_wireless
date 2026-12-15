@@ -273,12 +273,16 @@ table.parts {{ border-collapse:collapse; font-size:13px; }} table.parts td, tabl
 <h1>Wireless IMU logger · Teensy 4.1 + 6 × BNO085 + XIAO ESP32-S3 · pin level</h1>
 <p>Mux A (Wire1) ch0–2 = T1 T7 T12, Mux B (Wire) ch0–2 = L3 L5 S2, ch3 free. Teensy Serial2 (pin 7 RX2, pin 8 TX2) ⇄ XIAO UART (D6 TX, D7 RX) at 1 Mbaud.
 Firmware: <code>firmware/teensy_imu_wifi</code>, <code>firmware/esp32_wifi_bridge</code>.</p>
+<p>Since 2026-12-15 both body modules use SparkFun BNO086 boards (0x4B) in place of the Adafruit BNO085 drawn here: the
+Qwiic / STEMMA QT plug has the same four wires, and the firmware finds the IMU at 0x4A or 0x4B. The perfboard module
+(Teensy 21155840) uses these same Teensy pins through two Adafruit 5961 STEMMA QT breakouts, without the reset wires
+below (firmware 2.11, <code>board_profile.h</code>).</p>
 {LEGEND}
 <div class="dia">{figure()}</div>
 <p>Power bank → Teensy USB. XIAO powered from Teensy VIN (5 V) into its 5V pin, not from 3V3 (WiFi peaks ~350 mA). All signal pins are 3.3 V; never put 5 V on a Teensy pin or on a Qwiic red wire.</p>
 <h2>Reset wires (firmware 2.1)</h2>
 <p>Every reset in the GUI's <b>Hardware reset</b> card. The I2C bus recovery (9 SCL clocks + STOP) needs no wire. Without these wires the
-firmware still runs; set a pin to −1 in <code>teensy_imu_wifi.ino</code> (IMU_RST, MUX_RST, BUS_PWR) for a wire you leave out.</p>
+firmware still runs; set a pin to −1 in <code>board_profile.h</code> (imuRst, muxRst, busPwr of that module's profile) for a wire you leave out.</p>
 {LEGEND2}
 <div class="dia">{figure_reset()}</div>
 <p>Each power switch sits in the red (3V3) wire of its lead: cut the red wire of lead A / B and put the switch in it (S to the Teensy 3V3 side,

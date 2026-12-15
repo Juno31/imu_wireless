@@ -32,8 +32,12 @@
   const CH_Y = { B: [250, 290, 330, 370], A: [470, 510, 550, 590] };
   const MUX = { B: { y0: 220, y1: 400, bus: "Wire · 19 / 18", term: [["GND", 236, "gnd"], ["3V3", 256, "v33"], ["SCL", 297, "scl"], ["SDA", 318, "sda"]] },
     A: { y0: 440, y1: 620, bus: "Wire1 · 17 / 16", term: [["SDA", 470, "sda"], ["SCL", 490, "scl"], ["GND", 510, "gnd"], ["3V3", 530, "v33"]] } };
-  // body modules (firmware/teensy_imu_wifi/board_profile.h, firmware 2.10)
+  // body modules (firmware/teensy_imu_wifi/board_profile.h): 2.11 "first" / "perfboard" have the same pins; the
+  // 2.10 names adafruit / sparkfun stay for a board not yet reflashed
+  const SAME = { mux: "PCA9546A · 0x70", bus: { A: "Wire1 · 17 / 16", B: "Wire · 19 / 18" } };
   const BOARD = {
+    first: { ...SAME, parts: "first module, RST and power-switch wires", pins: { B: "19 SCL / 18 SDA (Wire), 3V3 and GND from the right pin row (top)", A: "16 SCL1 / 17 SDA1 (Wire1), GND from the right row (bottom), 3V3 from the left row" } },
+    perfboard: { ...SAME, parts: "perfboard module, STEMMA QT breakouts, no RST or power-switch wires", pins: { B: "19 SCL / 18 SDA (Wire), 3V3 and GND through STEMMA QT breakout B", A: "16 SCL1 / 17 SDA1 (Wire1), 3V3 and GND through STEMMA QT breakout A" } },
     adafruit: { mux: "PCA9546A · 0x70", parts: "Adafruit PCA9546A + BNO085", bus: { A: "Wire1 · 17 / 16", B: "Wire · 19 / 18" },
       pins: { B: "19 SCL / 18 SDA (Wire), 3V3 and GND from the right pin row (top)", A: "16 SCL1 / 17 SDA1 (Wire1), GND from the right row (bottom), 3V3 from the left row" } },
     sparkfun: { mux: "TCA9548A · 0x70", parts: "SparkFun TCA9548A + BNO086", bus: { A: "Wire2 · 25 / 24", B: "Wire1 · 17 / 16" },
@@ -344,7 +348,7 @@
     else set("rx", "unk", "…", "UART · XIAO TX → Teensy RX2", rf);
     // Teensy, power bank, SD
     const inf = s.info || {};
-    const BD = BOARD[inf.board] || BOARD.adafruit;   // which body module (firmware 2.10 "board="; older = adafruit)
+    const BD = BOARD[inf.board] || BOARD.first;      // which body module (firmware 2.10+ "board="; older = the first module)
     for (const b of ["A", "B"]) {
       const e1 = svg.querySelector("#cxBus" + b), e2 = svg.querySelector("#cxMux" + b);
       if (e1 && e1.textContent !== BD.bus[b]) e1.textContent = BD.bus[b];
@@ -352,7 +356,7 @@
     }
     const nf = [inf.fw ? `firmware ${inf.fw} ${inf.ver}` : "firmware not reported yet", `${f1(hz)} frames/s`];
     if (inf.board) nf.push(`board profile ${inf.board} (${BD.parts}; Teensy ${inf.sn || "?"}, ${inf.board_by === "serial" ? "by serial number" : inf.board_by === "forced" ? "set in board_profile.h" : "serial number not listed"})`);
-    if (inf.board && inf.board !== "adafruit") nf.push("the wire routes in this drawing are those of the first (Adafruit) module; the bus labels name this board's pins");
+    if (inf.board === "sparkfun") nf.push("the wire routes in this drawing are those of the first (Adafruit) module; the bus labels name this board's pins");
     if (bd.up_s) nf.push(`up ${bd.up_s} s · missed frames ${bd.missed} · longest loop ${bd.maxloop} µs`);
     if (teensy) set("teensy", "ok", `${hz.toFixed(0)} Hz`, "Teensy 4.1", nf);
     else if (conn && wifi && brOk) set("teensy", "bad", "SILENT", "Teensy 4.1", nf, "Nothing from the Teensy: see the TX2 → D7 wire and the power bank.");
@@ -427,7 +431,7 @@
       const names = LAY[b].filter((n) => ST["imu_" + n].s !== "off"), ps = names.map((n) => ST["imu_" + n]);
       const okN = ps.filter((x) => x.s === "ok" || x.s === "warn").length;
       const nomux = names.every((n) => diag[n] && diag[n].state === "nomux");
-      const pins = (BOARD[(s.info || {}).board] || BOARD.adafruit).pins[b];
+      const pins = (BOARD[(s.info || {}).board] || BOARD.first).pins[b];
       const err = R["i2c_" + b];
       const facts = [`Teensy pins ${pins}`, `${okN} of ${names.length} IMUs sending`];
       const tot = (bd.i2c_err || ",").split(",")[b === "A" ? 0 : 1];
