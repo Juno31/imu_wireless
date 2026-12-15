@@ -147,6 +147,7 @@ class Sim:
         fw23 = "fw23" in self.faults                       # firmware 2.3: resets a lost IMU, gives no cause
         self.say(f"@info fw=sim_board ver={'2.2' if old else '2.3' if fw23 else '2.4' if 'fw24' in self.faults else '2.5'} frame_us={FRAME_US} report_us=10000 extras_us={EXTRAS_US} extras={int(self.extras)} npods={len(NAMES)} pods={pods} sd=1 link_baud=1000000"
                  f" i2c={getattr(self, 'khz', 400)}000 imu_rst=111111 mux_rst=11 bus_pwr=11 auto_reset={int(self.auto)}" + ("" if old else " fetch=1")
+                 + ("" if old or fw23 or "fw24" in self.faults else " board=adafruit board_by=sim sn=0")
                  + ("" if old or fw23 else f" srsr={getattr(self, 'srsr', 1):X} resume=1")
                  + ("" if old or fw23 or "fw24" in self.faults else f" mag_us={self.mag_us}"))
 

@@ -38,6 +38,14 @@
   const qconj = (q) => [q[0], -q[1], -q[2], -q[3]];
   const qnorm = (q) => { const n = Math.hypot(...q) || 1; return q.map((v) => v / n); };
   const qpos = (q) => (q[0] < 0 ? q.map((v) => -v) : q);
+  // Firmware 2.10 says which body module it runs on (board_profile.h): "board=sparkfun board_by=serial sn=21155840"
+  const BOARD_PARTS = { adafruit: "Adafruit PCA9546A + BNO085, bus A Wire1 16/17, bus B Wire 19/18",
+    sparkfun: "SparkFun TCA9548A + BNO086, bus A Wire2 24/25, bus B Wire1 16/17" };
+  function boardText(inf) {
+    const by = inf.board_by === "serial" ? "by serial number" : inf.board_by === "forced" ? "set in board_profile.h"
+      : inf.board_by === "unknown" ? "serial number not in board_profile.h" : inf.board_by || "";
+    return `${inf.board} (${BOARD_PARTS[inf.board] || "?"}) · Teensy ${inf.sn || "?"}${by ? ` · ${by}` : ""}`;
+  }
   function qmean(list) {                          // sign-aligned average, fine for clustered samples
     const r = list[0], acc = [0, 0, 0, 0];
     for (const q of list) { const s = q[0] * r[0] + q[1] * r[1] + q[2] * r[2] + q[3] * r[3] < 0 ? -1 : 1; for (let i = 0; i < 4; i++) acc[i] += s * q[i]; }
@@ -768,6 +776,7 @@
     if (dg) rows.push(["dongle", `${dg.name} ${dg.ver} · ${dg.link === "1" ? `linked to ${dg.peer}` : "no bridge linked"} · ch ${dg.ch} · rate ${["1", "2", "5.5", "11", "6", "12", "24"][+dg.rate] || "?"} Mbps`],
       ["radio", dg.link === "1" ? `${dg.rssi} dBm at the dongle${br && +br.now_rssi ? `, ${br.now_rssi} dBm at the bridge` : ""} · ${dg.lost} frame packets lost · ${dg.retx} + ${(br && br.now_retx) || 0} repeats` : "—"]);
     if (inf.fw) rows.push(["firmware", `${inf.fw} ${inf.ver} · ${inf.npods} IMUs · accel/gyro ${S.extras ? "on" : "off"}`]);
+    if (inf.board) rows.push(["board", boardText(inf)]);
     if (b.sd) rows.push(["SD card", b.sd === "ok" ? `OK · ${b.free_mb} MB free · ${b.file}` : b.sd === "off" ? "not built in" : "MISSING"]);
     if (b.i2c_err) rows.push(["Teensy", `I2C errors ${b.i2c_err} · missed frames ${b.missed} · up ${b.up_s} s`]);
     $("linkTable").innerHTML = rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join("");
@@ -846,6 +855,7 @@
         ["Accel + gyro", us ? `${(1e6 / us).toFixed(0)} Hz · ${S.extras ? "streaming" : every ? "on in trials" : "jig trials only"}`
           : every ? "on in trials" : "jig trials only"],
         ["Firmware", inf.fw ? `${inf.fw} ${inf.ver || ""}` : "—"],
+        ...(inf.board ? [["Board", boardText(inf)]] : []),
       ];
       const sens = pods.length ? `<table class="kvt mono"><tr><th>IMU</th><th>State</th><th>Rate</th></tr>` + pods.map((p) => {
         const good = p.ok && (p.hz == null || p.hz > 0.9 * E);
@@ -1023,7 +1033,8 @@
     else set("imuExtras", us ? `${(1e6 / us).toFixed(0)} Hz · ${when}` : when);
     $("imuExtras").title = !us && inf.fw ? "This firmware does not set the accelerometer / gyroscope interval: they run at the frame rate and "
       + "slow the quaternions to ~64 Hz with six IMUs. Upload teensy_imu_wifi 2.2." : "";
-    set("imuFw", inf.fw ? `${inf.fw} ${inf.ver || ""}` : "—", "ellip");
+    set("imuFw", inf.fw ? `${inf.fw} ${inf.ver || ""}${inf.board ? ` · ${inf.board}` : ""}` : "—", "ellip");
+    $("imuFw").title = inf.board ? boardText(inf) : "";
     {                                                // magnetometer comparison (server "mag"; missing = older server code)
       const M = S.mag, sel = $("optMag"), want = M ? M.want_hz : 0;
       if (document.activeElement !== sel) sel.value = String(want || 0);

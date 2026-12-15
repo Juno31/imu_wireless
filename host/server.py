@@ -698,7 +698,9 @@ class App:
                     names = [p.split(":")[0] for p in kv.get("pods", "").split(",") if p]
                     if names and names != self.names:
                         self.names = names
-                        self.log("info", f"board: {kv.get('fw')} {kv.get('ver')}, IMUs {' '.join(names)}", "board")
+                        self.log("info", f"board: {kv.get('fw')} {kv.get('ver')}"
+                                 + (f" ({kv.get('board')} module, Teensy {kv.get('sn')})" if kv.get("board") else "")
+                                 + f", IMUs {' '.join(names)}", "board")
                     return
                 if head == "pod":
                     name = (kv.get("_") or [""])[0]

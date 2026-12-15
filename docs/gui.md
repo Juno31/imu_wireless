@@ -238,6 +238,11 @@ such as *Connection check ›*, opens that step of the main page in the window.
   `sub01_walking_trial01_emg.csv`; letters, digits, `_ - .` only; the next trial's names are previewed), EMG columns
   (active sensors, or all 16 slots; all 16 are kept anyway when an active sensor has several EMG channels), *Save AUX*
   (needed for the tap sync check) and *Save timing log*.
+- **Which body module (firmware 2.10):** *Settings → IMU recording → Firmware* shows the version and the board
+  profile (`adafruit` = the first module, `sparkfun` = the perfboard module with SparkFun muxes and BNO086); hover it,
+  or see *Board* in the board card, for the parts, bus pins and Teensy serial number. The step 1 connection drawing
+  names that module's bus ports and mux chip; its wire routes are those of the first module. Older firmware shows no
+  profile and is the first module. See *Board profiles* in [hardware.md](hardware.md).
 - **IMU recording:** *Record IMU* (on by default). **Off** is for sessions without the IMU set: trials record EMG
   and / or video only. The board is then not connected (turning it off closes the link, turning it on opens it again),
   nothing of it is checked or shown, the IMU calibration (3a to 3c) is skipped, and Task recording starts without a
