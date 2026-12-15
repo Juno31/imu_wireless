@@ -28,6 +28,19 @@ Pin-level drawing: [hardware/wiring.html](../hardware/wiring.html) (regenerate w
 | Teensy **VIN** (5 V) | XIAO **5V** | power |
 | Teensy **GND** | XIAO **GND** | ground |
 
+**Second module: the 50 x 70 mm perfboard (firmware 2.10, 2026-12-15).** Teensy serial 21155840, with 2 × SparkFun
+Qwiic Mux (TCA9548A, 0x70) and 6 × SparkFun VR IMU Breakout BNO086 (0x4B, the board's default), joined to the Teensy
+through 2 × Adafruit 5961 STEMMA QT breakouts. It has no IMU / mux RST wires, no bus power switches and no
+supply-monitor wires. Its buses are on other Teensy ports:
+
+| From | To | Wire |
+|---|---|---|
+| Teensy pins 24 / 25 (SCL2 / SDA2), 3V3, GND | breakout A → Mux A IN (T1 T7 T12 on ch0 / ch1 / ch2) | Wire2 |
+| Teensy pins 16 / 17 (SCL1 / SDA1), 3V3, GND | breakout B → Mux B IN (L3 L5 S2 on ch0 / ch1 / ch2) | Wire1 |
+
+The serial link, VIN and GND to the XIAO are as in the first table. The firmware tells the two modules apart by the
+Teensy's serial number (see *Board profiles* below); `hardware/wiring.html` draws the first module only.
+
 - Power: a USB power bank into the Teensy. The XIAO takes 5 V from Teensy VIN; its own regulator makes 3.3 V.
   Do not feed it from the Teensy's 3V3 pin: WiFi transmit peaks (~350 mA) are more than that pin can give.
 - Teensy and XIAO pins are both 3.3 V, so the UART needs no level shifter. **Never put 5 V on a Teensy pin** or on a
@@ -39,9 +52,34 @@ Pin-level drawing: [hardware/wiring.html](../hardware/wiring.html) (regenerate w
 ## Firmware (once per board, Arduino IDE 2)
 
 **Teensy 4.1:** board *Teensy 4.1*, USB Type *Serial* (Teensy package tested 1.62.0). No library to install.
-Upload `firmware/teensy_imu_wifi/teensy_imu_wifi.ino` (version 2.9, written for the Adafruit PCA9546A + BNO085).
+Upload `firmware/teensy_imu_wifi/teensy_imu_wifi.ino` (version 2.10) to either module: the same build runs both.
 The GUI shows the version the board runs (Settings → IMU recording); features marked *firmware 2.x* below need at
 least that version on the board.
+
+**Board profiles (firmware 2.10).** What differs between the two modules is kept in
+`firmware/teensy_imu_wifi/board_profile.h`: the I2C port and pins of each bus, the IMU RST, mux RST, bus power and
+supply-monitor pins (-1 = not wired), and the Teensy serial number of each module.
+
+| Profile | Teensy serial | Bus A | Bus B | Optional wires | Parts |
+|---|---|---|---|---|---|
+| `adafruit` | 21570640 | Wire1, 16 SCL1 / 17 SDA1 | Wire, 19 SCL / 18 SDA | IMU RST 2 3 4 5 6 9, mux RST 20 21, power 22 23, supply A0 A1 | Adafruit PCA9546A + BNO085 |
+| `sparkfun` | 21155840 | Wire2, 24 SCL2 / 25 SDA2 | Wire1, 16 SCL1 / 17 SDA1 | none | SparkFun TCA9548A + BNO086 |
+
+- At power-up the firmware reads the Teensy's serial number (the number Teensy Loader and Windows show; Teensyduino
+  1.62.0 `usb_init_serialnumber()`) and takes the profile listed for it. A Teensy that is not listed gets `adafruit`,
+  the wiring of every firmware before 2.10. For a new Teensy, add its serial number to the table, or set
+  `#define BOARD_PROFILE 2` (1 = adafruit) at the top of `board_profile.h` to force a profile.
+- `@info` reports `board=<profile> board_by=serial|unknown|forced sn=<serial>`, and the start-up log prints
+  `# board sparkfun (Teensy serial 21155840, found by serial number)`. The GUI shows the profile in Settings → IMU
+  recording (*Firmware*, *Board*), in the board card and in the step 1 connection drawing (bus and mux labels).
+- The SparkFun parts need no other code. The TCA9548A has the PCA9546A's single control register (bit n = channel n)
+  at the same default address 0x70 (SparkFun_I2C_Mux_Arduino_Library.h, `QWIIC_MUX_DEFAULT_ADDRESS`); it has eight
+  channels, of which ch0 to ch2 are used. The BNO086 speaks the same SH-2 protocol, and the SparkFun breakout answers
+  at 0x4B by default (SparkFun_VR_IMU_Breakout_BNO086_QWIIC, docs/hardware_overview.md); the firmware tries 0x4A,
+  then 0x4B. Each SparkFun breakout has its own 2.2 kΩ pull-ups (same document).
+- Without RST wires and power switches, the `sparkfun` module's resets are the soft ones only: bus recovery (9 SCL
+  clocks), the SH-2 soft reset of an IMU, and the Teensy reboot. The GUI's power-cycle and mux-reset buttons answer
+  `refused … nowire` there, as on any module without those wires.
 
 How the Teensy firmware runs the IMUs (`bno085.cpp`, `pca9546a.h`):
 - **One state machine per IMU:** switch the mux channel (the mux register is read back to check it switched), find
