@@ -85,6 +85,11 @@ public:
   bool rvNew = false, magNew = false;
   uint32_t rvWin = 0, magWin = 0;       // reports since the last "@stat"
   uint32_t lastRepUs = 0;
+  // firmware 2.9: when to look for the next quaternion. gapEstUs = this IMU's measured time between quaternions (0 =
+  // not measured yet); the first header read comes at 85 % of it (before: 60 % of reportUs, ~6 empty reads per report)
+  uint32_t gapEstUs = 0;
+  uint16_t emptySinceRep = 0;           // empty header reads since the last quaternion
+  uint32_t waitUs() const { return gapEstUs ? gapEstUs * 85 / 100 : reportUs * 6 / 10; }
   uint32_t reports = 0, reportsWin = 0, errors = 0, resets = 0, polls = 0, emptyPolls = 0, starts = 0, pulses = 0;
   // why it last left RUN, and how it came back (for the "@pod" lines and 's')
   const char* lostWhy = "-";            // i2c / silent / selfreset
@@ -141,7 +146,7 @@ public:
   void halt(const char* why) { resume = false; resuming = false; adopt = false; setReason(why, false); phase = RETRY; pending = 0; nextUs = micros() + 3600000000UL; }
   bool hasRst() const { return rstPin >= 0; }
   void rstLevel(bool high) { if (rstPin >= 0) digitalWrite(rstPin, high ? HIGH : LOW); }
-  void reconfigure() { cfgStep = 0; cfgPending = phase == RUN; }   // send the Set Feature commands again (extras / magnetometer changed)
+  void reconfigure() { cfgStep = 0; cfgPending = phase == RUN; gapEstUs = 0; }   // send the Set Feature commands again (extras / magnetometer changed)
   bool ok() const { return phase == RUN; }
   bool step(uint32_t now);              // at most one I2C transaction; true if it used the bus
 
