@@ -375,6 +375,12 @@ simulation (`tests/fw/bno085_poll_check.cpp`, transfers timed at 400 kHz) the em
 from 5.5 / 7.1 / 8.8 to 1.8 / 2.1 / 2.3 at a 9 / 10 / 11 ms interval, with every quaternion read and the mean delay
 from "made" to "read" (the read itself included) from 913 µs to 896–1028 µs. Purpose: fewer transfers on a bus whose
 contact is disturbed during handling. Whether that lowers the IMU restart rate is **not known** (the restarts are the
-BNO085's own resets, see *What the IMUs answered*); compare restarts per hour of handling before and after. Not
-measured on the board yet: `rates_hz`, and the empty-poll counts (`s` in the Serial Monitor prints `polls N (M empty)`).
+BNO085's own resets, see *What the IMUs answered*); compare restarts per hour of handling before and after.
+Measured on the board (2026-12-15, juno, Teensy on USB COM5, six IMUs on the bench, 30 s S999 recordings in a temporary
+data folder): `s` with extras off showed ~100 quaternions/s per IMU, 0.58 empty reads per quaternion and 0 I2C
+errors. With accelerometer + gyroscope on and the magnetometer comparison off, `rates_hz` was quaternion 90.7–91.5,
+accelerometer 62.6–63.4, gyroscope 49.5–49.8. With the lab's setting (magnetometer comparison 50 Hz, so the rotation
+vector is a fourth report) it was quaternion 59.0–59.1, accelerometer 56.0–57.2, gyroscope 49.5–49.8, rotation vector
+49.6–49.8: the same as the 2.8 recordings of 2026-12-14 (quaternion ~59–62), i.e. the bus is still saturated with four
+reports and 2.9 neither gains nor loses rate there. No 2.8 bench run under the same conditions was made.
 Works with every GUI version; nothing in the link protocol changed.
