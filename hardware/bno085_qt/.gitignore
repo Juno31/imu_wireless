@@ -1,0 +1,4 @@
+# KiCad local state and intermediate files (build/ and __pycache__/ are ignored at the top level)
+*.kicad_prl
+*-backups/
+fab/gerber/

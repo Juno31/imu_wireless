@@ -1,0 +1,4 @@
+(fp_lib_table
+  (version 7)
+  (lib (name "bno085_qt")(type "KiCad")(uri "${KIPRJMOD}/bno085_qt.pretty")(options "")(descr "BNO085 board: CEVA LGA-28 land pattern, 2.5 mm plated hole"))
+)
