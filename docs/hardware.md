@@ -39,7 +39,7 @@ Pin-level drawing: [hardware/wiring.html](../hardware/wiring.html) (regenerate w
 ## Firmware (once per board, Arduino IDE 2)
 
 **Teensy 4.1:** board *Teensy 4.1*, USB Type *Serial* (Teensy package tested 1.62.0). No library to install.
-Upload `firmware/teensy_imu_wifi/teensy_imu_wifi.ino` (version 2.8, written for the Adafruit PCA9546A + BNO085).
+Upload `firmware/teensy_imu_wifi/teensy_imu_wifi.ino` (version 2.9, written for the Adafruit PCA9546A + BNO085).
 The GUI shows the version the board runs (Settings → IMU recording); features marked *firmware 2.x* below need at
 least that version on the board.
 
@@ -367,3 +367,14 @@ accelerometer / gyroscope packet but waits until the next quaternion is due. Ser
 recording's `rates_hz`: quaternions should stay at the quaternion-only level, accelerometer / gyroscope ≈ 50.
 If they do not, the next steps are the INT wires (`IMU_INT`, no empty polls) or non-blocking I2C so both buses
 transfer at once.
+
+**Fewer empty polls (firmware 2.9, 2026-12-15).** Up to 2.8 the firmware looked for the next quaternion from 60 % of
+`REPORT_US` on, every 600 µs. 2.9 measures each IMU's real quaternion interval (`gapEstUs`, the BNO085 picks its own
+rate) and starts looking at 85 % of it; a quaternion found at the very first look shortens the wait by 5 %. In the PC
+simulation (`tests/fw/bno085_poll_check.cpp`, transfers timed at 400 kHz) the empty header reads per quaternion went
+from 5.5 / 7.1 / 8.8 to 1.8 / 2.1 / 2.3 at a 9 / 10 / 11 ms interval, with every quaternion read and the mean delay
+from "made" to "read" (the read itself included) from 913 µs to 896–1028 µs. Purpose: fewer transfers on a bus whose
+contact is disturbed during handling. Whether that lowers the IMU restart rate is **not known** (the restarts are the
+BNO085's own resets, see *What the IMUs answered*); compare restarts per hour of handling before and after. Not
+measured on the board yet: `rates_hz`, and the empty-poll counts (`s` in the Serial Monitor prints `polls N (M empty)`).
+Works with every GUI version; nothing in the link protocol changed.
