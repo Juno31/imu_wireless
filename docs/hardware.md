@@ -36,7 +36,8 @@ firmware: it looks for an IMU at 0x4A, then 0x4B. The Qwiic / STEMMA QT plug has
 the **same Teensy pins as the first module** (table above; user, 2026-12-15). The only difference: each bus goes
 through an Adafruit 5961 STEMMA QT breakout soldered to the perfboard (perfboard v5 layout, 12 wires: pins 16 / 17 to
 breakout A, pins 19 / 18 to breakout B, 3V3 and GND to both). It has no IMU / mux RST wires, no bus power switches and
-no supply-monitor wires. With firmware 2.10 it was wired differently (SparkFun TCA9548A muxes, bus A on Wire2 24 / 25,
+no supply-monitor wires. The board as built (hole by hole, with a 3D view) is in
+[hardware/perfboard/](../hardware/perfboard/README.md). With firmware 2.10 it was wired differently (SparkFun TCA9548A muxes, bus A on Wire2 24 / 25,
 bus B on Wire1 16 / 17); 2.11 no longer supports that wiring.
 
 - Power: a USB power bank into the Teensy. The XIAO takes 5 V from Teensy VIN; its own regulator makes 3.3 V.

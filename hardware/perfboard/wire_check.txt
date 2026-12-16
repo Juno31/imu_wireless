@@ -1,0 +1,5 @@
+PASS  A insulation of two wires never intersects (centre distance >= 1.4 mm, 3 mm around a shared pin excluded)
+PASS  B no wire passes through another pin stub
+PASS  C each wire ends on the hole gen_final.py names (12 wires)
+PASS  D wires stay close to the board (largest lift <= 3 x OD): max lift 3.15 mm
+lengths (insulated + 2 x strip, mm): 1: 22, 2: 22, 3: 29, 4: 30, 5: 49, 6: 30, 7: 23, 8: 28, 9: 49, 10: 72, 11: 74, 12: 33
