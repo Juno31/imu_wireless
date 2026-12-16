@@ -238,6 +238,16 @@ arduino-cli compile --upload -p COM5 --fqbn teensy:avr:teensy41:usb=serial firmw
 arduino-cli compile --upload -p COM6 --fqbn esp32:esp32:XIAO_ESP32S3:USBMode=hwcdc,CDCOnBoot=default firmware/esp32_wifi_bridge
 ```
 
+**Bridge on a XIAO ESP32-C3 (bridge 1.4, 2026-12-16).** The perfboard module's bridge is a XIAO ESP32-C3, because no
+second S3 was at hand. It is wired to the same XIAO pads (D7 RX ← Teensy pin 8, D6 TX → Teensy pin 7, 5V ← VIN, GND);
+on the C3 these are GPIO 20 / 21, which the sketch picks by itself when it is built for the C3. The C3 has no user LED,
+so the bridge shows nothing on the board. Build it with:
+```
+arduino-cli compile --upload -p COM3 --fqbn esp32:esp32:XIAO_ESP32C3 firmware/esp32_wifi_bridge
+```
+Checked on 2026-12-16 with the C3 on USB: it starts, makes its own network on channel 6 and starts ESP-NOW. Not yet
+checked: frames from the Teensy through the C3, the ESP-NOW link to a dongle, and WiFi range with the C3's antenna.
+
 ### After an IMU restart (heading check)
 
 The game rotation vector has no magnetometer, so its heading is set when the BNO085 starts. An IMU that restarts after

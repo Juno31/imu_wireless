@@ -1,12 +1,12 @@
 // =====================================================================
-//  WiFi bridge for the wireless IMU logger - Seeed XIAO ESP32-S3.
+//  WiFi bridge for the wireless IMU logger - Seeed XIAO ESP32-S3 (or, since 1.4, a XIAO ESP32-C3: see BOARD).
 //  Passes the Teensy's packets (Serial2, 1 Mbaud) to the PC and the PC's commands back, over one of two links:
 //   - WiFi: TCP, the PC joins the same network (or the bridge's own network). As before.
 //   - ESP-NOW: to the USB dongle on the PC (XIAO ESP32-C3, esp32_espnow_dongle). The PC needs no WiFi for it.
 //  Both are on at the same time; nothing to switch. See ESP-NOW below.
 //
 //  WIRING (pin-level drawing: hardware/wiring.html)
-//   XIAO D7 (RX, GPIO44) <- Teensy pin 8 (TX2) | XIAO D6 (TX, GPIO43) -> Teensy pin 7 (RX2)
+//   XIAO D7 (RX, GPIO44; C3: GPIO20) <- Teensy pin 8 (TX2) | XIAO D6 (TX, GPIO43; C3: GPIO21) -> Teensy pin 7 (RX2)
 //   D6 / D7 are also the ESP32's UART0: at power-up the chip prints its boot log on D6. The Teensy ignores it,
 //   because it takes commands only as 'C' packets with a checksum.
 //   XIAO 5V <- Teensy VIN (5 V from USB / power bank) | XIAO GND - Teensy GND
@@ -44,6 +44,9 @@
 //
 //  BOARD: XIAO_ESP32S3 (esp32 by Espressif 3.x), USB Mode "Hardware CDC and JTAG", USB CDC On Boot "Enabled"
 //  (arduino-cli: USBMode=hwcdc,CDCOnBoot=default). With CDC off, Serial would be UART0 = D6 / D7, the Teensy link.
+//  Or XIAO_ESP32C3 (arduino-cli: --fqbn esp32:esp32:XIAO_ESP32C3, USB CDC On Boot "Enabled" is its default), wired to
+//  the same XIAO pads D6 / D7 (1.4, 2026-12-16: the perfboard module got a C3 because no second S3 was at hand).
+//  The C3 has no user LED and less RAM (400 KB, enough for the buffers below); not yet run on a real C3 bridge.
 // =====================================================================
 #include <WiFi.h>
 #include <WiFiUdp.h>
@@ -78,15 +81,22 @@
 #define AP_CHANNEL 6
 #endif
 
-#define BRIDGE_VERSION "1.3"
+#define BRIDGE_VERSION "1.4"
+#if CONFIG_IDF_TARGET_ESP32C3
+const int      PIN_RX = 20;          // XIAO ESP32-C3 D7 <- Teensy TX2 (pin 8)  (variants/XIAO_ESP32C3/pins_arduino.h)
+const int      PIN_TX = 21;          // XIAO ESP32-C3 D6 -> Teensy RX2 (pin 7)
+const int      LED = -1;             // the XIAO ESP32-C3 has no user LED
+#else
 const int      PIN_RX = 44;          // D7 <- Teensy TX2 (pin 8)
 const int      PIN_TX = 43;          // D6 -> Teensy RX2 (pin 7)
+const int      LED = LED_BUILTIN;    // XIAO ESP32-S3 user LED (GPIO21), on when low
+#endif
 const uint32_t LINK_BAUD = 1000000;  // = LINK_BAUD in teensy_imu_wifi.ino
 const uint16_t TCP_PORT = 3333, BEACON_PORT = 3334;
-const int      LED = LED_BUILTIN;    // XIAO ESP32-S3 user LED (GPIO21), on when low
 const uint16_t MAX_PAYLOAD = 1024;
 
 HardwareSerial teensy(1);            // UART1 on D6 / D7
+static inline void ledSet(int v) { if (LED >= 0) digitalWrite(LED, v); }
 WiFiServer server(TCP_PORT);
 WiFiClient client;
 WiFiUDP udp;
@@ -242,7 +252,7 @@ bool joinNet(const char* ssid, const char* pass) {
   WiFi.begin(ssid, pass);
   Serial.printf("joining %s", ssid);
   uint32_t t0 = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) { delay(250); Serial.print("."); digitalWrite(LED, !digitalRead(LED)); }
+  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) { delay(250); Serial.print("."); if (LED >= 0) digitalWrite(LED, !digitalRead(LED)); }
   Serial.println();
   if (WiFi.status() == WL_CONNECTED) return true;
   Serial.printf("WiFi: %s found but not joined (password? band?)\n", ssid);
@@ -286,7 +296,7 @@ void startWifi() {
 
 void setup() {
   Serial.begin(115200);
-  pinMode(LED, OUTPUT); digitalWrite(LED, HIGH);
+  if (LED >= 0) pinMode(LED, OUTPUT); ledSet(HIGH);
   teensy.setRxBufferSize(32768);                     // ~0.3 s of a full-speed SD download if the WiFi pauses
   teensy.begin(LINK_BAUD, SERIAL_8N1, PIN_RX, PIN_TX);
   uint64_t mac = ESP.getEfuseMac();                 // factory MAC (WiFi.macAddress() is all zeros before WiFi starts)
@@ -341,6 +351,6 @@ void loop() {
     ESP.restart();
   }
   bool pc = tcpUp() || radio.linked;
-  digitalWrite(LED, pc ? LOW : ((millis() / 500) & 1) ? LOW : HIGH);   // on = PC connected, blinking = waiting
+  ledSet(pc ? LOW : ((millis() / 500) & 1) ? LOW : HIGH);   // on = PC connected, blinking = waiting
   if (!n && !radio.streamQueued() && !radio.reliableQueued()) delay(1);
 }
