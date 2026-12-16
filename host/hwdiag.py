@@ -56,14 +56,18 @@ IDLE_END_S = 900        # the popup was left open and nothing pressed: close the
 # Teensy pins of the two I2C buses per body module (firmware/teensy_imu_wifi/board_profile.h, firmware 2.10 reports
 # "board="; older firmware = the first, Adafruit module: bus A = Wire1, bus B = Wire)
 BOARD_BUS_PINS = {
+    # 2.11: both modules on the first module's pins; "adafruit" / "sparkfun" are the 2.10 names
+    "first": {"A": "pins 16 (SCL1) and 17 (SDA1), 3.3 V and GND", "B": "pins 19 (SCL) and 18 (SDA), 3.3 V and GND"},
+    "perfboard": {"A": "pins 16 (SCL1) and 17 (SDA1) through STEMMA QT breakout A, 3.3 V and GND",
+                  "B": "pins 19 (SCL) and 18 (SDA) through STEMMA QT breakout B, 3.3 V and GND"},
     "adafruit": {"A": "pins 16 (SCL1) and 17 (SDA1), 3.3 V and GND", "B": "pins 19 (SCL) and 18 (SDA), 3.3 V and GND"},
     "sparkfun": {"A": "pins 24 (SCL2) and 25 (SDA2), 3.3 V and GND", "B": "pins 16 (SCL1) and 17 (SDA1), 3.3 V and GND"},
 }
-BUS_PINS = BOARD_BUS_PINS["adafruit"]
+BUS_PINS = BOARD_BUS_PINS["first"]
 
 
 def bus_pins(info, bus):
-    """The Teensy pins of bus A / B on the module the firmware reports (adafruit when it does not say)."""
+    """The Teensy pins of bus A / B on the module the firmware reports (the first module when it does not say)."""
     return BOARD_BUS_PINS.get((info or {}).get("board"), BUS_PINS)[bus]
 # BNO085 reset cause, SH-2 Product ID Response (the firmware prints it as "@imuid .. cause=N", 2.7)
 CAUSES = {1: "power-on reset", 2: "internal reset (reset command)", 3: "watchdog", 4: "RST pin", 5: "other"}

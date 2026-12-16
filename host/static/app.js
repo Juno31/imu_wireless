@@ -38,9 +38,12 @@
   const qconj = (q) => [q[0], -q[1], -q[2], -q[3]];
   const qnorm = (q) => { const n = Math.hypot(...q) || 1; return q.map((v) => v / n); };
   const qpos = (q) => (q[0] < 0 ? q.map((v) => -v) : q);
-  // Firmware 2.10 says which body module it runs on (board_profile.h): "board=sparkfun board_by=serial sn=21155840"
-  const BOARD_PARTS = { adafruit: "Adafruit PCA9546A + BNO085, bus A Wire1 16/17, bus B Wire 19/18",
-    sparkfun: "SparkFun TCA9548A + BNO086, bus A Wire2 24/25, bus B Wire1 16/17" };
+  // Firmware 2.10 / 2.11 says which body module it runs on (board_profile.h): "board=perfboard board_by=serial sn=21155840".
+  // 2.11: both modules on the same pins; adafruit / sparkfun are the 2.10 names.
+  const BOARD_PARTS = { first: "first module: bus A Wire1 16/17, bus B Wire 19/18, RST and power-switch wires",
+    perfboard: "perfboard module: bus A Wire1 16/17, bus B Wire 19/18 through STEMMA QT breakouts, no RST or power-switch wires",
+    adafruit: "Adafruit PCA9546A + BNO085, bus A Wire1 16/17, bus B Wire 19/18 (firmware 2.10)",
+    sparkfun: "SparkFun TCA9548A + BNO086, bus A Wire2 24/25, bus B Wire1 16/17 (firmware 2.10)" };
   function boardText(inf) {
     const by = inf.board_by === "serial" ? "by serial number" : inf.board_by === "forced" ? "set in board_profile.h"
       : inf.board_by === "unknown" ? "serial number not in board_profile.h" : inf.board_by || "";

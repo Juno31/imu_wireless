@@ -3,15 +3,15 @@
 //  Records every frame to the built-in SD card and streams it to the XIAO ESP32-S3 WiFi bridge (Serial2) and USB.
 //  Rewritten from scratch for the Adafruit parts (2026-11-28); the PC protocol is unchanged.
 //
-//  BOARDS (2.10): two modules run this sketch; board_profile.h holds what differs (I2C ports, optional wires) and
-//  picks it from the Teensy's serial number. The wiring below is the "adafruit" module. The "sparkfun" perfboard
-//  module: bus A = Wire2 (24 SCL2 / 25 SDA2), bus B = Wire1 (16 SCL1 / 17 SDA1), SparkFun TCA9548A muxes at 0x70,
-//  SparkFun BNO086 at 0x4B, no RST / power switch / supply monitor wires.
+//  BOARDS (2.10, 2.11): two modules run this sketch with the same pins (below); board_profile.h holds what differs
+//  (the optional RST / power switch / supply monitor wires) and picks it from the Teensy's serial number. The
+//  "perfboard" module has none of those wires. IMUs: SparkFun BNO086 (0x4B) or Adafruit BNO085 (0x4A).
 //
 //  WIRING (pin-level drawing: hardware/wiring.html)
 //   Bus A = Wire1: pin 16 SCL1, pin 17 SDA1 -> Mux A (PCA9546A, 0x70) IN; ch0 T1, ch1 T7, ch2 T12 (ch3 free)
 //   Bus B = Wire : pin 19 SCL,  pin 18 SDA  -> Mux B (PCA9546A, 0x70) IN; ch0 L3, ch1 L5, ch2 S2 (ch3 free)
-//   STEMMA QT cables: red 3.3 V (Teensy 3V3), black GND. BNO085 at 0x4A (DI pad open). Mux A0-A2 open.
+//   STEMMA QT / Qwiic cables: red 3.3 V (Teensy 3V3), black GND. SparkFun BNO086 at 0x4B (ADR open; Adafruit BNO085:
+//   0x4A, DI pad open). Mux A0-A2 open.
 //   pin 8 (TX2) -> XIAO D7 (RX) | pin 7 (RX2) <- XIAO D6 (TX) | VIN (5 V) -> XIAO 5V | GND -> XIAO GND
 //   RESET WIRES (set in board_profile.h: imuRst / muxRst / busPwr; -1 = not wired, everything else still works):
 //   - each BNO085 RST pad -> pins 2 3 4 (T1 T7 T12) and 5 6 9 (L3 L5 S2): hard reset of one IMU, even one that no
@@ -145,7 +145,7 @@
 #define USE_SD 0
 #endif
 #define FW_NAME "teensy_imu_wifi"
-#define FW_VERSION "2.10"
+#define FW_VERSION "2.11"
 #ifndef BUS_PWR_ON
 #define BUS_PWR_ON LOW               // gate level that switches the bus on (P-MOSFET: low)
 #endif
@@ -917,7 +917,7 @@ void setup() {
   say("# Teensy 4.1 IMU logger %s %s: %d x %s, %lu Hz frames", FW_NAME, FW_VERSION, NIMU, board->parts,
       (unsigned long)(1000000UL / FRAME_US));
   say("# board %s (Teensy serial %lu, %s)", board->name, (unsigned long)boardSn,
-      !strcmp(boardBy, "serial") ? "found by serial number" : !strcmp(boardBy, "forced") ? "set by BOARD_PROFILE" : "serial number not in board_profile.h: adafruit wiring");
+      !strcmp(boardBy, "serial") ? "found by serial number" : !strcmp(boardBy, "forced") ? "set by BOARD_PROFILE" : "serial number not in board_profile.h: first module's wiring");
 #if USE_SD
   uint32_t t0 = millis(), t1 = t0, t2 = t0, t3 = t0;       // 2.8: how long each SD step takes at start (@info sd_ms=)
   sdOk = sd.begin(SdioConfig(FIFO_SDIO)); t1 = t2 = t3 = millis();

@@ -1,6 +1,6 @@
-"""Firmware 2.10: the board profiles (firmware/teensy_imu_wifi/board_profile.h), compiled on the PC against the
-Arduino stand-ins (fw/board_profile_check.cpp). The first module's wiring must stay exactly as before; the perfboard
-module (SparkFun muxes and BNO086) gets its own I2C ports; the Teensy's serial number picks the profile. A forced
+"""Firmware 2.10 / 2.11: the board profiles (firmware/teensy_imu_wifi/board_profile.h), compiled on the PC against
+the Arduino stand-ins (fw/board_profile_check.cpp). The first module's wiring must stay exactly as before; since 2.11
+the perfboard module uses the same I2C pins without the optional wires; the Teensy's serial number picks the profile. A forced
 profile (BOARD_PROFILE=2) is compiled too. Skipped when no g++ is installed."""
 import os
 import shutil
@@ -34,7 +34,7 @@ class FwBoardProfile(unittest.TestCase):
     def test_forced_profile(self):
         r = self.run_check("-DBOARD_PROFILE=2")
         self.assertEqual(r.returncode, 0, r.stdout)
-        self.assertIn("forced: serial 21570640 -> sparkfun", r.stdout)
+        self.assertIn("forced: serial 21570640 -> perfboard", r.stdout)
 
     def test_sketch_takes_the_wiring_from_the_profile(self):
         s = open(INO, encoding="utf-8").read()
