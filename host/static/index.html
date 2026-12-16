@@ -47,7 +47,7 @@
   </div>
   <a class="btn small ghost tbicon imu-only" href="/spine" target="_blank" aria-label="Spine view" style="text-decoration:none" title="Calibrated 3D spine view (new tab)">Spine view<i class="ic ic-external" aria-hidden="true"></i></a>
   <button class="btn small ghost tbicon" id="btnKeys" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)"><i class="ic ic-keyboard" aria-hidden="true"></i>Keys</button>
-  <button class="btn small ghost tbicon" id="btnSettings" aria-label="Settings" title="GoPro cameras, Delsys EMG, IMU recording on / off and options, colour theme (S)"><i class="ic ic-settings" aria-hidden="true"></i>Settings</button>
+  <button class="btn small ghost tbicon" id="btnSettings" aria-label="Settings" aria-controls="drawer" aria-expanded="false" title="GoPro cameras, Delsys EMG, IMU recording on / off and options, colour theme (S)"><i class="ic ic-settings" aria-hidden="true"></i>Settings</button>
 </header>
 
 <div id="banners"></div>
@@ -150,8 +150,10 @@
 
   <!-- ================= 1 · Connect & check ================= -->
   <section class="view" data-view="connect">
-    <div class="viewhead"><span class="stepn">1</span><h1>Connect &amp; check</h1>
-      <span class="hint">find the bridge (WiFi or USB dongle), connect, and check every wire, mux and IMU</span></div>
+    <div class="viewhead">
+      <h1>Connect &amp; check</h1>
+      <a class="next" href="#session">Next · Session<i class="ic ic-arrow" aria-hidden="true"></i></a>
+    </div>
     <div class="slot" data-slot="tiles"></div>
     <!-- Record IMU off (Settings > IMU recording): the board cards are hidden, the connection check keeps the EMG chain -->
     <section class="card stepcard imuoff-note imuoff-only">
@@ -161,62 +163,81 @@
       <div class="row"><button class="btn small" type="button" data-open-imu-settings><i class="ic ic-settings" aria-hidden="true"></i>Settings · IMU recording</button></div>
     </section>
     <div class="cxrow">
-      <section class="card stepcard imu-only">
-        <h2>Board <span class="hint" id="linkNote"></span></h2>
-        <h3>WiFi bridges found</h3>
-        <div id="wifiList" class="blist"><div class="empty">Looking for bridges…</div></div>
-        <p class="cap" id="beaconHint"></p>
-        <div class="frow">
-          <input id="addr" class="mono" placeholder="192.168.4.1 or imu-wifi.local" spellcheck="false">
-          <button class="btn" id="connWifi">Connect WiFi</button>
-        </div>
-        <h3>USB cable (Teensy)</h3>
-        <div class="frow">
-          <select id="usbPort"></select>
-          <button class="btn" id="connUsb">Connect USB</button>
-        </div>
-        <h3>USB dongle (ESP-NOW) <span class="hint" id="dgState">not connected</span></h3>
-        <div class="frow">
-          <select id="dgPort" title="COM port of the XIAO ESP32-C3 dongle (firmware esp32_espnow_dongle). The PC's own WiFi is not used."></select>
-          <button class="btn" id="connDongle">Connect dongle</button>
-        </div>
-        <div id="dgSeen" class="blist dg-seen"><div class="empty">Bridges the dongle hears show here.</div></div>
-        <div class="frow">
-          <label class="hint" for="dgRate">Radio rate</label>
-          <select id="dgRate" disabled title="Transmit rate of both ends. 1 Mbps reaches furthest; a faster rate keeps each packet shorter on the air (more room for frames and a quicker SD fetch) but reaches less far. Compare them with the link test.">
-            <option value="0">1 Mbps (default, longest range)</option><option value="1">2 Mbps</option><option value="2">5.5 Mbps</option>
-            <option value="3">11 Mbps</option><option value="4">6 Mbps (OFDM)</option><option value="5">12 Mbps (OFDM)</option><option value="6">24 Mbps (OFDM)</option>
-          </select>
-          <button class="btn small" id="dgAny" disabled title="Forget the pairing: connect to the first bridge heard that has no dongle">Any bridge</button>
-        </div>
-        <h3>Link test <span class="hint" id="ltState"></span></h3>
-        <div class="frow">
-          <input id="ltLabel" class="mono" placeholder="label, e.g. worn_2m" spellcheck="false" maxlength="40">
-          <select id="ltSecs" class="lt-secs"><option value="15">15 s</option><option value="30" selected>30 s</option><option value="60">60 s</option><option value="120">120 s</option></select>
-          <label class="hint nw" title="Stream accelerometer + gyroscope during the test, as in a recording (the heavier stream)"><input type="checkbox" id="ltExtras" checked> acc + gyro</label>
-          <button class="btn" id="btnLinkTest" title="Measure this link: frames lost, delay, command round trip, radio counters. Works on any link (dongle, WiFi, USB), so they can be compared. Saved in data/link_tests.">Test link</button>
-        </div>
-        <p class="cap mono lt-out" id="ltOut">No test yet. Results are saved in data/link_tests.</p>
-        <div class="frow end"><button class="btn ghost" id="disconnect">Disconnect</button></div>
-        <p class="cap">Recording options and GoPro cameras: <a href="#" id="linkSettings">Settings</a> (key <kbd>S</kbd>).</p>
-      </section>
+      <div class="cx-side">
+        <section class="card stepcard board-controls imu-only">
+          <h2>Board <button class="btn small ghost" id="disconnect"><i class="ic ic-unlink" aria-hidden="true"></i>Disconnect</button></h2>
+          <p class="cap" id="linkNote" role="status"></p>
+          <div>
+            <label for="addr">WiFi bridge</label>
+            <div id="wifiList" class="blist"><div class="empty">Looking for bridges…</div></div>
+            <div class="frow">
+              <input id="addr" class="mono" placeholder="IP or hostname" spellcheck="false">
+              <button class="btn small" id="connWifi"><i class="ic ic-link" aria-hidden="true"></i>Connect WiFi</button>
+            </div>
+          </div>
+          <div>
+            <label for="usbPort">USB cable (Teensy)</label>
+            <div class="frow">
+              <select id="usbPort"></select>
+              <button class="btn small" id="connUsb"><i class="ic ic-link" aria-hidden="true"></i>Connect USB</button>
+            </div>
+          </div>
+          <div>
+            <label for="dgPort">USB dongle (ESP-NOW)</label>
+            <div class="frow">
+              <select id="dgPort" title="COM port of the XIAO ESP32-C3 dongle (firmware esp32_espnow_dongle). The PC's own WiFi is not used."></select>
+              <button class="btn small" id="connDongle"><i class="ic ic-link" aria-hidden="true"></i>Connect dongle</button>
+            </div>
+          </div>
+          <details class="cx-tools">
+            <summary>Link test <span class="hint" id="ltState"></span></summary>
+            <div class="frow">
+              <input id="ltLabel" aria-label="Link test label" class="mono" placeholder="label, e.g. worn_2m" spellcheck="false" maxlength="40">
+              <select id="ltSecs" aria-label="Test duration" class="lt-secs"><option value="15">15 s</option><option value="30" selected>30 s</option><option value="60">60 s</option><option value="120">120 s</option></select>
+            </div>
+            <div class="frow">
+              <label class="hint nw" title="Stream accelerometer + gyroscope during the test, as in a recording (the heavier stream)"><input type="checkbox" id="ltExtras" checked> acc + gyro</label>
+              <button class="btn" id="btnLinkTest" title="Measure this link: frames lost, delay, command round trip, radio counters. Works on any link (dongle, WiFi, USB), so they can be compared. Saved in data/link_tests.">Test link</button>
+            </div>
+            <p class="cap mono lt-out" id="ltOut">No test yet. Results are saved in data/link_tests.</p>
+          </details>
+          <details class="cx-tools" id="boardOptions">
+            <summary>Options <span class="hint">Radio &amp; WiFi</span></summary>
+            <p class="cap" id="dgState"></p>
+            <div id="dgSeen" class="blist dg-seen"><div class="empty">Bridges the dongle hears show here.</div></div>
+            <div class="frow">
+              <label class="hint" for="dgRate">Radio rate</label>
+              <select id="dgRate" disabled title="Transmit rate of both ends. 1 Mbps reaches furthest; a faster rate keeps each packet shorter on the air (more room for frames and a quicker SD fetch) but reaches less far. Compare them with the link test.">
+                <option value="0">1 Mbps (default, longest range)</option><option value="1">2 Mbps</option><option value="2">5.5 Mbps</option>
+                <option value="3">11 Mbps</option><option value="4">6 Mbps (OFDM)</option><option value="5">12 Mbps (OFDM)</option><option value="6">24 Mbps (OFDM)</option>
+              </select>
+              <button class="btn small" id="dgAny" disabled title="Forget the pairing: connect to the first bridge heard that has no dongle">Any bridge</button>
+            </div>
+            <p class="cap" id="beaconHint"></p>
+            <p class="cap">Recording and cameras · <a href="#" id="linkSettings">Settings</a> <kbd>S</kbd></p>
+          </details>
+        </section>
+        <section class="card stepcard cx-check">
+          <h2>Check first</h2>
+          <div class="cx-detail hidden" id="connDetail"></div>
+          <ul class="cx-probs" id="connProblems"></ul>
+          <p class="cap">Select a wire or part to inspect it. To skip an IMU, select it and choose <b>Exclude</b>. This stops checks, display and recording for that IMU. <b>Include</b> restores it.</p>
+        </section>
+      </div>
       <section class="card stepcard cx-card">
-        <h2>Connection check · live pin-out <span class="pill" id="connPill">—</span><span class="spacer"></span>
-          <span class="hint" id="connScan"></span>
+        <h2>Connection check <span class="pill" id="connPill">—</span><span class="spacer"></span>
           <button class="btn small" id="btnHwDiag" title="Guided bench check with the Teensy on this PC's USB: muxes, IMUs, I2C errors, power switches, SD card, bridge wires and a cable wiggle test"><i class="ic ic-target" aria-hidden="true"></i>Hardware diagnose</button>
           <button class="btn small" id="btnConnScan" title="Restart the IMUs: each one reports OK or why not (r)"><i class="ic ic-refresh" aria-hidden="true"></i>Re-scan IMUs</button></h2>
-        <div class="ctiles" id="connTiles"></div>
-        <div class="cx-grid">
-          <div class="cx-map" id="connMap"></div>
-          <div class="cx-side">
-            <h3>Check first</h3>
-            <ul class="cx-probs" id="connProblems"></ul>
-            <div class="cx-detail hidden" id="connDetail"></div>
-            <div class="cx-legend"><span><i class="sw st-ok"></i>working</span><span><i class="sw st-warn"></i>marginal</span>
-              <span><i class="sw st-bad"></i>broken</span><span><i class="sw"></i>no evidence yet</span><span><i class="sw st-off"></i>excluded</span></div>
-            <p class="hint">Click a wire or part for its evidence. An IMU that is not used: click it, then <b>Exclude</b> (it is then not checked, shown or recorded; <b>Include</b> brings it back). Wire colours: orange 5 V, red 3.3 V, black/white GND, blue SDA, yellow SCL,
-              green Teensy TX2 → XIAO RX, teal XIAO TX → Teensy RX2, blue dashes WiFi. All Teensy pins 3.3 V only.</p>
-          </div>
+        <div class="cx-map" id="connMap"></div>
+        <div class="cx-legend"><span><i class="sw st-ok"></i>working</span><span><i class="sw st-warn"></i>marginal</span>
+          <span><i class="sw st-bad"></i>broken</span><span><i class="sw"></i>no evidence yet</span><span><i class="sw st-off"></i>excluded</span></div>
+        <div class="cx-bottom">
+          <details class="cx-tools">
+            <summary>Link details <span class="hint" id="connScan"></span></summary>
+            <div class="ctiles" id="connTiles"></div>
+            <p class="cap">Wire colours · orange 5 V, red 3.3 V, black/white GND, blue SDA, yellow SCL, green Teensy TX2 → XIAO RX, teal XIAO TX → Teensy RX2, blue dashes WiFi. All Teensy pins 3.3 V only.</p>
+          </details>
+          <button class="btn small ghost" type="button" id="mapZoom" aria-controls="connMap" aria-pressed="false">Enlarge</button>
         </div>
       </section>
     </div>
@@ -263,12 +284,11 @@
       </section>
     </div>
     <div class="slot" data-slot="log"></div>
-    <div class="viewnext"><a class="btn" href="#session">Next: 2 · Session ›</a></div>
   </section>
 
   <!-- ================= 2 · Sensor calibration (per board, before or apart from a session) ================= -->
   <section class="view" data-view="sensorcal" hidden><!-- hidden 2026-12-04: result not applied to recordings yet -->
-    <div class="viewhead"><span class="stepn">2</span><h1>Sensor calibration</h1>
+    <div class="viewhead"><h1>Sensor calibration</h1>
       <span class="hint">six-face jig calibration · per board · before or apart from the session</span></div>
     <div class="formgrid">
       <section class="card stepcard">
@@ -304,7 +324,7 @@
 
   <!-- ================= 2 · Session & participant ================= -->
   <section class="view" data-view="session">
-    <div class="viewhead"><span class="stepn">2</span><h1>Session &amp; participant</h1>
+    <div class="viewhead"><h1>Session &amp; participant</h1>
       <span class="hint">one record per participant and day · saved in the subject folder and copied into every trial</span></div>
     <div class="formgrid">
       <section class="card stepcard wide" id="ppCard">
@@ -352,7 +372,7 @@
 
   <!-- ================= 3 · Calibration: Camera (once per placement) and Sensor (per participant) subtabs ================= -->
   <section class="view" data-view="cal">
-    <div class="viewhead"><span class="stepn">3</span><h1>Calibration</h1>
+    <div class="viewhead"><h1>Calibration</h1>
       <div class="seg calsub" id="calSub" title="Camera: once per camera placement · Sensor: per participant">
         <button data-v="camera">Camera</button><button data-v="sensor" class="on">Sensor</button></div>
       <span class="hint" id="calSubHint">per participant: jig alignment (3a) · still hold (3b) and forward bend (3c), recorded and saved here · EMG offset (3d)</span></div>
@@ -514,10 +534,15 @@
           <div class="taskrow">
             <label class="f-task hidden">Task<select id="taskSel"></select></label>
             <label class="f-trialn">Trial<input id="trial" type="number" min="1" step="1" placeholder="1" autocomplete="off"></label>
+            <button class="btn small ghost" type="button" popovertarget="trialDetails">Trial details</button>
           </div>
-          <p class="cap taskinfo" id="taskInfo"></p>
-          <div class="takepath mono" id="takePath" title="Where the next trial is saved"></div>
-          <p class="cap mono" id="stSdLine"></p>
+          <div class="card" popover id="trialDetails" aria-label="Trial details">
+            <div class="fileshead"><h2>Trial details</h2><div class="spacer"></div>
+              <button class="btn small ghost iconly" type="button" popovertarget="trialDetails" popovertargetaction="hide" aria-label="Close trial details"><i class="ic ic-x" aria-hidden="true"></i></button></div>
+            <p class="cap taskinfo" id="taskInfo"></p>
+            <div class="takepath mono" id="takePath" title="Where the trial is saved"></div>
+            <p class="cap mono" id="stSdLine"></p>
+          </div>
           <div class="rzrow imu-only" id="recRezero"><span class="cap rzmsg" id="recRezeroMsg"></span></div>
           <div class="camstrip" id="camStrip" title="GoPro cameras (USB or WiFi): started before and stopped after each trial (Settings → GoPro cameras)"></div>
         </div>
@@ -535,7 +560,7 @@
   </section>
 
   <section class="view" data-view="mvc">
-    <div class="viewhead"><span class="stepn">5</span><h1>MVC / RVC</h1>
+    <div class="viewhead"><h1>MVC / RVC</h1>
       <span class="hint">EMG only (Delsys Trigno), after the task trials: maximal and reference contractions for EMG normalization · the IMU board is not used</span></div>
     <div class="mv-main">
       <div class="mv-sig"><div class="slot" data-slot="emg"></div>
@@ -631,7 +656,7 @@
 <!-- Settings drawer: IMU recording, Delsys EMG, GoPro cameras, appearance. Two columns of cards on a wide window
      (left: IMU, cameras, appearance; right: EMG); one column in that order on a narrow one (app.css). -->
 <div class="scrim hidden" id="scrim"></div>
-<aside class="drawer" id="drawer" aria-hidden="true" aria-label="Settings">
+<aside class="drawer" id="drawer" inert aria-hidden="true" aria-label="Settings">
   <div class="drawerhead"><h2>Settings</h2><button class="btn small ghost iconly" id="btnCloseDrawer" title="Close (Esc)" aria-label="Close"><i class="ic ic-x" aria-hidden="true"></i></button></div>
 
   <div class="drawercol">

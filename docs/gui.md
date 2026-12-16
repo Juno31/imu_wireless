@@ -11,19 +11,25 @@ Python standard library plus numpy and pandas; pyserial is needed only for the U
 their versions are fixed in `environment.yml` (conda) and `requirements.txt` (without conda); `setup.bat` installs
 them (README, *Set up the program*).
 
-The pages follow the IMU DAQ GUI's layout: the step strip in the top bar, one page per step, and on Task recording
-(windows 1280 px wide or more) three columns: devices, trial setup, Saved recordings and the event log (left), the live
-IMU and EMG signals (middle), the spine panel over the whole height (right), and the transport bar at the bottom. The
-spine panel can be closed with its × button or with *Settings → IMU recording → Show the spine view in Task recording*
-(saved in this browser; the switch brings it back). Closed, the 3D view stops rendering and Saved recordings and the
-event log take the right column. Recordings are the same either way.
+The top bar keeps the seven steps in order. An underline marks the current step and a check marks a completed
+step. Select the IMU or EMG summary for device details. On smaller screens the steps move to a second row.
+
+At widths of 1280 px and above, **Task recording** puts the device status, trial setup, saved recordings and
+event log on the left, live IMU and EMG signals in the middle and the spine view on the right. The recording
+controls stay at the bottom. Select an IMU or EMG section heading to collapse it and give the other signals more
+room. Open **Trial details** next to the trial number for the task instructions, destination folder and SD status.
+Close it with **Esc** or its × button.
+
+Use the spine panel’s × button or *Settings → IMU recording → Show the spine view in Task recording* to hide
+the model. The browser remembers the choice. The model stops rendering and the recordings and log move to the
+right column. Use the same setting to bring the model back. These display choices leave the recordings unchanged.
 
 | Step | What you do |
 |---|---|
 | **1 · Connect & check** | Bridges announce themselves every second and are listed; click *Connect*, or type the address (`192.168.4.1` on the bridge's own network). *Connect USB* uses the Teensy's cable instead (same protocol). The [connection check](#connection-check-step-1) shows every wire live. Recording options and GoPro cameras: *Settings*. |
 | **2 · Session & participant** | One page, one form, one **Save**: test date, subject ID, name, group, age, sex, height, weight and notes → one record `data/<date>/<subject>/session_record.json` (and a row in `participants.xlsx`; BMI is calculated on saving). The height scales the spine model. The list of all participants above the form is sorted by Subject ID, lowest number first (IDs without a number last). Subject IDs are **S and three digits** (S021); typing `s21` or `21` gives S021, and **+ New participant** takes the next free number (highest ID below S900, plus one; S900 to S999 are kept for tests, S999 is the test subject). Participants that already have an ID of another form (MAGTEST) keep it. The chosen date and participant stay chosen: only a choice made in a window is saved, and every other open GUI tab (and Data review) takes it over, so the last choice wins. **Delete** on a row first shows what exists for that ID (recordings by kind, MVC / RVC repetitions, session days, files, size); with recordings, the ID must be typed to confirm. Nothing is erased: every `data/<date>/<subject>/` folder is moved to `data/_deleted/<time>_<subject>/` with a `deleted.json` (the participants.xlsx row and the counts), and the row leaves participants.xlsx. Camera and six-face jig calibration recordings stay in place unless unticked, because other participants' recordings use them. To undo, move the folders back and press Save in step 2. Older records with more fields (times, location, team, health items) stay readable, and those fields are kept when such a record is saved again. |
 | **3 · Calibration** (subtabs *Camera* and *Sensor*, 2026-12-12) | **Camera** subtab: **once per camera placement, not per participant** (user, 2026-12-12). Two steps (user, 2026-12-13): **A · Lens, each camera**, one tile per camera with the still of its newest video (*Take view image* records 1.5 s on that camera so the image shows what it sees now) and *Record lens*, which records that camera only (task `camlens`, `<subject>_camlens_trialNN`) while the board is moved in front of it; **B · Placement, all cameras**, *Record placement* (task `camcal`, `<subject>_camcal_trialNN`) with the board flat on the floor. Video only, no IMU, no EMG, saved under the participant chosen in step 2 (or `sub01`). After Stop the videos are copied and the lens / placement are computed by themselves, with a progress bar, and the cards show the results and what is in use. Every recording uses the last calibration that passed its checks and was recorded before it, from any date or participant. See *Camera calibration* under the GoPro section. **Sensor** subtab (the earlier step 3), **per participant, in two groups.** **IMU** (with the live IMU signals): **a · jig alignment** (all IMUs in the jig, same orientation: tilt and heading against a reference IMU → `jig_alignment.json`), then on the body **b · still hold** (key `C`: records 5 / 10 / 20 s, stops by itself, saved as `<subject>_calstill_trialNN`) and **c · forward bend** (key `B` to start and stop, saved as `<subject>_calbend_trialNN`) → the spine calibration saved with every trial (`spine_cal.json`). There is no separate Static task any more; earlier recordings can be picked under *Use an earlier recording*. The IMU calibration recordings (a–c and the heading re-zero) are IMU only: they never start the Trigno base, so an EMG problem cannot warn during or block them. **EMG** (with the live EMG signals): **d · EMG offset**, a 5 / 10 / 20 s resting baseline (relaxed, still), saved under `mvc_rvc/<subject>_rest_repNN` → `rest_mV` per sensor in `normalization.json`. |
-| **4 · Task recording** | Live signals first: slim status and trial header, all IMUs and the EMG traces below. task (from `tasks.json`) and trial, **Space** = start / stop, **M** = marker, **Z** = zero the display. The step counts as done once every task has 3 saved trials for this date and participant (or a task's own `"trials"` in `tasks.json`); each task button's tooltip shows the count. |
+| **4 · Task recording** | Choose a task from `tasks.json` and a trial number. **Space** starts or stops recording, **M** adds a marker and **Z** zeros the display. The step counts as done once every task has 3 saved trials for this date and participant (or a task's own `"trials"` in `tasks.json`); each task button's tooltip shows the count. |
 | **5 · MVC / RVC** | **After the task trials. EMG only (Delsys), no IMU board.** Pick a test from the editable protocol (default, lab protocol: in this order: RVC obliques, RVC erector spinae + multifidus, MVC obliques right, MVC obliques left, MVC erector spinae + multifidus; 3 reps each), the live EMG is the main view (live view starts on entering, ready / contract phases shaded on the traces); *Start rep* (**Space**) begins the EMG recording and *Stop rep* (**Space**) ends it: nothing starts or stops by itself, and all sensors' traces fit on one screen. The whole recording counts as the contraction (for an RVC, start once the hold is steady and stop before release). A rest timer follows as a guide. Per rep and sensor: MVC = peak RMS in a moving 0.5 s window inside the hold, RVC = RMS over the recording without its first and last 0.5 s. References: MVC = the largest over all MVC tests, RVC = mean of the reps (untick a rep to leave it out) → `data/<date>/<subject>/mvc_rvc/normalization.json / .csv`, written into every task trial of the participant with EMG after each rep (`emg_normalization.json`). Method and sources: *Method and sources* on the page, `host/mvc.py`. |
 | **6 · Data review** | `/review`, the IMU DAQ GUI's Review page: each IMU's angles (and acc / gyro), events, 3D replay with the **key spine angles** at the cursor (6-IMU set: flexion / lateral bend / axial rotation of upper thorax T1–T7, lower thorax T7–T12, upper lumbar T12–L3 and lower lumbar L3–L5, each upper sensor relative to the lower one and 0 in the still hold; **kyphosis** T1–T12 and **lordosis** T12–S2 as the sagittal angle between the two sensors' surfaces, standing curvature included when the calibration has a jig alignment, otherwise shown as Δ from the still hold; *Angles CSV* saves every frame), the GoPro video in step with the cursor (and *Fetch video* for a video still on the camera), the EMG-only recordings too (EMG offset, MVC and RVC reps from `mvc_rvc/`, tagged *EMG only*). The recordings list shows only the date and participant chosen in step 2 (*Only &lt;date · subject&gt;*, ticked on every page load; untick it, or press *Show all participants* in an empty list, to see everyone; a link with `?rel=` to another participant's recording unticks it). A change of participant in step 2 in another tab updates the list at once. *Only task recordings* (kept between page loads) leaves only the step 4 task trials in the list and hides the calibrations (jig, still hold, forward bend, re-zero) and the EMG-only recordings (EMG offset, MVC, RVC). For trials with EMG it shows the **EMG** card (raw envelope / 100 ms RMS / % of the MVC reference / *Processed*, time from `emg_sync_tap.json` or the PC clock) and the **EMG analysis** card (see *EMG post-processing* below). |
 | **7 · 3D markerless** | `/markerless`, after the experiment: camera self-calibration of a session from the participant's keypoints, Video pose / 3D of its trials, the 3D skeleton with the cameras next to the aligned video (2D keypoints and the 3D drawn back on the image), exports (CSV, JSON, OpenSim TRC). Details: *Step 7 · 3D markerless* under GoPro cameras. |
@@ -43,18 +49,25 @@ They feed packets built as the firmware builds them through the link parser into
 
 ### Connection check (step 1)
 
-A live drawing of the body module (`static/connections.js`): Teensy, bridge, both muxes and every IMU with its wires,
-each part OK or with the fault found (`@scan` / `@pod` lines of the firmware), a *Check first* list, and a reset
-button on each problem. Cards on the same page: **Hardware reset**, **IMU restarts** (per IMU: restarts, heading kept
-or lost, I2C errors; the log is `data/imu_restart_log.csv`) and the **USB dongle**.
+The status strip summarizes the board, IMUs, storage, cameras and EMG. Select **WiFi** or **Radio**, **Board**,
+**IMU** or **SD card** to inspect the corresponding connection. **Cameras** and **EMG** open their settings.
+In **Board**, expand **Link test** to measure the connection or **Options** to manage the radio and WiFi.
+Options opens automatically when a dongle connects.
+
+**Connection check** draws the Teensy, bridge, both muxes and every IMU with its wires. The display uses the
+firmware’s `@scan` and `@pod` reports. Select a wire or part to inspect it under **Check first**, where faults
+and available actions appear. Use **Enlarge** for pin labels, **Fit** to see the whole diagram again and
+**Link details** for individual link states and wire colours. Scroll down for **Hardware reset** and
+**IMU restarts**, including heading status and I2C errors. The restart log is `data/imu_restart_log.csv`.
+
 **Cameras in the drawing** (2026-12-11): while video is on (Settings → GoPro cameras), the GoPros are drawn top right,
 from the PC: over **USB** one cable per camera; over **WiFi (COHN)** the PC goes to a box for the WiFi network (its name
 from the camera setup; a router or the PC's hotspot) and from there to each camera. Each camera box shows the GUI's
 name (cam1, cam2, …), over WiFi also the camera's own name (e.g. GoPro 8587), its address, the band it was set up on
 (2.4 / 5 GHz) and the battery; its state is READY, REC, COPYING, a warning for battery below 20 % or SD below 5 GB
 (the limits of the Cameras card in the top bar, lab thresholds), OFFLINE, or NOT FOUND (set up for WiFi on this PC but
-never answered). Not connected yet: one *Check first* entry with *Connect cameras*. A **Cameras** card joins the
-status cards, and *ALL CONNECTED* needs every camera ready. With video off the branch is drawn dimmed (OFF) and is
+never answered). Not connected yet: one *Check first* entry with *Connect cameras*. The **Cameras** summary shows the count of connected cameras.
+*ALL CONNECTED* needs every enabled camera ready. With video off the branch is drawn dimmed (OFF) and is
 not checked. Checked in a browser on the simulator (`--sim-gopro 3`, with and without `--sim-gopro-wifi`), not yet
 with the real cameras.
 

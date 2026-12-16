@@ -591,12 +591,12 @@
     const firstFix = (keys) => { const k = keys.find((x) => ST[x].s === "bad") || keys.find((x) => ST[x].s === "warn"); return k ? `${ST[k].title}: ${ST[k].badge}` : ""; };
     const iOff = imuOff();
     const tiles = iOff ? [["teensy", "IMU set", "", "Off", "IMU recording is off (Settings)"]] : [
-      ["wifi", ST.wifi.title.startsWith("Radio") ? "Radio link" : "WiFi link", worst(["wifi", "xiao"]), ST.wifi.s === "ok" ? `OK · ${ST.wifi.badge}` : ST.wifi.badge, ST.xiao.facts[0] || ""],
-      ["tx", "Teensy ↔ bridge", worst(["tx", "rx"]), `${linkOk}/3 OK`, firstFix(["tx", "rx"]) || "TX2 → D7 and D6 → RX2"],
+      ["wifi", ST.wifi.title.startsWith("Radio") ? "Radio link" : "WiFi link", worst(["wifi", "xiao"]), ST.wifi.s === "ok" ? `OK · ${ST.wifi.badge}` : ST.wifi.badge, ST.xiao.facts[0] || "", "stWifi"],
+      ["tx", "Teensy ↔ bridge", worst(["tx", "rx"]), `${linkOk}/3 OK`, firstFix(["tx", "rx"]) || "TX2 → D7 and D6 → RX2", "stLink"],
       ["imu_" + (USE.find((n) => ST["imu_" + n].s === "bad") || USE[0] || ORDER[0]), "IMU", worst([...ORDER.map((n) => "imu_" + n), "busA", "busB"]),
         `${imuOk} / ${USE.length} OK`, (USE.filter((n) => ST["imu_" + n].s !== "ok").map((n) => `${n} ${ST["imu_" + n].badge}`).join(" · ") || (USE.length ? "all sending" : "no IMU in use")) +
-          (nEx ? ` · ${nEx} excluded` : "")],
-      ["sd", "SD card", ST.sd.s, ST.sd.badge, ST.sd.facts[0] || ""],
+          (nEx ? ` · ${nEx} excluded` : ""), "stImu"],
+      ["sd", "SD card", ST.sd.s, ST.sd.badge, ST.sd.facts[0] || "", "stSd"],
     ];
     const eOn = emgOn(), eKeys = eOn ? ["emgsdk", "emgbase", ...emgPaired().map((x) => "emg_" + x.slot)] : [];
     const eList = emgPaired(), eAct = eList.filter((x) => ST["emg_" + x.slot] && ST["emg_" + x.slot].s === "ok").length;
@@ -616,8 +616,7 @@
         cState || `${cOkN} / ${gpCams.length} ${rec ? "REC" : "READY"}`,
         (!cState && firstFix(cKeys)) || [gpWifi() ? "WiFi" : "USB-C", bats.length ? `min battery ${Math.min(...bats)}%` : ""].filter(Boolean).join(" · ")]);
     }
-    $("connTiles").style.setProperty("--n", tiles.length);
-    const th = tiles.map(([k, label, s, big, small]) => `<button class="ctile ${s}" data-k="${k}"><span class="ctl">${esc(label)}</span>` +
+    const th = tiles.map(([k, label, s, big, small, status]) => `<button class="ctile ${s}" data-k="${k}" data-status="${status || ""}"><span class="ctl">${esc(label)}</span>` +
       `<span class="ctb"><i class="dot"></i>${esc(big)}</span><span class="cts">${esc(small)}</span></button>`).join("");
     if ($("connTiles").dataset.h !== th) {
       $("connTiles").dataset.h = th; $("connTiles").innerHTML = th;
@@ -640,7 +639,7 @@
       $("connProblems").innerHTML = probs.length ? probs.map((k) => {
         const st = ST[k];
         return `<li class="cx-prob ${st.s}" data-k="${k}"><b>${esc(st.title)}</b><span class="pill ${st.s === "bad" ? "bad" : "warn"}">${esc(st.badge)}</span><p>${esc(st.fix)}</p>${actHtml(st)}</li>`;
-      }).join("") : `<li class="cx-none">${conn || (eOn && ST.emgsdk.s === "ok") || cOkN ? "No problem found on any link." : iOff ? "IMU recording is off: nothing to check here." : "Connect a board to check it."}</li>`;
+      }).join("") : `<li class="cx-none">${conn || (eOn && ST.emgsdk.s === "ok") || cOkN ? '<i class="ic ic-check" aria-hidden="true"></i>No problem found on any link.' : iOff ? "IMU recording is off: nothing to check here." : "Connect a board to check it."}</li>`;
     }
     detail();
     const C = (S && S.conn) || {};
@@ -712,7 +711,16 @@
     return true;
   }
   $("connDetail").addEventListener("click", onAct);
-  function select(k) { sel = k; if (svg) paint(); }
+  function select(k) {
+    sel = k;
+    if (svg) paint();
+    if (k) $("connDetail").scrollIntoView({ block: "nearest" });
+  }
+  $("mapZoom").onclick = () => {
+    const enlarged = $("connMap").classList.toggle("enlarged");
+    $("mapZoom").setAttribute("aria-pressed", enlarged);
+    $("mapZoom").textContent = enlarged ? "Fit" : "Enlarge";
+  };
   function highlight(k, on) { if (svg) for (const g of svg.querySelectorAll(`[data-k="${k}"]`)) g.classList.toggle("hl", on); }
   async function scan(auto) {
     const j = await H_.api("/api/command", { cmd: "r" }).catch((e) => { H_.toast(e.message, "bad"); return null; });

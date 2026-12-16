@@ -1,37 +1,39 @@
 /* Review page (review.html): recordings list | info, transport, spine replay + signal tracks */
 .linkchip { text-decoration: none; color: var(--text); }
-.rv-shell { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 14px; padding: 14px 16px 20px; align-items: start; }
-.rv-list { position: sticky; top: 64px; max-height: calc(100vh - 80px); display: flex; flex-direction: column; gap: 8px; padding: 12px; min-width: 0; }
+.rv-shell { display: grid; grid-template-columns: clamp(280px, 21vw, 340px) minmax(0, 1fr); gap: var(--gap); padding: 10px var(--gutter) 20px; align-items: start; }
+.rv-list { position: sticky; top: calc(var(--header) + var(--gap)); max-height: calc(100dvh - var(--header) - 20px); display: flex; flex-direction: column; gap: 7px; padding: 10px; min-width: 0; }
 .rv-check { flex-direction: row; align-items: center; gap: 6px; margin: 0; font-size: 12px; }
 .rv-check input { width: auto; }
 .rv-sessions { overflow-y: auto; display: flex; flex-direction: column; gap: 5px; min-height: 0; }
-.rv-sess { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; text-align: left; font: inherit; color: inherit; cursor: pointer;
-  padding: 8px 10px; border-radius: 9px; background: var(--surface-2); border: 1px solid var(--border); }
+.rv-sess { display: grid; flex: none; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; text-align: left; font: inherit; color: inherit; cursor: pointer;
+  padding: 6px 8px; border-radius: var(--ctl-r); background: var(--surface-2); border: 1px solid var(--border); }
 .rv-sess:hover { border-color: var(--border-strong); }
 .rv-sess.on { border-color: var(--accent); background: var(--accent-soft); }
-.rv-sess .who { font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rv-sess .who { font-weight: 600; font-size: 13px; overflow-wrap: anywhere; text-wrap: balance; }
 .rv-sess .tag { align-self: center; }
 .rv-sess .meta { grid-column: 1 / -1; font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .rv-main { min-width: 0; }
-.rv-empty { padding: 40px 24px; text-align: center; color: var(--text-2); }
+.rv-empty { padding: 20px; color: var(--text-2); }
+.rv-empty b { color: var(--text); font-weight: 600; font-size: 16px; }
 .rv-empty p { margin: 6px 0 0; font-size: 13px; }
-.rv-body { display: flex; flex-direction: column; gap: 12px; }
+.rv-body { display: flex; flex-direction: column; gap: var(--gap); }
 
-.rv-info { padding: 12px 16px; }
+.rv-info { padding: 10px 12px; overflow-wrap: anywhere; }
+.rv-infohead > div { min-width: 0; }
 .rv-infohead { display: flex; align-items: flex-start; gap: 10px; }
 .rv-infohead h2 { margin: 0; font-size: 16px; }
 .rv-stats { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 6px; margin: 10px 0 0; }
-.rv-stats div { background: var(--surface-2); border-radius: 8px; padding: 5px 9px; min-width: 0; }
+.rv-stats div { border-left: 1px solid var(--border); padding: 1px 8px; min-width: 0; }
 .rv-stats dt { font-size: 11px; color: var(--text-3); }
-.rv-stats dd { margin: 0; font: 600 13px/1.3 var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rv-stats dd { margin: 0; font: 600 13px/1.3 var(--mono); overflow-wrap: anywhere; }
 .rv-stats dd.good { color: var(--ok); } .rv-stats dd.bad { color: var(--bad); }
 .rv-info .cap:empty { display: none; }
 
-.rv-transport { position: sticky; top: 56px; z-index: 5; display: flex; align-items: center; gap: 12px; padding: 10px 14px; flex-wrap: wrap; }
-.rv-play { width: 38px; height: 38px; border-radius: 50%; border: 0; background: var(--accent); color: var(--on-accent); font-size: 14px; cursor: pointer; flex: none; }
+.rv-transport { position: sticky; top: var(--header); z-index: 5; display: flex; align-items: center; gap: 8px; padding: 7px 10px; flex-wrap: wrap; }
+.rv-play { width: 34px; height: 34px; border-radius: 50%; border: 0; background: var(--accent); color: var(--on-accent); font-size: 14px; cursor: pointer; flex: none; }
 .rv-play.on { background: var(--text-2); }
-.rv-time { font-size: 20px; font-weight: 600; min-width: 9ch; text-align: right; }
+.rv-time { font-size: 17px; font-weight: 600; min-width: 9ch; text-align: right; }
 .rv-overview { position: relative; flex: 1; min-width: 200px; height: 34px; border-radius: 8px; background: var(--surface-2);
   border: 1px solid var(--border); overflow: hidden; cursor: pointer; touch-action: none; }
 .rv-overview canvas { width: 100%; height: 100%; display: block; }
@@ -41,8 +43,8 @@
 .rv-keys { white-space: nowrap; }
 .rv-keys kbd { font-size: 11px; padding: 0 4px; }
 
-.rv-grid { display: grid; grid-template-columns: minmax(300px, 380px) minmax(0, 1fr); gap: 12px; align-items: start; }
-.rv-spine { position: sticky; top: 124px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.rv-grid { display: grid; grid-template-columns: clamp(300px, 24vw, 380px) minmax(0, 1fr); gap: var(--gap); align-items: start; }
+.rv-spine { position: sticky; top: calc(var(--header) + 60px); padding: 10px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 .rv-spine .fileshead { flex-wrap: wrap; row-gap: 6px; }
 .rv-spine .fileshead .hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 100%; order: 3; }
 /* EMG card: the hint on its own line, one line high, so switching Raw / RMS / %MVC / Processed never moves the tracks
@@ -81,8 +83,8 @@
 .calgate b { font-size: 14px; }
 .calgate p { margin: 0; font-size: 13px; color: var(--text-2); line-height: 1.45; }
 
-.rv-plots { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.rv-plotcard { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.rv-plots { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
+.rv-plotcard { padding: 10px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .rv-plotcard .fileshead { flex-wrap: wrap; row-gap: 6px; }
 .rv-plotcard .seg button { padding: 2px 9px; font-size: 12px; }
 .rv-plotcard .legend { margin: 0; }
@@ -95,10 +97,10 @@
 .rv-tl b { font: 600 13px var(--mono); }
 .rv-tl small { font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rv-val { font-size: 12px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rv-cvwrap { position: relative; height: 110px; background: var(--surface-2); border-radius: 6px; overflow: hidden; cursor: crosshair; touch-action: none; }
+.rv-cvwrap { position: relative; height: clamp(76px, 10dvh, 110px); background: var(--surface-2); border-radius: 6px; overflow: hidden; cursor: crosshair; touch-action: none; }
 .rv-track.emg .rv-cvwrap { height: 56px; }
 /* EMG rows: the panel of the live EMG graph (app.css .emgrow, step 5 · MVC / RVC) */
-#rvEmgTracks { gap: 8px; }
+#rvEmgTracks { gap: 5px; }
 .rv-track.emg { align-items: center;
   background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 6px calc(var(--rv-inset) - 1px); }
 .rv-track.emg .rv-tl { gap: 2px; padding: 0; }
@@ -114,15 +116,26 @@
 
 @media (max-width: 1400px) { .rv-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 1200px) {
-  .rv-grid { grid-template-columns: 1fr; }
+  .rv-grid { grid-template-columns: minmax(0, 1fr); }
   .rv-spine { position: static; }
   .rv-stage { height: 380px; }
 }
 @media (max-width: 900px) {
-  .rv-shell { grid-template-columns: 1fr; }
+  .rv-shell { grid-template-columns: minmax(0, 1fr); }
   .rv-list { position: static; max-height: 320px; }
-  .rv-track { grid-template-columns: 1fr; }
+  .rv-track { grid-template-columns: minmax(0, 1fr); }
   .rv-keys { display: none; }
+}
+
+@media (max-width: 640px) {
+  .rv-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rv-transport .seg button { padding-inline: 6px; }
+  .rv-time { margin-left: auto; font-size: 15px; }
+  .rv-overview { flex-basis: 100%; }
+  .rv-angles, .rv-plotcard .seg { overflow-x: auto; }
+  .rv-jt th, .rv-jt td { padding-inline: 3px; }
+  .rv-jt tbody td { font-size: 12px; }
+  .rv-tracks { --rv-inset: 5px; }
 }
 
 /* EMG normalization captures: EMG only, full width */

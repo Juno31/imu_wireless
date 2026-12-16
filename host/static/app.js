@@ -138,18 +138,36 @@
     const h = f.querySelector(".foldhead");
     const key = "fold." + f.dataset.fold;
     f.classList.toggle("open", LS.get(key, true));
+    h.setAttribute("aria-expanded", f.classList.contains("open"));
     h.addEventListener("click", (e) => {
       if (e.target.closest(".foldtools")) return;
-      f.classList.toggle("open"); LS.set(key, f.classList.contains("open")); sizeCanvases();
+      const open = f.classList.toggle("open");
+      h.setAttribute("aria-expanded", open); LS.set(key, open); sizeCanvases();
     });
-    h.addEventListener("keydown", (e) => { if (e.key === "Enter") h.click(); });
+    h.addEventListener("keydown", (e) => {
+      // Keep Space available to stop a trial after clicking a section heading.
+      if (e.code === "Space" && ROUTE === "record" && S?.rec) return;
+      if (e.target === h && (e.key === "Enter" || e.key === " ")) {
+        e.preventDefault(); e.stopPropagation(); h.click();
+      }
+    });
   }
   for (const t of document.querySelectorAll(".stile[data-go]")) t.onclick = () => {
     const g = t.dataset.go;
     if (g === "drawerEmg") { openDrawer(true); setTimeout(() => $("emgCard").scrollIntoView({ behavior: "smooth", block: "start" }), 150); return; }
     if (g === "drawerGopro") { openDrawer(true); setTimeout(() => $("goproCard").scrollIntoView({ behavior: "smooth", block: "start" }), 150); return; }
-    if (VIEWS.includes(g)) location.hash = g;
-    else { const el = $(g); if (el) { el.classList.add("open"); el.scrollIntoView({ behavior: "smooth", block: "start" }); } }
+    if (imuOff()) {
+      openDrawer(true);
+      $("imuCard").scrollIntoView({ block: "start" });
+    } else if (ROUTE === "connect") {
+      // On Connect the live panels are parked. Use the same part as the detailed connection check.
+      $("connTiles").querySelector(`[data-status="${t.id}"]`)?.click();
+    } else if (VIEWS.includes(g)) location.hash = g;
+    else {
+      const fold = $(g);
+      if (!fold.classList.contains("open")) fold.querySelector(".foldhead").click();
+      fold.scrollIntoView({ block: "nearest" });
+    }
   };
   const markFlow = (k, on) => window.FlowNav && FlowNav.mark(k, on);
   window.FlowMark = (k, on) => markFlow(k, on);
@@ -514,6 +532,9 @@
   function renderDongle() {
     const l = S.link || {}, d = S.dongle, on = l.kind === "dongle" && !!l.connected, up = on && d && d.link === "1";
     const tot = d ? (+d.rx_s || 0) + (+d.lost || 0) : 0;
+    // Reveal pairing and radio controls once per dongle connection. A manual close lasts until reconnect.
+    if (on && !$("boardOptions").classList.contains("linked")) $("boardOptions").open = true;
+    $("boardOptions").classList.toggle("linked", on);
     $("dgState").textContent = !on ? "not connected" : !d ? "waiting for the dongle's status…"
       : up ? `linked to ${d.peer} · ch ${d.ch} · ${d.rssi} dBm · ${d.lost} of ${tot} frame packets lost · ${d.retx} repeats`
         : `no bridge linked · looking on channel ${d.ch}${d.pair !== "any" ? " for " + d.pair : ""}`;
@@ -805,6 +826,7 @@
     t.className = "stile " + cls;
     t.querySelector("b").textContent = big;
     t.querySelector(".sd").textContent = small;
+    t.querySelector(".st").title = [big, small].filter(Boolean).join(" · ");
   }
   // ---------------- top bar: IMU / EMG configuration summary ----------------
   function topPop(which, open) {
@@ -827,7 +849,19 @@
   });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") topPop(null); });
   const setHtml = (id, h) => { const el = $(id); if (el.dataset.h !== h) { el.dataset.h = h; el.innerHTML = h; } };
-  const setChip = (id, t, cls) => { const el = $(id); if (el.textContent !== t) el.textContent = t; el.className = "chip mono " + (cls || ""); };
+  function setChip(id, text, cls, extra = "") {
+    const el = $(id);
+    const suffix = extra ? " · " + extra : "";
+    if (el.textContent !== text + suffix) {
+      el.textContent = text;
+      if (suffix) {
+        const tail = document.createElement("span");
+        tail.className = "extra"; tail.textContent = suffix;
+        el.append(tail);
+      }
+    }
+    el.className = "chip mono " + (cls || "");
+  }
   function renderTopSummary() {
     if (!S) return;
     const l = S.link || {}, conn = !!l.connected, E = S.expected_hz || 100, inf = S.info || {}, pods = S.pods || [];
@@ -839,7 +873,7 @@
     else if (!conn) cls = l.want ? "bad" : "";
     else if (n && okN < n) cls = "bad";
     else cls = S.rate_hz > 0.9 * E ? "good" : S.rate_hz > 0.5 * E ? "warn" : "bad";
-    setChip("rateChip", imuOff() ? "IMU off" : conn ? `IMU ${n ? `${okN}/${n}` : "?"} · ${S.rate_hz.toFixed(0)} Hz · ${via}` : (l.want ? "IMU no link" : "IMU —"), cls);
+    setChip("rateChip", imuOff() ? "IMU off" : conn ? `IMU ${n ? `${okN}/${n}` : "?"} · ${S.rate_hz.toFixed(0)} Hz` : (l.want ? "IMU no link" : "IMU —"), cls, conn && !imuOff() ? via : "");
     if (!$("imuPop").classList.contains("hidden") && imuOff()) {
       const rows = [["Record IMU", "off"], ["Trials record", offKinds() ? `${offKinds()} only` : "nothing: EMG and video are off too"],
         ["Board", "not connected, checked or recorded"]];
@@ -876,16 +910,17 @@
     const c = m.cfg || {}, paired = (m.sensors || []).filter((x) => x.paired), act = paired.filter((x) => x.active);
     const imuOn = paired.filter((x) => +x.aux_channels > 0).length, r = m.rates || {};
     const imuTxt = !paired.length ? "" : imuOn === paired.length ? "IMU on" : imuOn ? `IMU ${imuOn}/${paired.length}` : "IMU off";
-    let et, ec;
+    let et, ec, extra;
     if (!c.enabled && !m.connected && !m.busy) { et = "EMG off"; ec = ""; }
     else if (m.busy) { et = m.busy_text ? "EMG starting utility…" : "EMG connecting…"; ec = "warn"; }
     else if (!m.connected) { et = "EMG not connected"; ec = "bad"; }
     else if (!paired.length) { et = "EMG no sensors"; ec = "bad"; }
     else {
-      et = `${m.streaming ? "REC · " : ""}EMG ${act.length}/${paired.length} · ${r.emg_hz ? (+r.emg_hz).toFixed(0) : "?"} Hz` + (imuTxt ? ` · ${imuTxt}` : "");
+      et = `${m.streaming ? "REC · " : ""}EMG ${act.length}/${paired.length} · ${r.emg_hz ? (+r.emg_hz).toFixed(0) : "?"} Hz`;
+      extra = imuTxt;
       ec = !act.length ? "bad" : act.length < paired.length ? "warn" : "good";
     }
-    setChip("emgChip", et, ec);
+    setChip("emgChip", et, ec, extra);
     if (!$("emgPop").classList.contains("hidden")) {
       const names = c.names || {}, modes = new Map((m.avanti_modes || []).map(([k, t]) => [String(k), t]));
       const rows = [
@@ -918,6 +953,7 @@
     $("connDot").className = "dot " + (off ? "" : conn ? (S.rate_hz > 0.9 * E ? "on" : "wait") : l.want ? "wait" : "");
     $("connText").textContent = off ? "IMU off" : conn ? S.port : l.want ? `Reconnecting to ${l.want[1]}…` : "No board";
     $("connChip").title = $("connText").textContent;
+    $("wifiList").classList.toggle("connected", conn);
     const dgl = l.kind === "dongle", dg = dgl ? S.dongle : null, radioUp = !!(dg && dg.link === "1");
     const r = !conn ? 0 : dgl ? (radioUp ? +dg.rssi : 0) : br ? +br.rssi : 0;   // not connected: no signal chip
     $("rssiChip").classList.toggle("hidden", !(conn && r));
@@ -991,9 +1027,18 @@
   }
 
   // ---------------- settings drawer (as in the IMU DAQ GUI): GoPro cameras, IMU recording ----------------
+  let drawerTrigger;
   function openDrawer(open) {
-    $("drawer").classList.toggle("open", open);
-    $("drawer").setAttribute("aria-hidden", String(!open));
+    const drawer = $("drawer");
+    if (open && drawer.inert) drawerTrigger = document.activeElement;
+    if (!open && drawer.contains(document.activeElement)) {
+      document.activeElement.blur();
+      (drawerTrigger?.isConnected ? drawerTrigger : $("btnSettings")).focus({ preventScroll: true });
+    }
+    drawer.classList.toggle("open", open);
+    drawer.inert = !open;
+    drawer.setAttribute("aria-hidden", String(!open));
+    $("btnSettings").setAttribute("aria-expanded", String(open));
     $("scrim").classList.toggle("hidden", !open);
     if (open) $("btnCloseDrawer").focus();
     if (EMBED && !open) parent.postMessage({ imuwl: "settings", ev: "closed" }, location.origin);   // the host removes the frame
@@ -1003,7 +1048,6 @@
   $("scrim").onclick = () => openDrawer(false);
   $("linkSettings").onclick = (e) => { e.preventDefault(); openDrawer(true); };
   $("linkConnCheck").onclick = () => openDrawer(false);
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("drawer").classList.contains("open")) openDrawer(false); });
   $("btnImuRestart").onclick = () => tryApi("/api/command", { cmd: "r" }).then((j) => j && toast("Restarting the IMUs…"));
   $("optImu").addEventListener("change", async () => {
     const on = $("optImu").checked;
@@ -1362,7 +1406,7 @@
       .map((x) => `${x.name} ${x.battery != null && x.battery < 20 ? "battery " + x.battery + "%" : "SD " + x.sd_free_gb + " GB"}`);
     const recN = on.filter((x) => x.encoding).length;
     const bats = on.map((x) => x.battery).filter((x) => x != null), sds = on.map((x) => x.sd_free_gb).filter((x) => x != null);
-    const info = [wifi ? "WiFi" : "USB", bats.length ? `min battery ${Math.min(...bats)}%` : "", sds.length ? `SD ≥${Math.min(...sds).toFixed(0)} GB` : ""].filter(Boolean).join(" · ");
+    const info = [wifi ? "WiFi" : "USB", bats.length ? `bat ≥${Math.min(...bats)}%` : "", sds.length ? `SD ≥${Math.min(...sds).toFixed(0)}\u00a0GB` : ""].filter(Boolean).join(" · ");
     if (!cfg.enabled) tile("stCam", "", "Off", "trials without video");
     else if (g.action) tile("stCam", "warn", g.action === "disconnect" ? "Disconnecting…" : "Connecting…", wifi ? "WiFi" : "USB");
     else if (!g.connected) tile("stCam", "warn", "Not connected", "Settings → GoPro cameras → Connect");
@@ -1386,6 +1430,7 @@
     $("tpMode").querySelector("b").textContent = rec ? "REC" : st === "starting" ? "STARTING" : st === "stopping" ? "SAVING" : off ? (canRec ? "READY" : "IMU OFF") : conn ? "LIVE" : "OFFLINE";
     const jig = rec && r.name.includes("_jigcal_");
     $("tpRec").classList.toggle("on", rec);
+    $("tpRec").setAttribute("aria-label", rec ? "Stop recording" : "Start recording");
     $("tpRec").disabled = (!canRec && !rec) || busy || jig;
     $("tpRec").title = jig ? "A six-face jig recording runs: stop it in step 2"
       : off && !canRec ? "Nothing to record: IMU recording, EMG and video are all off (Settings)"
@@ -1484,8 +1529,12 @@
   const disp = (n, q) => (zero[n] ? qmul(qconj(zero[n]), q) : jigOff && jigOff[n] ? qmul(qconj(jigOff[n]), q) : q);
   function renderPods() {
     const E = S.expected_hz || 100, diag = (S.conn && S.conn.pod_diag) || {};
-    $("sumImu").textContent = S.pods.length ? `${S.pods.filter((p) => p.ok).length}/${S.pods.length} OK · ${S.rate_hz.toFixed(0)} Hz` +
+    const summary = $("sumImu");
+    summary.title = S.pods.length ? `${S.pods.filter((p) => p.ok).length}/${S.pods.length} OK · ${S.rate_hz.toFixed(0)} Hz` +
       (Object.keys(zero).length ? " · display zeroed" : jigOff ? ` · jig-aligned (ref ${jigOffRef})` : " · headings not aligned (no jig alignment)") : "";
+    summary.textContent = ROUTE === "record" && S.pods.length
+      ? (Object.keys(zero).length ? "Display zeroed" : jigOff ? `Jig-aligned · ${jigOffRef}` : "No jig alignment")
+      : summary.title;
     for (const p of S.pods) {
       const L = live[p.name]; if (!L) continue;
       const good = p.ok && (p.hz == null || p.hz > 0.9 * E);
@@ -1647,9 +1696,9 @@
     if (key === EMG.key) return;
     EMG.key = key; EMG.slots = meta.slots; EMG.labels = meta.labels; EMG.binS = meta.bin_s || 0.005; EMG.bins = [];
     const box = $("emgTraces");
-    box.innerHTML = meta.slots.map((s, i) => `<div class="emgrow"><div class="emglab"><b>${esc(meta.labels[i])}</b><span class="mono" data-v></span></div><canvas class="emgplot"></canvas></div>`).join("");
+    box.innerHTML = meta.slots.map((s, i) => `<div class="emgrow"><div class="emglab"><b>${esc(meta.labels[i])}</b><span class="mono" data-v></span><span class="emgscale mono"></span></div><canvas class="emgplot"></canvas></div>`).join("");
     document.documentElement.style.setProperty("--emg-n", String(Math.max(1, meta.slots.length)));   // mvc.css: rows fill one screen
-    EMG.rows = [...box.querySelectorAll(".emgrow")].map((el) => ({ el, c: el.querySelector("canvas"), v: el.querySelector("[data-v]") }));
+    EMG.rows = [...box.querySelectorAll(".emgrow")].map((el) => ({ el, c: el.querySelector("canvas"), v: el.querySelector("[data-v]"), scale: el.querySelector(".emgscale") }));
     sizeEmg();
   }
   function sizeEmg() {
@@ -1758,8 +1807,9 @@
         }
       }
       g.stroke();
-      g.fillStyle = css("--text-3"); g.font = `${10 * k}px ui-monospace, Consolas, monospace`; g.textAlign = "left";
-      g.fillText(`${EMGVIEW === "rms" ? "0–" : "±"}${lim} mV · ${WIN} s`, 4 * k, 12 * k);
+      // Keep the scale out of the waveform, including in the shortest recording rows.
+      const scale = `${EMGVIEW === "rms" ? "0–" : "±"}${lim} mV · ${WIN} s`;
+      if (r.scale.textContent !== scale) r.scale.textContent = scale;
       const t = `RMS ${rmsAll < 1 ? (rmsAll * 1000).toFixed(0) + " µV" : rmsAll.toFixed(2) + " mV"}`;
       if (r.v.textContent !== t) r.v.textContent = t;
     });
@@ -1879,6 +1929,7 @@
       box.appendChild(el);
     }
     $("filesFoot").textContent = S ? `data folder: ${S.data_dir}` : "";
+    $("btnOpenData").title = S ? `Open data folder · ${S.data_dir}` : "Open the data folder in Explorer";
   }
 
   // ---------------- 3a · jig alignment (per participant) ----------------
@@ -2459,9 +2510,9 @@
   }
   function renderRecRezero() {
     const c = CAL || {}, st = CAL_STALE;
-    const txt = !c.q0 ? "Heading: no spine calibration for this participant yet (step 3)."
+    const txt = !c.q0 ? "Heading needs spine calibration (step 3)."
       : CAL_JIGLOST.length && (S && S.spine_cal_jig_lost || {}).stage === "in_cal" ? `Heading: ${CAL_JIGLOST.join(", ")} lost the jig alignment (bar at the top).`
-      : !st.length ? "Heading OK: no IMU restarted since the calibration."
+      : !st.length ? "Heading OK · no IMU restarts since calibration."
       : st.some((n) => ((S && S.mag_bridge || {}).pending || []).includes(n)) ? `Heading: ${st.join(", ")} restarted. Measuring the jump with the magnetometer…`
       : `Heading: ${st.join(", ")} restarted. Press Start in the bar at the top (3 s still stand).`;
     const m = $("recRezeroMsg");
@@ -2662,9 +2713,11 @@
   // ---------------- keys ----------------
   document.addEventListener("keydown", (e) => {
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+    if (e.key === "Escape" && $("drawer").classList.contains("open")) { openDrawer(false); return; }
     if (e.key === "Escape") { document.activeElement.blur(); $("keysHelp").classList.add("hidden"); return; }
     if (typing || e.ctrlKey || e.altKey || e.metaKey) return;
     if (EMBED) { if (e.key === "s" || e.key === "S") { e.preventDefault(); openDrawer(false); } return; }
+    if (e.code === "Space" && !S?.rec && e.target.closest("[popovertarget]")) return;
     if (e.code === "Space" && ROUTE === "record") { e.preventDefault(); if (!e.repeat) toggleRec(); }
     else if (e.key === "m" || e.key === "M") marker();
     else if ((e.key === "z" || e.key === "Z") && !imuOff()) zeroAll();

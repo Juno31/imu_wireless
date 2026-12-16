@@ -6,7 +6,7 @@
 // localStorage "imuwl.flow"; every page shows it.
 // Geometry rule (2026-12-04, user: "Top nav layout shouldn't shift when changing steps"): a step chip's width
 // depends only on the window width, never on which step is current or done (same weight, padding, badge and
-// label in every state; ui.css "step strip geometry").
+// label in every state; workflow.css).
 (function () {
   const STEPS = [
     { key: "connect", n: 1, label: "Connect & check", short: "Connect", href: "/#connect" },
@@ -36,12 +36,15 @@
     el.innerHTML = STEPS.map((st) => {
       const s = stepState(st, done);
       const cls = ["fstep", s.done ? "done" : "", st.key === curStep ? "cur" : ""].join(" ").trim();
-      return `<a class="${cls}" href="${st.href}" data-key="${st.key}" title="${st.label}${s.part ? " · " + s.part + " done" : ""}">` +
+      const state = s.done ? ", complete" : s.part ? ", " + s.part + " complete" : "";
+      const active = st.key === curStep ? ' aria-current="step"' : "";
+      return `<a class="${cls}" href="${st.href}" data-key="${st.key}"${active} aria-label="${st.n} · ${st.label}${state}" ` +
+        `title="${st.label}${s.part ? " · " + s.part + " done" : ""}">` +
         `<span class="fn">${s.done ? '<i class="ic ic-check" aria-hidden="true"></i>' : st.n}</span>` +
         `<span class="fl"><span class="fll">${st.label}</span><span class="fls">${st.short}</span></span>` +
         // a step with sub-steps always keeps its "n/m" slot (hidden once done), so finishing it doesn't resize the strip
         (s.part ? `<span class="fp${s.done ? " gone" : ""}">${s.part}</span>` : "") + `</a>`;
-    }).join('<i class="fsep" aria-hidden="true">›</i>');
+    }).join("");
   }
   function renderSubs(el, current) {
     const done = read(), st = STEPS.find((s) => s.key === "cal");

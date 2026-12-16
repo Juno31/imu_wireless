@@ -12,13 +12,56 @@
 }
 :root[data-theme="dark"] { --w-gnd: #e6e9ef; --w-qwiic: #aab2c0; --w-usb: #9aa3b2; --cx-board: #17261d; --cx-board-line: #3f6b4f; }
 
-.cx-card h2 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.cx-card h2 .spacer { flex: 1; }
-.cx-card h2 .hint { font-size: 12px; }
-.cx-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 14px; align-items: start; }
-@media (max-width: 1100px) { .cx-grid { grid-template-columns: 1fr; } }
+/* Keep the whole wiring diagram in view; Enlarge provides native-size pin labels on smaller displays. */
+.cxrow { display: grid; grid-template-columns: clamp(330px, 26%, 440px) minmax(0, 1fr);
+  gap: var(--gap); align-items: start; }
+.cx-side { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
+.board-controls h2, .cx-tools summary { justify-content: space-between; }
+.board-controls label { font-weight: 550; }
+.board-controls .frow { margin-top: 4px; }
+.board-controls .frow [id^="conn"] { width: 132px; min-height: var(--ctl-h); padding: 0 6px; }
+.board-controls button:not(:disabled) .ic { color: var(--accent); }
+.board-controls .cx-tools .frow { flex-wrap: wrap; }
+.board-controls .cx-tools .cap { margin-top: 6px; }
+.board-controls .cx-tools + .cx-tools { margin-top: -6px; }
+.board-controls.stepcard { padding-bottom: 4px; }
+.cx-tools { border-top: 1px solid var(--border); min-width: 0; }
+.cx-tools summary { cursor: pointer; display: flex; align-items: center; gap: 8px; min-height: 32px;
+  font-size: 13px; font-weight: 550; }
+.cx-tools summary::before { content: ""; width: 6px; height: 6px; margin: 0 3px; flex: none;
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
+.cx-tools[open] summary::before { transform: rotate(45deg); }
+.cx-tools summary:hover { color: var(--accent); }
+.cx-tools summary .hint { margin-left: auto; text-align: right; font-weight: 400; }
+.cx-tools[open] { padding-bottom: 6px; }
+.cx-card.stepcard { gap: 5px; padding-bottom: 4px; }
+.cx-card.stepcard h2 { gap: 6px 8px; padding-block: 7px; }
+.cx-card.stepcard h2 .pill { margin-left: 0; }
 .cx-map { min-width: 0; overflow-x: auto; }
-.cx-svg { width: 100%; min-width: 760px; height: auto; display: block; font-family: inherit; user-select: none; }
+.cx-svg { width: 100%; max-height: max(365px, calc(100dvh - var(--header) - var(--tbar) - 252px)); height: auto; display: block; font-family: inherit; user-select: none; }
+
+.cx-map.enlarged .cx-svg { min-width: 1250px; max-height: none; }
+.cx-bottom { display: flex; align-items: flex-start; gap: 8px; border-top: 1px solid var(--border); }
+.cx-bottom .cx-tools { flex: 1; border: 0; }
+.cx-bottom .cx-tools summary { justify-content: flex-start; flex-wrap: wrap; }
+.cx-bottom .cx-tools summary .hint { margin-left: 4px; text-align: left; }
+#mapZoom { margin-top: 3px; min-width: 72px; }
+#mapZoom[aria-pressed="true"] { color: var(--accent); border-color: currentColor; }
+#connDetail { scroll-margin-block: calc(var(--header) + 12px) calc(var(--tbar) + 12px); overflow-wrap: anywhere; }
+@media (max-width: 1050px) {
+  .cxrow { grid-template-columns: minmax(0, 1fr); }
+  .cx-side { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
+}
+@media (max-width: 700px) {
+  .cx-side { grid-template-columns: minmax(0, 1fr); }
+  .cx-bottom .cx-tools summary .hint { flex-basis: 100%; margin: 0; }
+  .cx-card.stepcard h2 .spacer { flex-basis: 100%; }
+  .cx-card.stepcard h2 .btn { padding-inline: 6px; }
+  .cx-card.stepcard h2 .pill { font-size: 10px; }
+}
+@media (max-width: 810px) {
+  #connDetail { scroll-margin-top: calc(var(--header) + 48px); }
+}
 
 /* wires: halo = status, stroke = signal colour */
 .cx-lk { cursor: pointer; }
@@ -71,15 +114,14 @@
 #cxPins { pointer-events: none; }
 
 /* side panel */
-.cx-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.cx-side h3 { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--text-3); }
 .cx-probs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 470px; overflow-y: auto; }
 .cx-prob { border: 1px solid var(--border); border-left: 4px solid var(--warn); border-radius: 8px; padding: 7px 9px; cursor: pointer; background: var(--surface); }
 .cx-prob.bad { border-left-color: var(--bad); }
 .cx-prob:hover { background: var(--surface-2); }
 .cx-prob b { font-size: 13px; margin-right: 6px; }
 .cx-prob p { margin: 4px 0 0; font-size: 12px; color: var(--text-2); line-height: 1.4; }
-.cx-none { font-size: 13px; color: var(--ok); padding: 6px 0; }
+.cx-none { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 550; color: var(--text-2); }
+.cx-none:has(.ic-check) { color: var(--ok); }
 .cx-detail { border: 1px solid var(--accent); border-radius: 9px; padding: 9px 10px; background: var(--accent-soft); }
 .cx-detail.hidden { display: none; }
 .cx-dh { display: flex; align-items: center; gap: 8px; }
@@ -87,8 +129,8 @@
 .cx-detail ul { margin: 6px 0 0; padding-left: 16px; font-size: 12px; color: var(--text-2); }
 .cx-detail li { margin: 2px 0; white-space: normal; }
 .cx-fix { margin: 7px 0 0; font-size: 12px; line-height: 1.4; }
-.cx-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--text-2); }
-.cx-legend .sw { display: inline-block; width: 16px; height: 6px; border-radius: 3px; margin-right: 5px; vertical-align: middle; background: var(--idle); opacity: .5; }
+.cx-legend { border-top: 1px solid var(--border); padding-top: 6px; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--text-2); }
+.cx-legend .sw { display: inline-block; width: 16px; height: 6px; border-radius: 3px; margin-right: 5px; vertical-align: middle; background: var(--idle); }
 .cx-legend .sw.st-ok { background: var(--ok); } .cx-legend .sw.st-warn { background: var(--warn); } .cx-legend .sw.st-bad { background: var(--bad); }
 
 
@@ -96,19 +138,14 @@
 .w-rx { stroke: var(--w-rx); fill: var(--w-rx); } .w-wifi { stroke: var(--w-wifi); fill: none; }
 .cx-w.w-wifi.dash { stroke-width: 3; stroke-dasharray: 3 6; }
 
-/* layout of step 1 */
-.cxrow { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 16px; align-items: start; }
-@media (max-width: 1200px) { .cxrow { grid-template-columns: 1fr; } }
-.cx-card .cardhead { flex-wrap: wrap; gap: 8px; }
-.cx-card .cardhead .tools { display: flex; align-items: center; gap: 8px; }
-.ctiles { display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
-@media (max-width: 900px) { .ctiles { grid-template-columns: 1fr 1fr; } }
+/* Extra per-link readings and shortcuts to part evidence, beneath the wire legend. */
+.ctiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 6px; margin: 4px 0 8px; }
 .ctile { text-align: left; font: inherit; color: var(--text); background: var(--surface-2); border: 1px solid var(--border);
   border-radius: 10px; padding: 9px 12px; display: flex; flex-direction: column; gap: 2px; cursor: pointer; min-width: 0; }
 .ctile:hover { border-color: var(--border-strong); }
 .ctile .ctl { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-3); }
-.ctile .ctb { font-size: 16px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
-.ctile .cts { font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ctile .ctb { font-size: 13px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+.ctile .cts { font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; }
 .ctile .dot { width: 10px; height: 10px; }
 .ctile.ok { border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); } .ctile.ok .dot { background: var(--ok); } .ctile.ok .ctb { color: var(--ok); }
 .ctile.warn { border-color: var(--warn); background: var(--warn-soft); } .ctile.warn .dot { background: var(--warn); } .ctile.warn .ctb { color: var(--warn); }
