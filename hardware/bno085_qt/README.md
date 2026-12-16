@@ -19,6 +19,12 @@ mounting holes.
 | Assembly drawing | [bno085_qt_assembly.png](bno085_qt_assembly.png) |
 | Schematic | [bno085_qt_schematic.pdf](bno085_qt_schematic.pdf) |
 | Self-reset simulation | [sim_reset.png](sim_reset.png) |
+| 3D, expected assembly (angled / top / side / bottom) | [render/bno085_qt_3d_iso.png](render/bno085_qt_3d_iso.png), [top](render/bno085_qt_3d_top.png), [side](render/bno085_qt_3d_side.png), [bottom](render/bno085_qt_3d_bottom.png) |
+
+The 3D pictures (`python3 render3d.py`, needs `pip install bpy`) use the board's own copper, mask, silk and via
+layers as textures. The parts are boxes on their footprints' fab outlines: KiCad's 3D model library is not installed
+here. Only the BNO085 height (1.1 mm, DS section 1) is from a data sheet; the socket (2.95 mm), crystal, SC-70, WSON,
+SOD-323 and 0402 heights are typical values, assumed. Mask, silk and pad colours are a choice made at ordering.
 
 Order files: [fab/bno085_qt_gerber.zip](fab/bno085_qt_gerber.zip) (Gerber + Excellon),
 [fab/bno085_qt_bom.csv](fab/bno085_qt_bom.csv), [fab/bno085_qt_pos.csv](fab/bno085_qt_pos.csv) (placement, origin

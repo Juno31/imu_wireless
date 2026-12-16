@@ -2,3 +2,6 @@
 *.kicad_prl
 *-backups/
 fab/gerber/
+render/_*
+render/*.blend
+render/*.blend1
