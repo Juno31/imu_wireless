@@ -30,6 +30,10 @@ prefix here.
   serial number (`@info board=`). Never hard-code a pin in the sketch: put it in the profile.
 - **Firmware** (`firmware/`): `teensy_imu_wifi` (version in `FW_VERSION`), `esp32_wifi_bridge`,
   `esp32_espnow_dongle`. `espnow_link.h` / `espnow_radio.h` exist in both ESP32 sketches and must stay identical.
+  **Bridge and dongle can each be a XIAO ESP32-S3 or ESP32-C3** (user, 2026-12-16; bridge 1.4). Every change to
+  either sketch must compile for both boards (FQBNs in `docs/hardware.md`), keep board differences (pins, LED) in
+  `#if CONFIG_IDF_TARGET_ESP32C3` blocks, and when flashing, build for the chip that is on the port (check with
+  `esptool chip-id`).
 - **Host** (`host/`): `server.py` (HTTP API, state, start / stop sequence), `link.py` (packet link),
   `recorder.py` (trial folder and files), `spinecal.py` (jig alignment, still hold, forward bend, heading re-zero),
   `spine_export.py` (`spine_kinematics.csv`), `posture_set.py` (kept jig + still hold + bend set, individual standing posture), `delsys.py`, `emg_process.py` (EMG post-processing after the experiment: filter, artefact marks, references, flexion phases, outcomes), `emg_xlsx.py` (Excel copy of the EMG with the Raw EMG Signals chart), `mvc.py`, `gopro.py` (USB or WiFi / COHN), `hotspot.py` + `hotspot.ps1` (this PC's Windows mobile hotspot for the cameras), `gopro_cohn.py`

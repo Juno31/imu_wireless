@@ -323,16 +323,17 @@ jig (`host/spinecal.py`, `server.py` *heading check*, `tests/test_rezero.py`):
 
 ### USB dongle (ESP-NOW)
 
-A second XIAO (ESP32-C3) on a USB port of the PC talks to the bridge over ESP-NOW, Espressif's direct radio protocol
+A second XIAO (ESP32-C3, or an ESP32-S3: either works as bridge or dongle) on a USB port of the PC talks to the bridge over ESP-NOW, Espressif's direct radio protocol
 on the 2.4 GHz WiFi channels. Neither board joins a network, and the PC's WiFi is not involved.
 
-1. Bridge: upload `firmware/esp32_wifi_bridge` **1.2 or later** to the XIAO ESP32-S3 (same sketch as for WiFi; nothing to set).
+1. Bridge: upload `firmware/esp32_wifi_bridge` **1.2 or later** to the XIAO ESP32-S3 (**1.4 or later** on an ESP32-C3; same sketch as for WiFi; nothing to set).
    Leave `wifi_config.h` out, so the bridge makes its own network on `AP_CHANNEL` (6) and the radio stays on that
    channel. (With `wifi_config.h` it follows the router's or the hotspot's channel, and loses the dongle while it looks
    for that network again after losing it.)
 2. Dongle: board *XIAO_ESP32C3*, *USB CDC On Boot: Enabled* (the default), upload `firmware/esp32_espnow_dongle`:
    ```
    arduino-cli compile --upload -p COM7 --fqbn esp32:esp32:XIAO_ESP32C3 firmware/esp32_espnow_dongle
+   arduino-cli compile --upload -p COM7 --fqbn esp32:esp32:XIAO_ESP32S3:USBMode=hwcdc,CDCOnBoot=default firmware/esp32_espnow_dongle
    ```
    No wiring: only the USB-C cable. Fit the antennas on both XIAOs.
 3. GUI, step 1 *Connect & check* → **USB dongle (ESP-NOW)**: pick the dongle's COM port, *Connect dongle*. The dongle
