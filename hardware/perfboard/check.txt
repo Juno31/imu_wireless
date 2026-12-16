@@ -1,0 +1,7 @@
+PASS  1 signal + 5 V wires as firmware 2.11 (PR 42) / bridge sketch: {}
+PASS  2 every wire starts on the named Teensy pin and ends on the named pad
+PASS  3 5 V only to XIAO 5V; 5961 VIN (STEMMA red) = Teensy 3.3 V: [] []
+PASS  4 no hole joins two different nets
+PASS  5 no wire runs across another pin's hole
+PASS  5b no two wires run along the same line
+PASS  6 XIAO, 5961 and Teensy inside the 50 x 70 outline (USB-C may stick out)
