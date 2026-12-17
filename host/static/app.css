@@ -979,7 +979,7 @@ body[data-route="record"] .recmain .tpick span { display: block; overflow: visib
 }
 
 /* =========================================================================
-   Task recording: three columns, no page scrolling (2026-12-04, user: "three grid view").
+   Task recording in Full (Compact is in monitor.css): three columns, no page scrolling (2026-12-04, user: "three grid view").
    1  devices (status tiles) + trial setup, saved recordings below, event log at the bottom
    2  recording monitoring: live IMU + EMG over the whole height (record controls stay in the transport bar)
    3  spine view over the whole height (2026-12-14, user: "saved recordings to original spine view place, and spine
@@ -1058,7 +1058,7 @@ body[data-route="record"] .recmain .tpick span { display: block; overflow: visib
    taller than the IMUs. Split the signal column independently so the last trace stays above Stop. */
 @media (min-width: 1280px) and (min-height: 960px) {
   body[data-route="record"] .shell { grid-template-rows: minmax(36vh, auto) minmax(155px, 1fr) auto; }
-  body[data-route="record"]:not(.imu-off) .rec-mid:has(#foldImu.open):has(#foldEmg.open:not([hidden]) .emgrow) { display: contents; }
+  body[data-route="record"]:not(.imu-off, .rec-compact) .rec-mid:has(#foldImu.open):has(#foldEmg.open:not([hidden]) .emgrow) { display: contents; }
   body[data-route="record"] .rec-mid .slot[data-slot="imu"]:has(.open) { grid-row: 1; contain: size; }
   body[data-route="record"] .rec-mid .slot[data-slot="emg"] { grid-row: 2 / 4; }
   body[data-route="record"] .files.card { contain: size; }

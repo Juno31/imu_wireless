@@ -1,0 +1,228 @@
+/* Step 4. The shared status, IMU and EMG sections also move to other pages. */
+body:not(.rec-compact) .monitor-only { display: none; }
+.sensor-id { display: contents; }
+.pod.dim .podbody { visibility: hidden; }
+.recmain .taskrow { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.recmain .taskrow .f-trialn { gap: 5px; }
+.recmain .f-trialn #trial { width: 54px; }
+#recordLayout { margin-left: auto; }
+#recordLayout button { padding: 3px 7px; }
+#recordLayout button.on { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+body:not(.rec-compact) .trial-feedback { order: 1; flex-basis: 100%; }
+body:not(.rec-compact) .taskrow .btn { padding-inline: 6px; }
+
+/* One strip for hardware, one for trial controls, then two equal-height signal panels. */
+body.rec-compact {
+  --pad: clamp(8px, .8vw, 14px);
+  --pitch-text: color-mix(in srgb, var(--pitch) 62%, var(--text));
+  --roll-text: color-mix(in srgb, var(--roll) 62%, var(--text));
+  --yaw-text: color-mix(in srgb, var(--yaw) 62%, var(--text));
+  height: 100dvh; display: flex; flex-direction: column; overflow: hidden;
+}
+body.rec-compact .shell {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 9px;
+  padding: 9px var(--gutter); overflow: auto;
+}
+body.rec-compact .shell > .layout, body.rec-compact .view[data-view="record"].on { display: contents; }
+body.rec-compact .rec-left { gap: 8px; overflow: visible; flex: none; }
+.rec-compact #spinePanel, .rec-compact #taskGrid, .rec-compact .rec-mid .divider,
+.rec-compact [data-view="record"] > .viewnext, .rec-compact #plotSeg,
+.rec-compact #camStrip:not(:has(.bad, .warn, .busy)) { display: none; }
+.rec-compact #statusRow { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.rec-compact #statusRow .stile { align-items: center; gap: 8px; padding: 8px var(--pad); }
+.rec-compact #statusRow .sl { margin: 0; width: 9px; height: 9px; }
+.rec-compact #statusRow .st { flex-direction: row; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; }
+.rec-compact #statusRow small { font-size: 13px; font-weight: 500; text-transform: none; letter-spacing: 0; }
+.rec-compact #statusRow b { font-size: 14px; }
+body.rec-compact .recmain .rm-task { display: block; }
+body.rec-compact .recmain { padding: 7px var(--pad); }
+.rec-compact .recmain .taskrow { gap: 6px var(--pad); }
+.rec-compact .taskrow label { flex-direction: row; align-items: center; gap: 8px; }
+.rec-compact #taskSel { width: clamp(165px, 13vw, 214px); border-color: var(--accent); }
+.rec-compact .trial-feedback { flex: 1 1 140px; min-width: 0; }
+.rec-compact .trial-feedback:has(.tst) .rzmsg:not(.warn) { display: none; }
+#trialNotice .tst {
+  align-items: center; gap: 6px; padding: 2px; background: transparent; border: none; box-shadow: none; font-size: 12px;
+}
+#trialNotice .tm { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+#trialNotice .ti { width: 15px; height: 15px; }
+.rec-compact .rzmsg:not(.warn) { white-space: nowrap; }
+.rec-compact .monitor-tools { display: flex; gap: 6px; margin-left: auto; }
+.rec-compact #recordLayout { margin-left: 0; }
+.rec-compact #recordLayout button { padding: 4px 11px; }
+.rec-compact .taskrow button { white-space: nowrap; min-height: 28px; }
+#monitorCount { color: var(--text-2); font-weight: 500; }
+#monitorWarnings { color: var(--warn); }
+.rec-compact #camStrip .cam { width: auto; }
+.rec-compact #stCam.warn .sd { display: block; white-space: normal; color: var(--warn); }
+
+/* The existing desktop grid normally places these slots in different rows. */
+body.rec-compact .rec-mid {
+  display: grid; grid-template-columns: minmax(0, 46fr) minmax(0, 54fr);
+  grid-template-rows: minmax(0, 1fr); gap: 10px; min-height: 396px; flex: 1; overflow: visible;
+}
+body.rec-compact .rec-mid > .slot[data-slot] { grid-area: auto; contain: none; min-height: 0; }
+.rec-compact.imu-off .rec-mid, .rec-compact .rec-mid:has(#foldEmg[hidden]) { grid-template-columns: minmax(0, 1fr); }
+.rec-compact.imu-off .rec-mid > [data-slot="imu"], .rec-compact .rec-mid > .slot:has(#foldEmg[hidden]),
+.rec-compact #signalsOff { display: none; }
+.rec-compact.imu-off .rec-mid:has(#foldEmg[hidden]) #signalsOff { display: grid; place-content: center; }
+@media (min-width: 1000px) {
+  /* A folded panel becomes a single line above the expanded one. */
+  .rec-compact:not(.imu-off) .rec-mid:has(#foldEmg:not([hidden])):has(.fold:not(.open)) {
+    grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); min-height: 446px;
+  }
+  .rec-compact .rec-mid > .slot:has(.fold:not(.open)) { order: -1; }
+}
+.rec-compact .rec-mid .fold.open, .rec-compact .rec-mid .fold.open > .foldbody {
+  display: flex; flex-direction: column; min-height: 0; flex: 1;
+}
+.rec-compact .rec-mid .fold.open > .foldbody { padding: 0 var(--pad); }
+.rec-compact .rec-mid .foldhead { min-height: 48px; padding: 7px var(--pad); gap: 6px; flex: none; }
+.rec-compact .rec-mid .foldhead h2 { font-size: 16px; white-space: nowrap; }
+.rec-compact .rec-mid .foldtools { flex: none; }
+.rec-compact .rec-mid .foldtools .seg button { padding: 4px 7px; white-space: nowrap; }
+.rec-compact .rec-mid .foldsum { font-size: 13px; }
+.rec-compact .rec-mid .chev { font-size: 17px; width: 10px; }
+.rec-compact .angle-head, .rec-compact .channel-head {
+  display: grid; align-items: center; flex: none; height: 36px; border-block: 1px solid var(--border);
+  color: var(--text-2); font-size: 13px; font-weight: 550;
+}
+.rec-compact #pods, .rec-compact #emgTraces {
+  display: flex; flex-direction: column; gap: 0; flex: 1; min-height: 0; overflow-y: auto;
+}
+.rec-compact #pods .pod, .rec-compact #emgTraces .emgrow {
+  display: grid; grid-template-rows: minmax(0, 1fr); flex: 1 0 50px; min-height: 50px;
+  border: none; border-radius: 0; padding: 0; background: transparent;
+}
+.rec-compact #pods .pod + .pod, .rec-compact #emgTraces .emgrow + .emgrow { border-top: 1px solid var(--border); }
+.rec-compact #pods .pod:hover, .rec-compact #emgTraces .emgrow:hover { background: var(--surface-2); }
+
+/* Shared grid keeps labels and values aligned for every IMU. */
+.rec-compact #foldImu { container-type: inline-size; }
+.rec-compact #foldImu .foldbody {
+  --columns: 12% repeat(3, 13%) minmax(0, 1fr) 10% 11%;
+  --value-size: clamp(14px, 2.5cqw, 20px);
+}
+.rec-compact .angle-head, .rec-compact #pods .pod { grid-template-columns: var(--columns); text-align: center; align-items: center; }
+.rec-compact .angle-head > :first-child { text-align: left; padding-left: 3px; }
+.rec-compact .trend { text-align: left; padding-left: 10px; }
+.rec-compact #pods .podhead { display: contents; }
+.rec-compact #pods .spacer, .rec-compact #pods .magm, .rec-compact #pods .cube { display: none; }
+.rec-compact .sensor-id { display: grid; grid-template-columns: 10px 1fr; gap: 3px 7px; align-items: center; text-align: left; }
+.rec-compact #pods .sensor-id .light { width: 9px; height: 9px; }
+.rec-compact #pods .podname { font-size: clamp(14px, 2.3cqw, 18px); }
+.rec-compact #pods .podstate {
+  grid-column: 2; background: transparent; padding: 0; letter-spacing: 0; font-size: clamp(11px, 1.8cqw, 14px);
+  line-height: 1.15; font-weight: 550; overflow-wrap: anywhere;
+}
+.rec-compact #pods .metric { margin: 0; }
+.rec-compact #pods .metric small { position: absolute; clip-path: inset(50%); height: 1px; width: 1px; overflow: hidden; }
+.rec-compact #pods .metric b { font-size: var(--value-size); white-space: nowrap; letter-spacing: -.035em; }
+.rec-compact #pods .metric :is(.fresh, .restarts) { font-size: calc(var(--value-size) - 2px); }
+.rec-compact #pods .metric .restarts.warn { color: var(--warn); }
+.rec-compact #foldImu .roll { color: var(--roll-text); }
+.rec-compact #foldImu .pitch { color: var(--pitch-text); }
+.rec-compact #foldImu .yaw { color: var(--yaw-text); }
+.rec-compact #pods .podbody {
+  grid-column: 5; grid-row: 1; grid-template-columns: minmax(0, 1fr); min-width: 0;
+  height: 76%; padding-inline: 10px; align-items: stretch; grid-template-rows: minmax(0, 1fr);
+}
+.rec-compact #pods .plot { width: 100%; height: 100%; margin: 0; }
+@container (max-width: 565px) {
+  .rec-compact #foldImu .foldbody { --columns: 65px repeat(3, minmax(60px, 1fr)) 48px 60px; }
+  .rec-compact #pods .podbody, .rec-compact .trend { display: none; }
+  .rec-compact .angle-head { font-size: 12px; }
+}
+@container (max-width: 397px) {
+  .rec-compact #foldImu .foldbody { --columns: 63px repeat(3, 1fr); --value-size: 13px; }
+  .rec-compact .angle-head > :nth-last-child(-n+2), .rec-compact #pods .metric:has(.fresh, .restarts) { display: none; }
+}
+
+/* EMG time axis spans the waveform, excluding the label and voltage scale. */
+.rec-compact #foldEmg { --channel: clamp(90px, 7.4vw, 126px); }
+.rec-compact .channel-head, .rec-compact #emgTraces .emgrow { grid-template-columns: var(--channel) minmax(0, 1fr); gap: 0; }
+.rec-compact .channel-head:has(+ #emgTraces .empty) { display: none; }
+.rec-compact #emgTime { position: relative; display: grid; grid-template-columns: repeat(5, 1fr); font: 12px var(--mono); }
+#emgTime span { width: max-content; }
+#emgTime span:not(:first-child, :last-child) { transform: translateX(-50%); }
+#emgTime span:last-child { position: absolute; right: 0; }
+.rec-compact #emgTraces .emgrow { align-items: stretch; }
+.rec-compact #emgTraces .emglab { display: flex; flex-direction: column; justify-content: center; gap: 2px; line-height: 1.12; padding-right: 6px; }
+.rec-compact #emgTraces .emglab b { font-size: clamp(14px, 1.1vw, 18px); }
+.rec-compact #emgTraces .emglab span { font-size: clamp(11px, .85vw, 14px); white-space: nowrap; }
+.rec-compact #emgTraces .emgplot {
+  min-height: 0; height: 86%; align-self: center;
+  background: linear-gradient(to right, var(--border) 1px, transparent 1px) 0 0 / 20% 100%;
+}
+.rec-compact #emgTraces .empty, .rec-compact #pods .empty { margin: auto; color: var(--text-2); }
+
+/* Avoid showing frozen traces and connection indicators as current during a server outage. */
+.stream-offline[data-route="record"] #statusRow::before {
+  content: "Server offline · waiting for live data"; color: var(--bad); background: var(--surface);
+  grid-column: 1 / -1; padding: 8px; text-align: center;
+}
+.stream-offline[data-route="record"] :is(#rateChip, #emgChip, .rec-mid .foldbody, .rec-mid .foldsum, #camStrip, #tpData, #btnEmgLive) { visibility: hidden; }
+.stream-offline[data-route="record"] #statusRow .stile { display: none; }
+
+/* Native popovers keep keyboard dismissal and focus return without duplicating either panel. */
+.rec-compact :is(#filesPanel, #recordLog)[popover]:not(:popover-open) { display: none; }
+.rec-compact :is(#filesPanel, #recordLog):popover-open {
+  display: flex; flex-direction: column; contain: none; position: fixed; inset: 0; margin: auto;
+  color: var(--text); background: var(--surface); width: min(710px, 94vw); max-height: 82dvh;
+  border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 12px; box-shadow: var(--shadow);
+}
+.rec-compact :is(#filesPanel, #recordLog)::backdrop { background: rgb(0 0 0 / .34); }
+.rec-compact #filesPanel:popover-open { height: min(680px, 82dvh); }
+.rec-compact #recordLog:popover-open { width: min(860px, 94vw); padding: 0; }
+.rec-compact #recordLog #log { height: min(480px, 65dvh); }
+.rec-compact #recordLog .foldhead { flex-wrap: wrap; }
+.rec-compact #recordLog .fold { border: none; }
+
+@media (min-width: 1450px) {
+  .rec-compact .rec-mid .foldhead { min-height: 54px; gap: 9px; }
+  .rec-compact .rec-mid .foldhead h2 { font-size: 18px; }
+  .rec-compact .angle-head, .rec-compact .channel-head { font-size: 14px; height: 40px; }
+  .rec-compact #emgTime, .rec-compact .rec-mid .foldtools .seg button, .rec-compact .rec-mid .foldtools .btn,
+  .rec-compact .taskrow button, .rec-compact .taskrow label, .rec-compact .taskrow .rzmsg { font-size: 13px; }
+  .rec-compact #statusRow small, .rec-compact #statusRow b { font-size: 15px; }
+}
+@media (max-width: 1199px) {
+  .rec-compact #statusRow .stile { gap: 5px; }
+  .rec-compact #statusRow .st { gap: 2px 6px; }
+  .rec-compact #statusRow b, .rec-compact #statusRow small { font-size: 12px; }
+  .rec-compact .rec-mid .foldhead { gap: 4px; }
+  .rec-compact .rec-mid .foldtools .seg button { padding-inline: 5px; }
+}
+@media (max-width: 999px) {
+  body.rec-compact { height: auto; overflow: visible; }
+  body.rec-compact .shell { flex: none; overflow: visible; }
+  body.rec-compact .rec-mid { display: flex; flex-direction: column; flex: none; min-height: 0; }
+  .rec-compact #statusRow { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .rec-compact .trial-feedback { order: 1; flex-basis: 100%; }
+  .rec-compact #trialNotice .tm { white-space: normal; }
+  .rec-compact .rzmsg:not(.warn) { white-space: normal; }
+  .rec-compact .rec-mid .fold.open, .rec-compact .rec-mid .fold.open > .foldbody,
+  .rec-compact #pods, .rec-compact #emgTraces { flex: none; }
+  .rec-compact #pods .pod, .rec-compact #emgTraces .emgrow { flex-basis: 64px; }
+  .rec-compact .rec-mid .foldhead { flex-wrap: wrap; }
+}
+@media (max-width: 750px) {
+  .rec-compact .monitor-tools { margin-left: 0; }
+  .rec-compact #recordLayout { margin-left: auto; }
+  .rec-compact #recordLayout button { padding-inline: 7px; }
+  .rec-compact #statusRow .st { flex-direction: column; }
+  .rec-compact .rec-mid .foldtools { flex: 1 0 100%; flex-wrap: wrap; }
+  .rec-compact #emgTime { font-size: 10px; }
+}
+@media (max-width: 470px) {
+  .rec-compact #statusRow .stile { padding: 5px; align-items: flex-start; }
+  .rec-compact #statusRow .sl { margin-top: 4px; width: 7px; height: 7px; }
+  .rec-compact .recmain .taskrow { gap: 5px; }
+  .rec-compact .taskrow .f-task { flex: 1 1 calc(100% - 120px); min-width: 0; }
+  .rec-compact #taskSel { width: 100%; min-width: 0; }
+  .rec-compact #recordLayout { order: -1; margin-left: 0; }
+  .rec-compact #emgTime span:not(:first-child, :last-child) { display: none; }
+  .rec-compact #emgTime { display: flex; font-size: 11px; }
+  .rec-compact .taskrow .btn { padding-inline: 5px; gap: 3px; }
+  .rec-compact #monitorCount { display: none; }
+}
