@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="/static/connections.css">
 <link rel="stylesheet" href="/static/wl.css">
 <link rel="stylesheet" href="/static/ui.css">
+<link rel="stylesheet" href="/static/monitor.css">
 <link rel="stylesheet" href="/static/mvc.css">
 <link rel="stylesheet" href="/static/hwdiag.css">
 <link rel="stylesheet" href="/static/settingsframe.css">
@@ -99,7 +100,7 @@
     </div>
     <section class="card fold open imu-only" id="foldImu" data-fold="imu">
       <div class="foldhead" tabindex="0" role="button" aria-expanded="true">
-        <span class="chev">›</span><h2>IMU</h2><span class="foldsum" id="sumImu"></span>
+        <span class="chev">›</span><h2>IMU<span class="monitor-only"> angles</span></h2><span class="foldsum" id="sumImu"></span>
         <div class="spacer"></div>
         <div class="foldtools">
           <div class="seg" id="plotSeg" title="What the IMU plots show">
@@ -113,6 +114,11 @@
         </div>
       </div>
       <div class="foldbody">
+        <div class="monitor-only angle-head" aria-hidden="true">
+          <span>Sensor</span><span class="roll">Roll</span><span class="pitch">Pitch</span><span class="yaw">Yaw</span>
+          <span class="trend">Trend</span><span title="Frames with a new IMU sample">Fresh</span>
+          <span title="IMU restarts since connection monitoring began">Restarts</span>
+        </div>
         <div class="pods" id="pods"></div>
       </div>
     </section>
@@ -131,6 +137,9 @@
         </div>
       </div>
       <div class="foldbody">
+        <div class="monitor-only channel-head">
+          <span>Channel</span><div id="emgTime" title="Time relative to the latest EMG sample"></div>
+        </div>
         <div class="emgtraces" id="emgTraces"></div>
       </div>
     </section>
@@ -140,6 +149,7 @@
         <div class="spacer"></div>
         <div class="foldtools">
           <div class="seg" id="logSeg"><button data-l="all" class="on">All</button><button data-l="warn">Warnings</button></div>
+          <button class="btn small ghost iconly monitor-only" type="button" popovertarget="recordLog" popovertargetaction="hide" aria-label="Close event log"><i class="ic ic-x" aria-hidden="true"></i></button>
         </div>
       </div>
       <div class="foldbody">
@@ -521,9 +531,7 @@
 
   <!-- ================= 4 · Task recording ================= -->
   <section class="view" data-view="record">
-    <!-- Three columns on screens >= 1280 px (2026-12-04, user): 1 devices + trial setup over the saved recordings
-         (#filesPanel) and the event log, 2 live signals, 3 the spine view (#spinePanel; both panels are siblings in
-         .shell, placed by CSS). -->
+    <!-- Both layouts use the same task selection, status tiles, signal panels and transport. -->
     <div class="rec-left">
     <div class="slot" data-slot="tiles"></div>
     <section class="card stepcard recmain">
@@ -532,9 +540,21 @@
         <div class="rm-col rm-task">
           <div class="taskpick" id="taskGrid" role="radiogroup" aria-label="Task"></div>
           <div class="taskrow">
-            <label class="f-task hidden">Task<select id="taskSel"></select></label>
+            <label class="f-task monitor-only">Task<select id="taskSel"></select></label>
             <label class="f-trialn">Trial<input id="trial" type="number" min="1" step="1" placeholder="1" autocomplete="off"></label>
             <button class="btn small ghost" type="button" popovertarget="trialDetails">Trial details</button>
+            <div class="trial-feedback">
+              <div class="rzrow imu-only" id="recRezero"><span class="cap rzmsg" id="recRezeroMsg"></span></div>
+              <div class="monitor-only" id="trialNotice" role="status"></div>
+            </div>
+            <div class="monitor-only monitor-tools">
+              <button class="btn small ghost" type="button" id="btnRecordings" popovertarget="filesPanel">Recordings <span id="monitorCount"></span></button>
+              <button class="btn small ghost" type="button" popovertarget="recordLog">Event log<span id="monitorWarnings" title="Warnings and errors in the event log"></span></button>
+            </div>
+            <div class="seg" id="recordLayout" role="group" aria-label="Task recording layout">
+              <button type="button" data-mode="compact" title="Monitor connections, IMU angles and EMG">Compact</button>
+              <button type="button" data-mode="full" title="Show the task grid, detailed IMU plots and spine view">Full</button>
+            </div>
           </div>
           <div class="card" popover id="trialDetails" aria-label="Trial details">
             <div class="fileshead"><h2>Trial details</h2><div class="spacer"></div>
@@ -543,7 +563,6 @@
             <div class="takepath mono" id="takePath" title="Where the trial is saved"></div>
             <p class="cap mono" id="stSdLine"></p>
           </div>
-          <div class="rzrow imu-only" id="recRezero"><span class="cap rzmsg" id="recRezeroMsg"></span></div>
           <div class="camstrip" id="camStrip" title="GoPro cameras (USB or WiFi): started before and stopped after each trial (Settings → GoPro cameras)"></div>
         </div>
       </div>
@@ -553,9 +572,9 @@
     <div class="divider"><span>Live signals</span></div>
     <div class="slot" data-slot="imu"></div>
     <div class="slot" data-slot="emg"></div>
+    <div class="card empty monitor-only" id="signalsOff">IMU and EMG are off. Enable either in Settings to see live signals.</div>
     </div>
-    <!-- three-column layout: the event log sits under the saved recordings (column 1), so IMU + EMG fill column 2 -->
-    <div class="slot rec-log" data-slot="log"></div>
+    <div class="slot rec-log" data-slot="log" id="recordLog" aria-label="Event log"></div>
     <div class="viewnext"><a class="btn ghost" href="#cal">‹ 3 · Calibration</a><a class="btn" href="#mvc">Next: 5 · MVC / RVC ›</a></div>
   </section>
 
@@ -646,6 +665,7 @@
     <div class="spacer"></div>
     <button class="btn small ghost iconly" id="btnRefreshFiles" title="Reload the list" aria-label="Reload the list"><i class="ic ic-refresh" aria-hidden="true"></i></button>
     <button class="btn small ghost" id="btnOpenData" title="Open the data folder in Explorer">Open folder</button>
+    <button class="btn small ghost iconly monitor-only" type="button" popovertarget="filesPanel" popovertargetaction="hide" aria-label="Close saved recordings"><i class="ic ic-x" aria-hidden="true"></i></button>
   </div>
   <input class="filesearch" id="filesSearch" placeholder="Filter by subject, trial or date" autocomplete="off">
   <div class="sessions" id="sessions"></div>
@@ -670,7 +690,7 @@
     <label class="switch"><input type="checkbox" id="optFill"><span></span> Fill missing frames from the SD copy after Stop</label>
     <label class="switch" title="Off (default): after an IMU restart the bar at the top waits for its Start button, then takes a 3 s still stand. On: the still stand starts by itself as soon as an IMU is flagged (not while a trial records)."><input type="checkbox" id="optRezero"><span></span> Start the 3 s still stand by itself after an IMU restart</label>
     <label class="switch"><input type="checkbox" id="optAuto"><span></span> Reconnect to the last board when the server starts</label>
-    <label class="switch" title="The 3D spine panel on the right of Task recording (wide windows). Off: the panel is closed (the 3D view stops rendering) and Saved recordings and the event log take its column. Only the display: recordings and calibrations are the same either way. Saved in this browser."><input type="checkbox" id="optSpinePanel"><span></span> Show the spine view in Task recording</label>
+    <label class="switch" title="The 3D spine panel in the Full layout of Task recording (wide windows). Off: the panel is closed (the 3D view stops rendering) and Saved recordings and the event log take its column. Only the display: recordings and calibrations are the same either way. Saved in this browser."><input type="checkbox" id="optSpinePanel"><span></span> Show the spine view in Task recording (Full)</label>
     <div class="row magrow">
       <label class="inl" title="Also record each BNO085's rotation vector (its fusion WITH the magnetometer: heading against magnetic north, the same after every restart) and its magnetic field, next to the game rotation vector (no magnetometer). Nothing else changes: imu.csv, the spine model and every angle keep using the game rotation vector. Each trial gets mag.csv and mag_compare.json, and Review shows how far the two disagree about the relative heading of neighbouring IMUs. Needs Teensy firmware 2.5. Every extra report costs I2C time: start with 10 Hz and watch the Frames rate.">Magnetometer comparison
         <select id="optMag"><option value="0">Off</option><option value="10">10 Hz</option><option value="50">50 Hz</option><option value="100">100 Hz</option></select></label>
@@ -841,16 +861,18 @@
 <template id="podTpl">
   <section class="pod">
     <div class="podhead">
-      <span class="light"></span>
-      <h2 class="podname">T1</h2>
-      <span class="addr mono"></span>
-      <span class="pill podstate">—</span>
+      <div class="sensor-id">
+        <span class="light"></span>
+        <h2 class="podname">T1</h2>
+        <span class="addr mono"></span>
+        <span class="pill podstate">—</span>
+      </div>
       <div class="spacer"></div>
       <span class="metric roll"><b>—</b><small>roll</small></span>
       <span class="metric pitch"><b>—</b><small>pitch</small></span>
       <span class="metric yaw"><b>—</b><small>yaw</small></span>
-      <span class="metric" title="Share of frames with a new IMU sample (100% = no dropped samples)"><b class="fresh">—</b><small>new data</small></span>
-      <span class="metric" title="Times the IMU stopped sending and was set up again"><b class="stalls">0</b><small>stalls</small></span>
+      <span class="metric" title="Share of received frames with a new IMU sample"><b class="fresh">—</b><small>new data</small></span>
+      <span class="metric" title="IMU restarts reported since connection monitoring began, excluding board reboots"><b class="restarts">—</b><small>restarts</small></span>
       <span class="metric magm" hidden><b class="magv">—</b><small>magnetometer</small></span>
     </div>
     <div class="podbody">

@@ -20,6 +20,8 @@
   const VIEWS = ["connect", "session", "cal", "record", "mvc"];
   let calSub = "sensor";                            // step 3 subtab: "camera" or "sensor" (set from LS below, before route())   // "participant" was merged into "session"   // "sensorcal" hidden (flownav.js)
   let ROUTE = "connect";
+  let compactRecord = LS.get("compactRecord", true);
+  const inMonitor = () => ROUTE === "record" && compactRecord;
   // Settings > IMU recording > Record IMU off: trials record EMG / video only. The board is then not connected, and
   // every part that only serves the IMU set is hidden (body.imu-off, app.css .imu-only / .imuoff-only).
   const imuOff = () => !!(S && S.settings && S.settings.record_imu === false);
@@ -90,7 +92,12 @@
     el.innerHTML = `<span class="ti">${bad ? "!" : '<i class="ic ic-check" aria-hidden="true"></i>'}</span><span class="tm"></span><span></span><button class="tx">×</button>`;
     el.querySelector(".tm").textContent = text;
     el.querySelector(".tx").onclick = () => el.remove();
-    $("toasts").appendChild(el);
+    // Routine confirmations must not obscure the last EMG channel. Alarms still use the alert stack.
+    if (inMonitor() && !bad && !$("drawer").classList.contains("open")) {
+      el.title = text;
+      el.querySelector(".tx").setAttribute("aria-label", "Dismiss confirmation");
+      $("trialNotice").replaceChildren(el);
+    } else $("toasts").appendChild(el);
     setTimeout(() => el.remove(), ms || (bad ? 8000 : 4000));
     return el;
   }
@@ -104,6 +111,30 @@
   const tryApi = (p, b) => api(p, b).catch((e) => { toast(e.message, true); return null; });
 
   // ---------------- routes, slots, folds ----------------
+  // 2026-12-17: keep the same trial and signal buffers while switching layouts. Only Task recording
+  // turns the two auxiliary panels into popovers. Other pages share the log and signal folds.
+  function applyRecordLayout() {
+    document.body.classList.toggle("rec-compact", inMonitor());
+    for (const panel of [$("filesPanel"), $("recordLog")]) panel.toggleAttribute("popover", inMonitor());
+    for (const b of $("recordLayout").querySelectorAll("button")) {
+      const on = b.dataset.mode === (compactRecord ? "compact" : "full");
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", String(on));
+    }
+  }
+  for (const b of $("recordLayout").querySelectorAll("button")) b.onclick = () => {
+    compactRecord = b.dataset.mode === "compact";
+    LS.set("compactRecord", compactRecord);
+    applyRecordLayout();
+    spineApply();
+    sizeCanvases();
+  };
+  $("recordLog").addEventListener("beforetoggle", (e) => {
+    if (e.newState === "open" && !$("foldLog").classList.contains("open")) $("foldLog").querySelector(".foldhead").click();
+  });
+  $("recordLog").addEventListener("toggle", (e) => {
+    if (e.newState === "open") $("log").scrollTop = $("log").scrollHeight;
+  });
   function route() {
     let r = location.hash.slice(1);
     if (r === "camcal" || r === "cal-camera") { calSub = "camera"; r = "cal"; }
@@ -115,6 +146,7 @@
     if (!VIEWS.includes(r)) r = S && S.link && S.link.connected ? "record" : "connect";
     ROUTE = r;
     document.body.dataset.route = r;
+    applyRecordLayout();
     for (const v of document.querySelectorAll(".view")) v.classList.toggle("on", v.dataset.view === r);
     const view = document.querySelector(`.view[data-view="${r}"]`);
     // move the live sections into this page's slots (each one goes to the first slot of its kind)
@@ -141,6 +173,7 @@
     h.setAttribute("aria-expanded", f.classList.contains("open"));
     h.addEventListener("click", (e) => {
       if (e.target.closest(".foldtools")) return;
+      if (f.id === "foldLog" && $("recordLog").matches(":popover-open")) { $("recordLog").hidePopover(); return; }
       const open = f.classList.toggle("open");
       h.setAttribute("aria-expanded", open); LS.set(key, open); sizeCanvases();
     });
@@ -212,8 +245,7 @@
   $("taskSel").addEventListener("change", () => { LS.set("task", $("taskSel").value); updateWho(); refreshTrial(); });
   $("trial").addEventListener("input", updateWho);
   $("tpTake").onclick = () => { location.hash = "record"; setTimeout(() => $("trial").focus(), 50); };
-  // Task picker: one icon button per task (tasks.json); the hidden <select id="taskSel"> keeps the value for the rest
-  // of the page. Simple line figures (24 x 24, currentColor, like the ic-* set); unknown task keys get a plain figure.
+  // Full uses task buttons. The Compact selector is the source of truth for both layouts.
   const FIG = (h, body) => `<circle cx="${h[0]}" cy="${h[1]}" r="2"/>${body}`;
   const TASK_ICONS = {
     walking: FIG([12, 4], '<path d="M12 6.5L11 13M11 13l-3 7M11 13l3.5 3.5-.5 4.5M11.7 8.5L8.5 11M11.7 8.5l3.3 2"/>'),
@@ -977,6 +1009,7 @@
     const okN = S.pods.filter((p) => p.ok).length, bad = S.pods.filter((p) => !p.ok).map((p) => p.name);
     if (off) tile("stImu", "", "Off", "trials without IMU");
     else if (!conn || !S.pods.length) tile("stImu", "", "—", "no data");
+    else if (!S.rate_hz) tile("stImu", "warn", "No frames", "Waiting for IMU data");
     else tile("stImu", okN === S.pods.length ? "ok" : okN ? "warn" : "bad", `${okN} / ${S.pods.length} OK`, bad.length ? "no data: " + bad.join(" ") : "all streaming");
     if (off) tile("stSd", "", "Off", "IMU recording off");
     else if (!conn || !b.sd) tile("stSd", "", "—", "Teensy SD card");
@@ -1412,7 +1445,7 @@
     else if (!g.connected) tile("stCam", "warn", "Not connected", "Settings → GoPro cameras → Connect");
     else if (!cams.length) tile("stCam", "bad", "None found", wifi ? "set up the cameras for WiFi" : "plug in USB-C (GoPro Connect)");
     else if (off.length) tile("stCam", "bad", `${on.length} / ${cams.length} on`, `offline: ${off.join(", ")}`);
-    else if (recN) tile("stCam", "ok live", `${recN} REC`, info);
+    else if (recN) tile("stCam", low.length ? "warn live" : "ok live", `${recN} REC`, low.length ? low.join(" · ") : info);
     else if (low.length) tile("stCam", "warn", `${on.length} connected`, low.join(" · "));
     else tile("stCam", "ok", `${on.length} connected`, info);
   }
@@ -1426,6 +1459,8 @@
     const off = imuOff(), canRec = off ? !!offKinds() : !!conn;   // IMU off: EMG / video only, no board needed
     $("transport").classList.toggle("rec", rec);
     document.body.classList.toggle("recording", rec || st === "starting" || st === "stopping");
+    $("btnRecordings").disabled = rec || st2busy();
+    if ($("btnRecordings").disabled && $("filesPanel").matches(":popover-open")) $("filesPanel").hidePopover();
     $("tpMode").className = "tp-mode " + (rec ? "rec" : busy ? "busy" : conn || (off && canRec) ? "idle" : "");
     $("tpMode").querySelector("b").textContent = rec ? "REC" : st === "starting" ? "STARTING" : st === "stopping" ? "SAVING" : off ? (canRec ? "READY" : "IMU OFF") : conn ? "LIVE" : "OFFLINE";
     const jig = rec && r.name.includes("_jigcal_");
@@ -1488,9 +1523,20 @@
   let WIN = LS.get("win", 10), PLOT = LS.get("plot", "ang");
   const live = {};                                // name -> {q, t[], a[] (rpy deg), acc[], gyr[] (deg/s), el, cube, plot}
   const zero = {};
+  function updateTimeAxis() {
+    $("emgTime").replaceChildren(...Array.from({ length: 6 }, (_, i) => {
+      const tick = document.createElement("span");
+      tick.textContent = i === 5 ? "Now" : "−" + (WIN * (5 - i) / 5) + " s";
+      return tick;
+    }));
+  }
+  updateTimeAxis();
   for (const b of $("winSeg").querySelectorAll("button")) {
     b.classList.toggle("on", +b.dataset.w === WIN);
-    b.onclick = () => { WIN = +b.dataset.w; LS.set("win", WIN); for (const x of $("winSeg").querySelectorAll("button")) x.classList.toggle("on", x === b); };
+    b.onclick = () => {
+      WIN = +b.dataset.w; LS.set("win", WIN); updateTimeAxis();
+      for (const x of $("winSeg").querySelectorAll("button")) x.classList.toggle("on", x === b);
+    };
   }
   for (const b of $("plotSeg").querySelectorAll("button")) {
     b.classList.toggle("on", b.dataset.p === PLOT);
@@ -1535,16 +1581,24 @@
     summary.textContent = ROUTE === "record" && S.pods.length
       ? (Object.keys(zero).length ? "Display zeroed" : jigOff ? `Jig-aligned · ${jigOffRef}` : "No jig alignment")
       : summary.title;
+    // A board can still report the last good sample after the stream has stopped.
+    const restarts = S.conn?.restarts, connected = S.link?.connected && S.rate_hz > 0;
     for (const p of S.pods) {
       const L = live[p.name]; if (!L) continue;
-      const good = p.ok && (p.hz == null || p.hz > 0.9 * E);
-      L.el.querySelector(".light").className = "light " + (good ? "ok" : p.ok ? "warn" : "bad");
+      const ok = connected && p.ok, good = ok && (p.hz == null || p.hz > 0.9 * E);
+      L.el.querySelector(".light").className = "light " + (good ? "ok" : ok ? "warn" : "bad");
       L.el.querySelector(".addr").textContent = p.where ? `mux ${p.where[0]} ch${p.where.slice(1)} · 0x${p.addr || "4A"}` : "";
       const ps = L.el.querySelector(".podstate");
-      ps.textContent = good ? (p.hz != null ? `${p.hz.toFixed(0)} Hz` : "OK") : p.ok ? "SLOW" : ((diag[p.name] && diag[p.name].state) || "no data").toUpperCase();
-      ps.className = "pill podstate " + (good ? "ok" : p.ok ? "warn" : "bad");
-      L.el.querySelector(".fresh").textContent = p.fresh_pct != null ? p.fresh_pct.toFixed(0) + "%" : "—";
-      L.el.classList.toggle("dim", !p.ok);
+      const fault = !connected ? "Offline" : diag[p.name]?.state === "noimu" ? "No IMU" : (diag[p.name]?.state || "No data");
+      ps.textContent = good ? (p.hz != null ? `${p.hz.toFixed(0)} Hz` : "OK") : ok ? "Slow" : fault;
+      ps.className = "pill podstate " + (good ? "ok" : ok ? "warn" : "bad");
+      L.el.querySelector(".fresh").textContent = ok && p.fresh_pct != null ? p.fresh_pct.toFixed(0) + "%" : "—";
+      // Use the same counter as Connect. Older firmware cannot distinguish a recovery from a restart.
+      const count = S.link?.connected && restarts?.fw_reports ? (restarts.per[p.name]?.restarted ?? 0) : null;
+      const value = L.el.querySelector(".restarts");
+      value.textContent = count ?? "—";
+      value.classList.toggle("warn", count > 0);
+      L.el.classList.toggle("dim", !ok);
       // magnetometer comparison on: the BNO085's magnetometer status, field strength, and the turn about the vertical
       // from this IMU's game rotation vector frame to its rotation vector (magnetic) frame
       const mm = L.el.querySelector(".magm"), m = S.mag && S.mag.imus && S.mag.imus[p.name];
@@ -1610,14 +1664,14 @@
       g.strokeStyle = css(col); g.lineWidth = 2 * k; g.beginPath(); g.moveTo(o[0], o[1]); g.lineTo(p[0], p[1]); g.stroke();
     });
   }
-  function drawPlot(c, L) {
+  function drawPlot(c, L, mode) {
     const g = c.getContext("2d"), w = c.width, h = c.height, k = w / (c.clientWidth || w);
     g.clearRect(0, 0, w, h);
     g.strokeStyle = css("--border"); g.lineWidth = 1; g.beginPath(); g.moveTo(0, h / 2); g.lineTo(w, h / 2); g.stroke();
-    const src = PLOT === "acc" ? L.acc : PLOT === "gyr" ? L.gyr : L.a;
+    const src = mode === "acc" ? L.acc : mode === "gyr" ? L.gyr : L.a;
     g.fillStyle = css("--text-3"); g.font = `${10 * k}px ui-monospace, Consolas, monospace`;
-    if (L.t.length < 2 || (PLOT !== "ang" && !src.some(Boolean))) {
-      if (PLOT !== "ang") { g.textAlign = "center"; g.fillText("accelerometer / gyroscope (50 Hz) stream only while recording", w / 2, h / 2 - 6 * k); }
+    if (L.t.length < 2 || (mode !== "ang" && !src.some(Boolean))) {
+      if (mode !== "ang") { g.textAlign = "center"; g.fillText("accelerometer / gyroscope (50 Hz) stream only while recording", w / 2, h / 2 - 6 * k); }
       return;
     }
     const t1 = L.t[L.t.length - 1], t0 = t1 - WIN;
@@ -1626,7 +1680,7 @@
     // edge to the bottom (user, 2026-12-15, T12 card at roll ~172°). Draw each angle unwrapped instead: the latest
     // sample keeps its value (it matches the number above the plot) and every earlier sample is moved by whole turns
     // so it is within 180° of the sample after it. The scale then grows past ±180° where needed. Display only.
-    const ser = PLOT === "ang" ? [0, 1, 2].map((j) => {
+    const ser = mode === "ang" ? [0, 1, 2].map((j) => {
       const u = new Array(src.length).fill(null); let nx = null;
       for (let i = src.length - 1; i >= i0; i--) {
         const v = src[i] && src[i][j]; if (v == null) continue;
@@ -1635,10 +1689,10 @@
       return u;
     }) : null;
     const val = (i, j) => (ser ? ser[j][i] : src[i] && src[i][j]);
-    let m = PLOT === "acc" ? 12 : 30;
+    let m = mode === "acc" ? 12 : 30;
     for (let i = i0; i < src.length; i++) for (let j = 0; j < 3; j++) { const v = val(i, j); if (v != null) m = Math.max(m, Math.abs(v)); }
-    m = PLOT === "ang" ? Math.ceil(m / 30) * 30 : Math.ceil(m);
-    if (PLOT === "ang" && m > 180) {                          // where the ±180° wrap lies on the stretched scale
+    m = mode === "ang" ? Math.ceil(m / 30) * 30 : Math.ceil(m);
+    if (mode === "ang" && m > 180) {                          // where the ±180° wrap lies on the stretched scale
       g.save(); g.setLineDash([3 * k, 3 * k]); g.beginPath();
       for (const y of [h / 2 - 180 / m * (h / 2 - 2), h / 2 + 180 / m * (h / 2 - 2)]) { g.moveTo(0, y); g.lineTo(w, y); }
       g.stroke(); g.restore();
@@ -1672,8 +1726,12 @@
       flush();
       g.stroke();
     });
-    g.textAlign = "left";
-    g.fillText(`±${m}${PLOT === "acc" ? " m/s²" : PLOT === "gyr" ? " °/s" : "°"} · ${WIN} s`, 4 * k, 12 * k);
+    const scale = `±${m}${mode === "acc" ? " m/s²" : mode === "gyr" ? " °/s" : "°"} · ${WIN} s`;
+    if (c.title !== scale) c.title = scale;
+    if (!inMonitor()) {
+      g.textAlign = "left";
+      g.fillText(scale, 4 * k, 12 * k);
+    }
   }
   // ---------------- EMG live view (Trigno SDK stream: 5 ms bins of min / max / sum of squares per sensor) ----------------
   const EMG = { key: "", slots: [], labels: [], binS: 0.005, bins: [], rows: [] };
@@ -1808,7 +1866,7 @@
       }
       g.stroke();
       // Keep the scale out of the waveform, including in the shortest recording rows.
-      const scale = `${EMGVIEW === "rms" ? "0–" : "±"}${lim} mV · ${WIN} s`;
+      const scale = `${EMGVIEW === "rms" ? "0–" : "±"}${lim} mV` + (inMonitor() ? "" : ` · ${WIN} s`);
       if (r.scale.textContent !== scale) r.scale.textContent = scale;
       const t = `RMS ${rmsAll < 1 ? (rmsAll * 1000).toFixed(0) + " µV" : rmsAll.toFixed(2) + " mV"}`;
       if (r.v.textContent !== t) r.v.textContent = t;
@@ -1822,9 +1880,14 @@
     if (shown && frameNo % 2 === 0) {
       for (const n of names) {
         const L = live[n]; if (!L) continue;
-        drawCube(L.cube, L.q ? disp(n, L.q) : null);
-        drawPlot(L.plot, L);
-        const a = L.a[L.a.length - 1], m = L.el.querySelectorAll(".metric b");
+        const m = L.el.querySelectorAll(".metric b");
+        if (L.el.classList.contains("dim")) {
+          for (const k of [0, 1, 2]) if (m[k].textContent !== "—") m[k].textContent = "—";
+          continue;
+        }
+        if (!inMonitor()) drawCube(L.cube, L.q ? disp(n, L.q) : null);
+        if (L.plot.clientWidth) drawPlot(L.plot, L, inMonitor() ? "ang" : PLOT);
+        const a = L.a[L.a.length - 1];
         if (a) {
           m[0].textContent = a[0].toFixed(1) + "°"; m[1].textContent = a[1].toFixed(1) + "°"; m[2].textContent = a[2].toFixed(1) + "°";
           // pitch near ±90° (board standing upright): roll and yaw are not defined there and jump; grey them out
@@ -1865,6 +1928,7 @@
     }
     while (el.children.length > 600) el.firstChild.remove();
     if (atEnd) el.scrollTop = el.scrollHeight;
+    $("monitorWarnings").textContent = warnN ? " · " + warnN : "";
     $("sumLog").textContent = warnN ? `${warnN} warning(s)` : "";
   }
 
@@ -1902,6 +1966,7 @@
   function renderFiles() {
     const q = $("filesSearch").value.trim().toLowerCase();
     const list = FILES.filter((s) => !q || `${s.rel} ${s.subject} ${s.task} ${s.notes}`.toLowerCase().includes(q));
+    $("monitorCount").textContent = FILES.length;
     $("filesCount").textContent = FILES.length ? String(list.length) : "";
     const dump = S && S.dump, box = $("sessions");
     box.innerHTML = list.length ? "" : `<div class="empty">${FILES.length ? "No match." : "No recordings yet."}</div>`;
@@ -2684,7 +2749,7 @@
     spineApply();
   }
   function spineApply() {
-    const want = mq.matches && ROUTE === "record" && !imuOff() && spineShown();
+    const want = mq.matches && ROUTE === "record" && !compactRecord && !imuOff() && spineShown();
     if (want && fr.dataset.on !== "1") { fr.dataset.on = "1"; fr.src = "/spine?embed=1"; }
     else if (!want && fr.dataset.on === "1") { fr.dataset.on = "0"; fr.src = "about:blank"; }
   }
@@ -2717,14 +2782,17 @@
     if (e.key === "Escape") { document.activeElement.blur(); $("keysHelp").classList.add("hidden"); return; }
     if (typing || e.ctrlKey || e.altKey || e.metaKey) return;
     if (EMBED) { if (e.key === "s" || e.key === "S") { e.preventDefault(); openDrawer(false); } return; }
-    if (e.code === "Space" && !S?.rec && e.target.closest("[popovertarget]")) return;
+    if (e.code === "Space" && !S?.rec && e.target.closest("[popovertarget], #recordLayout button")) return;
     if (e.code === "Space" && ROUTE === "record") { e.preventDefault(); if (!e.repeat) toggleRec(); }
     else if (e.key === "m" || e.key === "M") marker();
     else if ((e.key === "z" || e.key === "Z") && !imuOff()) zeroAll();
     else if ((e.key === "c" || e.key === "C") && ROUTE === "cal") $("btnCal").click();
     else if ((e.key === "b" || e.key === "B") && ROUTE === "cal") $("btnBend").click();
     else if (e.key === "1" && !imuOff()) $("foldImu").querySelector(".foldhead").click();
-    else if (e.key === "2") $("foldLog").querySelector(".foldhead").click();
+    else if (e.key === "2") {
+      if (inMonitor()) $("recordLog").togglePopover();
+      else $("foldLog").querySelector(".foldhead").click();
+    }
     else if (e.key === "?") $("keysHelp").classList.toggle("hidden");
     else if (e.key === "s" || e.key === "S") { e.preventDefault(); openDrawer(!$("drawer").classList.contains("open")); }
   });
@@ -2739,6 +2807,7 @@
       const m = JSON.parse(ev.data);
       if (m.s) {
         const first = !S;
+        document.body.classList.remove("stream-offline");
         S = m.s;
         const pods = S.pods.map((p) => p.name);
         if (pods.join() !== names.join()) { names = pods; buildPods(); jigRefOptions(); }
@@ -2756,7 +2825,12 @@
       if (m.log) addLog(m.log);
       if (m.b) onBeep(m.b);
     };
-    es.onerror = () => { $("connDot").className = "dot"; $("connText").textContent = "Server offline (start.bat)"; };
+    es.onerror = () => {
+      document.body.classList.add("stream-offline");
+      $("connDot").className = "dot"; $("connText").textContent = "Server offline (start.bat)";
+      $("tpMode").className = "tp-mode"; $("tpMode").querySelector("b").textContent = "OFFLINE";
+      if (!S?.rec) $("tpRec").disabled = true;
+    };
   }
 
   Theme.mountPicker($("themePicker"));
