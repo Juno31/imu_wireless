@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compute monitor</title>
+<style>
+  /* Colours: GUI theme E (graphite + SIDLAB orange), the dark values of host/static/themes.css. */
+  :root { --bg:#141414; --panel:#1c1c1c; --line:#2c2c2c; --text:#ececec; --muted:#9a9a9a; --accent:#ff6a00;
+          --accent-soft:#2a1607; --ok:#3fb27f; --bad:#e5484d; --warn:#e2a336; --blue:#5b9bf0; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; }
+  header { display:flex; align-items:baseline; gap:16px; padding:14px 20px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0; font-weight:600; }
+  header .host { color:var(--accent); font-weight:600; }
+  header .meta { color:var(--muted); font-size:12px; margin-left:auto; }
+  main { padding:16px 20px; display:grid; gap:16px; max-width:1500px; }
+  .row { display:grid; gap:16px; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:14px 16px; min-width:0; }
+  .card h2 { font-size:13px; font-weight:600; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; margin:0 0 10px; }
+  .big { font-size:28px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .sub { color:var(--muted); font-size:12px; }
+  .bar { height:8px; background:#262626; border-radius:4px; overflow:hidden; margin:6px 0; }
+  .bar > i { display:block; height:100%; background:var(--accent); width:0; transition:width .4s; }
+  .bar.mem > i { background:var(--blue); }
+  .kv { display:grid; grid-template-columns:auto 1fr; gap:2px 12px; font-size:12px; margin-top:8px; }
+  .kv span:nth-child(odd) { color:var(--muted); }
+  .num { font-variant-numeric:tabular-nums; }
+  canvas.spark { width:100%; height:48px; display:block; margin-top:8px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th { text-align:left; color:var(--muted); font-weight:500; font-size:12px; border-bottom:1px solid var(--line); padding:6px 8px; }
+  td { border-bottom:1px solid var(--line); padding:6px 8px; vertical-align:top; }
+  td.cmd { font-family:ui-monospace,Consolas,monospace; font-size:12px; color:var(--muted); word-break:break-all; }
+  .empty { color:var(--muted); font-size:13px; padding:6px 0; }
+  .job { border-top:1px solid var(--line); padding:12px 0; }
+  .job:first-of-type { border-top:none; padding-top:0; }
+  .job .title { display:flex; gap:10px; align-items:baseline; flex-wrap:wrap; }
+  .job .title b { font-size:16px; }
+  .pill { font-size:11px; padding:1px 7px; border-radius:10px; background:var(--accent-soft); color:var(--accent); }
+  .pill.ok { background:#0f2a1e; color:var(--ok); } .pill.bad { background:#2c1213; color:var(--bad); }
+  .pill.grey { background:#262626; color:var(--muted); }
+  .progress { height:14px; background:#262626; border-radius:7px; overflow:hidden; margin:8px 0 4px; position:relative; }
+  .progress > i { display:block; height:100%; background:var(--accent); }
+  .progress.unknown > i { width:30%; animation:slide 1.6s infinite linear; opacity:.6; }
+  @keyframes slide { from { margin-left:-30%; } to { margin-left:100%; } }
+  pre.tail { background:#0f0f0f; border:1px solid var(--line); border-radius:6px; padding:8px 10px; margin:8px 0 0;
+             font:12px/1.4 ui-monospace,Consolas,monospace; color:#cfcfcf; max-height:220px; overflow:auto; white-space:pre-wrap; word-break:break-all; }
+  button.link { background:none; border:none; color:var(--accent); cursor:pointer; padding:0; font:inherit; font-size:12px; }
+  dialog { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:8px; width:min(1100px,95vw); padding:14px; }
+  dialog pre { max-height:75vh; }
+  dialog::backdrop { background:rgba(0,0,0,.6); }
+  .err { color:var(--bad); font-size:12px; }
+  #termout { max-height:420px; min-height:200px; }
+  .termrow { display:flex; gap:8px; margin-top:8px; align-items:center; }
+  .termrow input, .qform input { flex:1; background:#0f0f0f; border:1px solid var(--line); color:var(--text);
+    border-radius:6px; padding:7px 9px; font:13px ui-monospace,Consolas,monospace; min-width:0; }
+  .termrow input:focus, .qform input:focus { outline:none; border-color:var(--accent); }
+  button.btn { background:var(--accent-soft); color:var(--accent); border:1px solid #4a2408; border-radius:6px;
+    padding:6px 12px; cursor:pointer; font:inherit; font-size:13px; }
+  button.btn:hover { background:#3a1f0a; }
+  .qform { display:grid; grid-template-columns:1fr 1fr 2fr auto; gap:8px; margin-top:10px; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Compute monitor</h1><span class="host" id="host">…</span>
+  <span class="meta" id="meta">connecting…</span>
+</header>
+<main>
+  <div class="row" id="gpus"></div>
+  <section class="card"><h2>Running</h2><div id="running"></div></section>
+  <section class="card"><h2>Queue <span class="sub" id="qcount"></span></h2><div id="pending"></div>
+    <div class="qform hidden" id="qform"><input id="qname" placeholder="job name">
+      <input id="qcwd" placeholder="folder (optional)"><input id="qcmd" placeholder="command, one line">
+      <button class="btn" onclick="queueJob()">Add to queue</button></div>
+    <div class="err" id="qerr"></div></section>
+  <section class="card hidden" id="termcard"><h2>Terminal <span class="sub" id="termstate"></span></h2>
+    <pre class="tail" id="termout"></pre>
+    <div class="termrow"><input id="termin" placeholder="command, Enter to run (↑ ↓ history)" autocomplete="off" spellcheck="false">
+      <button class="btn" onclick="termSend()">Run</button>
+      <button class="btn" title="Stops the shell and everything it started, then opens a new one (works as Ctrl+C)" onclick="termRestart()">Restart shell</button></div>
+    <div class="sub">One lasting shell on this PC: folder and variables carry over. Programs that wait for a key or draw full-screen do not work. Every line is logged with the sender's address.</div>
+    <div class="err" id="termerr"></div></section>
+  <section class="card"><h2>Processes using a GPU</h2><div id="procs"></div></section>
+  <section class="card"><h2>Finished</h2><div id="done"></div></section>
+  <p class="sub" id="footnote">Read-only page. Jobs are added on the compute PC with
+    <code>python compute_monitor.py submit --name NAME -- COMMAND</code>; see the README next to compute_monitor.py.</p>
+</main>
+<dialog id="logdlg"><div style="display:flex;gap:10px;align-items:baseline"><b id="logtitle"></b>
+  <span class="sub" id="logpath"></span><button class="link" style="margin-left:auto" onclick="logdlg.close()">close</button></div>
+  <pre class="tail" id="logbody"></pre></dialog>
+<script>
+'use strict';
+const KEY = new URLSearchParams(location.search).get('key');
+const q = p => p + (KEY ? (p.includes('?') ? '&' : '?') + 'key=' + encodeURIComponent(KEY) : '');
+const hist = {};             // gpu name -> utilisation history (last 5 min at 2 s)
+const HIST_N = 150;
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const gb = b => b == null ? '–' : (b / 2 ** 30).toFixed(b >= 10 * 2 ** 30 ? 0 : 1) + ' GB';
+const pct = v => v == null ? '–' : Math.round(v) + ' %';
+function dur(s) {
+  if (s == null || !isFinite(s)) return '–';
+  s = Math.max(0, Math.round(s));
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return h ? `${h} h ${m} min` : m ? `${m} min ${x} s` : `${x} s`;
+}
+const clock = t => t ? new Date(t * 1000).toLocaleString([], {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'}) : '–';
+
+function spark(canvas, data) {
+  const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+  canvas.width = w * dpr; canvas.height = h * dpr;
+  const c = canvas.getContext('2d'); c.scale(dpr, dpr);
+  c.strokeStyle = '#2c2c2c'; c.lineWidth = 1;
+  c.beginPath(); c.moveTo(0, h - .5); c.lineTo(w, h - .5); c.stroke();
+  if (data.length < 2) return;
+  const x = i => w - (data.length - 1 - i) * (w / (HIST_N - 1)), y = v => h - 1 - (h - 2) * Math.min(100, v) / 100;
+  c.beginPath(); data.forEach((v, i) => i ? c.lineTo(x(i), y(v)) : c.moveTo(x(i), y(v)));
+  c.strokeStyle = '#ff6a00'; c.lineWidth = 1.5; c.stroke();
+  c.lineTo(x(data.length - 1), h); c.lineTo(x(0), h); c.closePath(); c.fillStyle = 'rgba(255,106,0,.12)'; c.fill();
+}
+
+function renderGpus(sys) {
+  const el = $('gpus'), cards = [];
+  for (const g of sys.gpus || []) {
+    const nv = g.nvidia || {};
+    const h = hist[g.name] = hist[g.name] || [];
+    h.push(g.util || 0); if (h.length > HIST_N) h.shift();
+    const engines = Object.entries(g.engines || {}).filter(([k, v]) => k && v >= 1).sort((a, b) => b[1] - a[1])
+      .map(([k, v]) => `${esc(k)} ${Math.round(v)} %`).join(' · ') || 'idle';
+    const dedOk = g.dedicated_total > 512 * 2 ** 20;      // integrated GPUs report a token "dedicated" size
+    const memUsed = dedOk ? g.dedicated_used : g.shared_used, memTot = dedOk ? g.dedicated_total : g.shared_total;
+    cards.push(`<section class="card"><h2>${esc(g.name)}</h2>
+      <div class="big">${pct(g.util)}</div><div class="bar"><i style="width:${Math.min(100, g.util || 0)}%"></i></div>
+      <div class="sub">${engines}</div>
+      <div class="bar mem"><i style="width:${memTot ? Math.min(100, 100 * memUsed / memTot) : 0}%"></i></div>
+      <div class="sub">${dedOk ? 'GPU memory' : 'shared memory'} ${gb(memUsed)} / ${gb(memTot)}</div>
+      <canvas class="spark" data-gpu="${esc(g.name)}"></canvas>
+      <div class="kv">
+        <span>use from</span><span>${esc(g.util_source || '')}</span>
+        ${nv.util != null && g.util_windows != null ? `<span>Windows counter</span><span class="num">${pct(g.util_windows)} (busiest engine)</span>` : ''}
+        ${nv.temp != null ? `<span>temperature</span><span class="num">${nv.temp} °C</span>` : ''}
+        ${nv.power != null ? `<span>power</span><span class="num">${nv.power.toFixed(1)} W</span>` : ''}
+        ${dedOk && g.shared_used != null ? `<span>shared memory</span><span class="num">${gb(g.shared_used)}</span>` : ''}
+      </div></section>`);
+  }
+  const cpuH = hist['_cpu'] = hist['_cpu'] || []; cpuH.push(sys.cpu || 0); if (cpuH.length > HIST_N) cpuH.shift();
+  cards.push(`<section class="card"><h2>CPU and memory</h2>
+    <div class="big">${pct(sys.cpu)}</div><div class="bar"><i style="width:${Math.min(100, sys.cpu || 0)}%"></i></div>
+    <div class="sub">CPU, all cores</div>
+    <div class="bar mem"><i style="width:${sys.mem_total ? 100 * sys.mem_used / sys.mem_total : 0}%"></i></div>
+    <div class="sub">memory ${gb(sys.mem_used)} / ${gb(sys.mem_total)}</div>
+    <canvas class="spark" data-gpu="_cpu"></canvas>
+    ${sys.sampler_error ? `<div class="err">${esc(sys.sampler_error)}</div>` : ''}</section>`);
+  el.innerHTML = cards.join('');
+  el.querySelectorAll('canvas.spark').forEach(c => spark(c, hist[c.dataset.gpu] || []));
+}
+
+function stateBadge(j) {
+  const s = j.state || '';
+  if (s === 'ok') return '<span class="pill ok">done</span>';
+  if (s === 'failed') return `<span class="pill bad">failed${j.rc != null ? ' · exit ' + j.rc : ''}</span>`;
+  if (s === 'cancelled') return '<span class="pill grey">cancelled</span>';
+  if (s === 'ended') return '<span class="pill grey">ended (exit code unknown)</span>';
+  return `<span class="pill grey">${esc(s)}</span>`;
+}
+
+function renderRunning(list) {
+  if (!list.length) { $('running').innerHTML = '<div class="empty">Nothing running.</div>'; return; }
+  $('running').innerHTML = list.map(j => {
+    const p = j.progress, f = p ? p.fraction : null;
+    const bar = f != null ? `<div class="progress"><i style="width:${(100 * f).toFixed(1)}%"></i></div>`
+                          : '<div class="progress unknown"><i></i></div>';
+    const what = p ? `${(100 * f).toFixed(1)} %${p.total != null ? ` · ${p.done} / ${p.total}` : ''}${p.message ? ' · ' + esc(p.message) : ''}`
+                   : 'progress not reported';
+    const stale = j.log_age != null && j.log_age > 600 ? ` <span class="pill bad">log quiet ${dur(j.log_age)}</span>` : '';
+    return `<div class="job"><div class="title"><b>${esc(j.name)}</b>
+        ${j.external ? '<span class="pill grey">watched</span>' : '<span class="pill">queue</span>'}
+        <span class="sub">pid ${esc(j.pid)} · started ${clock(j.started)} · running ${dur(j.elapsed)}</span>${stale}</div>
+      ${bar}<div class="sub num">${what}${p && p.eta_s != null ? ` · about ${dur(p.eta_s)} left (straight-line estimate)` : ''}
+        ${p ? ` · <span title="where the progress comes from">${esc(p.source)}</span>` : ''}</div>
+      <div class="sub" style="margin-top:4px;word-break:break-all">${esc(j.command)}</div>
+      ${j.tail && j.tail.length ? `<pre class="tail">${esc(j.tail.join('\n'))}</pre>` : ''}
+      ${j.log ? `<button class="link" onclick="showLog('${esc(j.id)}','${esc(j.name)}')">whole log tail</button>` : ''}
+      ${INPUT ? ` · <button class="link" onclick="cancelJob('${esc(j.id)}','${esc(j.name)}')">stop</button>` : ''}</div>`;
+  }).join('');
+  document.querySelectorAll('#running pre.tail').forEach(p => p.scrollTop = p.scrollHeight);
+}
+
+function renderPending(list, now) {
+  $('qcount').textContent = list.length ? `· ${list.length} waiting` : '';
+  if (!list.length) { $('pending').innerHTML = '<div class="empty">The queue is empty.</div>'; return; }
+  $('pending').innerHTML = `<table><tr><th>#</th><th>Job</th><th>Queued</th><th>Waiting</th><th>Command</th>${INPUT ? '<th></th>' : ''}</tr>
+    ${list.map((j, i) => `<tr><td class="num">${i + 1}</td><td>${esc(j.name)}<div class="sub">${esc(j.id)}</div></td>
+      <td>${clock(j.submitted)}</td><td class="num">${dur(now - j.submitted)}</td><td class="cmd">${esc(j.command)}</td>
+      ${INPUT ? `<td><button class="link" onclick="cancelJob('${esc(j.id)}','${esc(j.name)}')">remove</button></td>` : ''}</tr>`).join('')}</table>`;
+}
+
+function renderProcs(list) {
+  if (!list.length) { $('procs').innerHTML = '<div class="empty">No process is using a GPU.</div>'; return; }
+  $('procs').innerHTML = `<table><tr><th>Process</th><th>pid</th><th>GPU</th><th>Use</th><th>GPU memory</th></tr>
+    ${list.map(p => `<tr><td>${esc(p.name || '?')}${p.job ? ' <span class="pill">job</span>' : ''}</td><td class="num">${p.pid}</td>
+      <td class="sub">${esc(p.gpu || '')}</td><td class="num">${pct(p.util)}</td><td class="num">${p.dedicated ? gb(p.dedicated) : '–'}</td></tr>`).join('')}</table>`;
+}
+
+function renderDone(list) {
+  if (!list.length) { $('done').innerHTML = '<div class="empty">No finished jobs yet.</div>'; return; }
+  $('done').innerHTML = `<table><tr><th>Job</th><th>Result</th><th>Ended</th><th>Took</th><th></th></tr>
+    ${list.map(j => `<tr><td>${esc(j.name)}<div class="sub">${esc(j.id)}</div></td><td>${stateBadge(j)}</td>
+      <td>${clock(j.ended)}</td><td class="num">${dur(j.elapsed)}</td>
+      <td>${j.log ? `<button class="link" onclick="showLog('${esc(j.id)}','${esc(j.name)}')">log</button>` : ''}</td></tr>`).join('')}</table>`;
+}
+
+async function showLog(id, name) {
+  $('logtitle').textContent = name; $('logbody').textContent = 'loading…'; $('logpath').textContent = '';
+  $('logdlg').showModal();
+  try {
+    const r = await (await fetch(q('/api/log?id=' + encodeURIComponent(id)))).json();
+    $('logpath').textContent = r.log || '';
+    $('logbody').textContent = (r.lines || []).join('\n') || '(empty)';
+    $('logbody').scrollTop = $('logbody').scrollHeight;
+  } catch (e) { $('logbody').textContent = 'could not read the log: ' + e; }
+}
+
+let INPUT = false;
+async function post(path, body) {
+  const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Key': KEY || ''},
+                               body: JSON.stringify(body || {})});
+  const t = await r.text();
+  let j = {}; try { j = JSON.parse(t); } catch (e) { j = {error: t.trim()}; }
+  if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+  return j;
+}
+async function queueJob() {
+  $('qerr').textContent = '';
+  try {
+    await post('/api/submit', {name: $('qname').value.trim(), cwd: $('qcwd').value.trim(), command: $('qcmd').value.trim()});
+    $('qcmd').value = ''; tick();
+  } catch (e) { $('qerr').textContent = e.message; }
+}
+async function cancelJob(id, name) {
+  if (!confirm(`Stop or remove "${name}"?`)) return;
+  try { await post('/api/cancel', {id}); tick(); } catch (e) { alert(e.message); }
+}
+let termSeq = 0, termHist = [], termPos = 0;
+async function termSend() {
+  const line = $('termin').value;
+  if (!line.trim()) return;
+  termHist.push(line); termPos = termHist.length; $('termin').value = ''; $('termerr').textContent = '';
+  try { await post('/api/term/input', {line}); termPoll(); } catch (e) { $('termerr').textContent = e.message; }
+}
+async function termRestart() {
+  if (!confirm('Stop the shell and everything running in it?')) return;
+  try { await post('/api/term/restart'); termPoll(); } catch (e) { $('termerr').textContent = e.message; }
+}
+let termBusy = false;
+async function termPoll() {
+  if (!INPUT || termBusy) return;     // two polls in flight would both add the same lines
+  termBusy = true;
+  try {
+    const r = await (await fetch(q('/api/term?since=' + termSeq), {cache: 'no-store'})).json();
+    const out = $('termout'), atEnd = out.scrollTop + out.clientHeight >= out.scrollHeight - 20;
+    if (r.seq < termSeq) out.textContent = '';
+    if (r.lines.length) out.textContent += (out.textContent ? '\n' : '') + r.lines.join('\n');
+    if (out.textContent.length > 400000) out.textContent = out.textContent.slice(-300000);
+    termSeq = r.seq;
+    $('termstate').textContent = r.alive ? '· shell running' : '· shell stopped';
+    if (atEnd) out.scrollTop = out.scrollHeight;
+  } catch (e) { /* the status line already says when the server does not answer */ }
+  finally { termBusy = false; }
+}
+$('termin').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); termSend(); }
+  else if (e.key === 'ArrowUp' && termPos > 0) { e.preventDefault(); $('termin').value = termHist[--termPos]; }
+  else if (e.key === 'ArrowDown') { e.preventDefault(); termPos = Math.min(termHist.length, termPos + 1); $('termin').value = termHist[termPos] || ''; }
+});
+setInterval(termPoll, 1000);
+
+let lastOk = 0;
+async function tick() {
+  try {
+    const s = await (await fetch(q('/api/status'), {cache: 'no-store'})).json();
+    lastOk = Date.now();
+    $('host').textContent = s.host;
+    document.title = `${s.running.length ? '▶ ' : ''}${s.host} · compute monitor`;
+    if (s.input !== INPUT) {
+      INPUT = !!s.input;
+      $('termcard').classList.toggle('hidden', !INPUT); $('qform').classList.toggle('hidden', !INPUT);
+      $('footnote').classList.toggle('hidden', INPUT);
+      if (INPUT) termPoll();
+    }
+    renderGpus(s.system || {});
+    renderRunning(s.running); renderPending(s.pending, s.now); renderProcs((s.system || {}).procs || []); renderDone(s.done);
+    $('meta').textContent = 'updated ' + new Date().toLocaleTimeString();
+    $('meta').classList.remove('err');
+  } catch (e) {
+    $('meta').textContent = lastOk ? `no answer from ${location.host} for ${dur((Date.now() - lastOk) / 1000)}` : `no answer from ${location.host}`;
+    $('meta').classList.add('err');
+  }
+}
+tick(); setInterval(tick, 2000);
+</script>
+</body>
+</html>
