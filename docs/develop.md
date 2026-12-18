@@ -68,7 +68,7 @@ Run from the top folder. The tools with options list them with `--help`; the two
 | `tools/restart_report.py` | groups `data/imu_restart_log.csv` into incidents and names the likely cause of each |
 | `tools/hw_recover_test.py` | on the real Teensy over USB: leaves each IMU and mux stuck mid-byte (`#J`) and checks the bus recovery (`#R`, automatic, at boot) |
 | `tools/i2c_cable_test.py` | on the real Teensy over USB: 400 kHz streaming (rates, I2C errors, drop-outs), 5 start-ups at 100 kHz, one bus recovery per bus; compare known-good wiring with new cables |
-| `tools/compute_monitor/` | web page for other computers: GPU use, running job with progress, job queue of the compute PC (port 8790, read-only); its own README |
+| `tools/compute_monitor/` | web page for other computers: GPU use, running job with progress, job queue of the compute PC (port 8790; read-only unless `--allow-input`, which adds a terminal and needs `--key`); its own README |
 | `tools/themes/` | generates and validates the GUI colour themes (`static/themes.css`) |
 | `tools/logo/` | the SIDLAB logo of the top bar as a vector drawing: `gen_logo.py` writes `static/img/sidlab_logo.svg` (tagline in the theme's text colour) and `sidlab_logo_light.svg` (dark tagline, for light backgrounds outside the GUI) from `params.json`; `fit_logo.py --check` compares the drawing with the lab's PNG |
 | `host/sensor_correction.py` | accelerometer / gyroscope correction from a six-face jig calibration (`imu_corrected.csv`) |

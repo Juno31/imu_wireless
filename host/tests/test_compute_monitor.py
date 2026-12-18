@@ -7,6 +7,8 @@
   C3 a command with a line break is refused; cancel removes a pending job; a watched pid that ends moves to done with an unknown exit code
   C4 HTTP: / serves the page, /api/status has running / pending / done and the system sample, /api/log the tail;
      with --key every request without it gets 403; no POST
+  C7 terminal (--allow-input): only with the key, JSON only, one line at a time; cd carries over to the next line;
+     every line is logged with the sender; queue and cancel from the page; --allow-input without --key refused
   C6 nvidia-smi: utilisation is the mean of the last 2 s; a silent nvidia-smi gives no NVIDIA numbers
   C5 a pid that now belongs to another process (other start time) counts as ended
 
@@ -147,8 +149,8 @@ class Http(unittest.TestCase):
             s.server_close()
         shutil.rmtree(self.root, ignore_errors=True)
 
-    def start(self, key=None):
-        s = cm.ThreadingHTTPServer(("127.0.0.1", 0), cm.make_handler(self.root, self.sampler, key))
+    def start(self, key=None, terminal=None):
+        s = cm.ThreadingHTTPServer(("127.0.0.1", 0), cm.make_handler(self.root, self.sampler, key, terminal))
         threading.Thread(target=s.serve_forever, daemon=True).start()
         self.servers.append(s)
         return "http://127.0.0.1:%d" % s.server_address[1]
@@ -167,9 +169,10 @@ class Http(unittest.TestCase):
         self.assertEqual(s["system"]["procs"][0]["gpu"], "Test GPU")
         lg = json.loads(urllib.request.urlopen(u + "/api/log?id=" + j["id"]).read())
         self.assertEqual(lg["lines"], ["line1", "PROGRESS 2/8 step"])
-        with self.assertRaises(urllib.error.HTTPError) as e:
-            urllib.request.urlopen(urllib.request.Request(u + "/api/status", data=b"x", method="POST"))
-        self.assertEqual(e.exception.code, 501)
+        with self.assertRaises(urllib.error.HTTPError) as e:      # input off: nothing can be posted
+            urllib.request.urlopen(urllib.request.Request(u + "/api/term/input", data=b"{}", method="POST",
+                                                          headers={"Content-Type": "application/json"}))
+        self.assertEqual(e.exception.code, 403)
         u2 = self.start(key="abc")
         with self.assertRaises(urllib.error.HTTPError) as e:
             urllib.request.urlopen(u2 + "/api/status")
@@ -185,6 +188,52 @@ class Http(unittest.TestCase):
         r = s["running"][0]
         self.assertAlmostEqual(r["progress"]["fraction"], 0.25)
         self.assertAlmostEqual(r["progress"]["eta_s"], 300, delta=5)
+
+
+    def post(self, url, body, key=None, ctype="application/json"):
+        h = {"Content-Type": ctype}
+        if key is not None:
+            h["X-Key"] = key
+        try:
+            r = urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
+                                                              headers=h))
+            return r.status, json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            return e.code, None
+
+    def test_c7_terminal_and_remote_queue(self):
+        term = cm.Terminal(self.root, self.root)
+        term.start()
+        self.addCleanup(lambda: cm.kill_tree(term.proc.pid))
+        u = self.start(key="secret-key", terminal=term)
+        self.assertEqual(self.post(u + "/api/term/input", {"line": "echo hi"})[0], 403)          # no key
+        self.assertEqual(self.post(u + "/api/term/input", {"line": "echo hi"}, "wrong")[0], 403)
+        self.assertEqual(self.post(u + "/api/term/input", {"line": "echo hi"}, "secret-key", "text/plain")[0], 415)
+        self.assertEqual(self.post(u + "/api/term/input", {"line": "a\nb"}, "secret-key")[0], 400)
+        sub = "sub_" + str(os.getpid())
+        os.mkdir(os.path.join(self.root, sub))
+        for line in ["cd " + sub, "echo marker-$((6*7))" if os.name != "nt" else "echo ('marker-' + 6*7)",
+                     "pwd" if os.name != "nt" else "(Get-Location).Path"]:
+            self.assertEqual(self.post(u + "/api/term/input", {"line": line}, "secret-key")[0], 200)
+        t0, text = time.time(), ""
+        while time.time() - t0 < 15 and sub not in text.replace("> cd " + sub, ""):
+            time.sleep(0.2)
+            text = "\n".join(json.loads(urllib.request.urlopen(u + "/api/term?since=0&key=secret-key").read())["lines"])
+        self.assertIn("marker-42", text)
+        self.assertIn(sub, text.replace("> cd " + sub, ""))            # the folder carried over to the next line
+        with open(os.path.join(self.root, "terminal_history.log"), encoding="utf-8") as f:
+            self.assertIn("127.0.0.1\tcd " + sub, f.read())
+        code, r = self.post(u + "/api/submit", {"name": "from page", "command": "echo x"}, "secret-key")
+        self.assertEqual(code, 200)
+        self.assertEqual([j["name"] for j in cm.jobs(self.root, "pending")], ["from page"])
+        self.assertEqual(self.post(u + "/api/cancel", {"id": r["id"]}, "secret-key")[1]["result"], "removed from the queue")
+        self.assertEqual(self.post(u + "/api/submit", {"name": "x", "command": "a\nb"}, "secret-key")[0], 400)
+        s = json.loads(urllib.request.urlopen(u + "/api/status?key=secret-key").read())
+        self.assertTrue(s["input"])
+
+    def test_c7_input_needs_key(self):
+        with self.assertRaises(SystemExit):
+            cm.main(["--dir", self.root, "serve", "--allow-input", "--port", "0"])
 
 
 if __name__ == "__main__":

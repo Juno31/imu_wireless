@@ -1,13 +1,14 @@
 """Compute monitor: a web page that other computers open to see this PC's GPU use, the running job and the job queue.
 
-    python tools/compute_monitor/compute_monitor.py serve [--port 8790] [--dir DIR] [--key KEY]
+    python tools/compute_monitor/compute_monitor.py serve [--port 8790] [--dir DIR] [--key KEY] [--allow-input]
     python tools/compute_monitor/compute_monitor.py submit --name NAME [--cwd DIR] [--log FILE] -- COMMAND ...
     python tools/compute_monitor/compute_monitor.py watch --name NAME --pid PID [--log FILE] [--progress FILE]
     python tools/compute_monitor/compute_monitor.py list | cancel JOB_ID
 
 Why (2026-12-18, user): long jobs (markerless benchmark, video pose) run on juno for hours, and the user wants to check
-them from other computers. The page is read-only on purpose: anyone who reaches the port can look, nobody can start or
-stop anything through it. Jobs are added and cancelled with this file's command line on the compute PC.
+them from other computers. By default the page is read-only: anyone who reaches the port can look, nobody can start or
+stop anything through it. With `serve --allow-input --key KEY` (asked for the same day) the page also has a terminal
+on this PC and buttons to queue and cancel jobs; only requests carrying the key are taken.
 
 Queue: one JSON file per job in DIR/pending, DIR/running and DIR/done (default ~/compute_queue). `serve` starts the
 oldest pending job when none is running (one at a time, so two GPU jobs never share the card), writes its output to
@@ -22,6 +23,7 @@ GPU numbers on Windows come from gpu_sampler.ps1 (Windows "GPU Engine" counters,
 utilisation, temperature and power shown are nvidia-smi's (see NvidiaSmi for why). Python standard library only.
 """
 import argparse
+import hmac
 import json
 import os
 import re
@@ -578,8 +580,99 @@ def status(root, sampler, now=None):
             "done": [job_view(j, now, lines=6) for j in reversed(jobs(root, "done")[-DONE_SHOWN:])]}
 
 
-def make_handler(root, sampler, key=None):
+class Terminal:
+    """One lasting shell for the page's terminal panel (PowerShell on Windows, bash elsewhere).
+
+    Why (2026-12-18, user): "make remote input for server terminal": type commands on juno from another computer.
+    Lines go to the shell's stdin, so the folder (cd) and variables carry over from one command to the next. The shell
+    has no console, so Ctrl+C cannot be delivered: "Restart" stops the shell with its children and starts a new one.
+    Programs that wait for a key press or draw full-screen (vim, a password prompt) do not work here.
+    """
+    MAX_LINES = 5000
+
+    def __init__(self, root, cwd=None):
+        self.root = root
+        self.cwd = cwd or os.path.expanduser("~")
+        self.lines = []          # (seq, text)
+        self.seq = 0
+        self.lock = threading.Lock()
+        self.proc = None
+        self.history = os.path.join(root, "terminal_history.log")
+
+    def _add(self, text):
+        with self.lock:
+            for t in text.split("\n"):
+                self.seq += 1
+                self.lines.append((self.seq, t.rstrip("\r")))
+            del self.lines[:-self.MAX_LINES]
+
+    def start(self):
+        if WIN:
+            cmd = ["powershell", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "-"]
+            kw = {"creationflags": 0x00000200 | 0x08000000}
+        else:
+            cmd = ["bash", "--noprofile", "--norc", "-s"]
+            kw = {"start_new_session": True}
+        env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
+        self.proc = subprocess.Popen(cmd, cwd=self.cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, env=env, **kw)
+        if WIN:   # output as UTF-8 so Korean text in tool output survives the pipe
+            self._write("[Console]::OutputEncoding = [Text.Encoding]::UTF8; $OutputEncoding = [Text.Encoding]::UTF8")
+        threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
+        self._add("# shell started (%s, pid %d) in %s" % ("PowerShell" if WIN else "bash", self.proc.pid, self.cwd))
+
+    def _read(self, proc):
+        buf = b""
+        while True:
+            ch = proc.stdout.read1(4096) if hasattr(proc.stdout, "read1") else proc.stdout.read(1)
+            if not ch:
+                break
+            buf += ch
+            *done, buf = buf.split(b"\n")
+            for d in done:
+                self._add(decode(d))
+        if buf:
+            self._add(decode(buf))
+        self._add("# shell ended (exit code %s)" % proc.wait())
+
+    def _write(self, line):
+        self.proc.stdin.write((line + "\n").encode("utf-8"))
+        self.proc.stdin.flush()
+
+    def alive(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def send(self, line, who=""):
+        if "\n" in line or "\r" in line:
+            raise ValueError("one line at a time")
+        if not self.alive():
+            self.start()
+        with open(self.history, "a", encoding="utf-8") as f:   # who typed what, kept next to the queue
+            f.write("%s\t%s\t%s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), who, line))
+        self._add("> " + line)
+        self._write(line)
+
+    def restart(self, who=""):
+        if self.alive():
+            kill_tree(self.proc.pid)
+            try:
+                self.proc.wait(5)
+            except subprocess.TimeoutExpired:
+                pass
+        with open(self.history, "a", encoding="utf-8") as f:
+            f.write("%s\t%s\t# restart\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), who))
+        self.start()
+
+    def since(self, seq):
+        with self.lock:
+            return {"seq": self.seq, "alive": self.alive(), "lines": [t for s, t in self.lines if s > seq][-1000:]}
+
+
+def make_handler(root, sampler, key=None, terminal=None):
     page = os.path.join(HERE, "index.html")
+
+    def key_ok(given):
+        return not key or hmac.compare_digest((given or "").encode(), key.encode())
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -594,27 +687,74 @@ def make_handler(root, sampler, key=None):
             self.end_headers()
             self.wfile.write(b)
 
+        def _json(self, code, obj):
+            return self._send(code, json.dumps(obj), "application/json")
+
         def do_GET(self):
             u = urlparse(self.path)
             q = parse_qs(u.query)
-            if key and q.get("key", [""])[0] != key:
+            if not key_ok(q.get("key", [""])[0]):
                 return self._send(403, "Add ?key=... to the address.\n", "text/plain; charset=utf-8")
             if u.path in ("/", "/index.html"):
                 with open(page, "rb") as f:
                     return self._send(200, f.read(), "text/html; charset=utf-8")
             if u.path == "/api/status":
-                return self._send(200, json.dumps(status(root, sampler)), "application/json")
+                st = status(root, sampler)
+                st["input"] = terminal is not None
+                return self._json(200, st)
             if u.path == "/api/log":
                 jid = q.get("id", [""])[0]
                 if not re.fullmatch(r"[0-9A-Za-z-]+", jid):
-                    return self._send(400, "{}", "application/json")
+                    return self._json(400, {})
                 j = next((_read_json(job_path(root, s, jid)) for s in STATES
                           if os.path.isfile(job_path(root, s, jid))), None)
                 if not j:
-                    return self._send(404, "{}", "application/json")
+                    return self._json(404, {})
                 lines = tail_lines(tail_text(j.get("log"), 262144), 400)
-                return self._send(200, json.dumps({"id": jid, "log": j.get("log"), "lines": lines}),
-                                  "application/json")
+                return self._json(200, {"id": jid, "log": j.get("log"), "lines": lines})
+            if u.path == "/api/term" and terminal is not None:
+                try:
+                    since = int(q.get("since", ["0"])[0])
+                except ValueError:
+                    since = 0
+                return self._json(200, terminal.since(since))
+            return self._send(404, "not found\n", "text/plain")
+
+        def do_POST(self):
+            # Input only with --allow-input, which needs --key. The key travels in the X-Key header, and the body
+            # must be JSON: a page on another site can send neither without the browser asking this server first
+            # (CORS preflight), which it never allows, so another site cannot type into the terminal.
+            u = urlparse(self.path)
+            if terminal is None:
+                return self._send(403, "input is off (serve --allow-input --key KEY)\n", "text/plain")
+            if not key or not key_ok(self.headers.get("X-Key")):
+                return self._send(403, "wrong or missing key\n", "text/plain")
+            if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+                return self._send(415, "JSON only\n", "text/plain")
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(min(n, 65536)) or b"{}")
+            except ValueError:
+                return self._json(400, {"error": "bad JSON"})
+            who = self.client_address[0]
+            try:
+                if u.path == "/api/term/input":
+                    terminal.send(str(body.get("line", "")), who)
+                    return self._json(200, {"ok": True})
+                if u.path == "/api/term/restart":
+                    terminal.restart(who)
+                    return self._json(200, {"ok": True})
+                if u.path == "/api/submit":
+                    j = submit(root, str(body.get("name") or ""), str(body.get("command") or "").strip(),
+                               str(body.get("cwd") or "") or None)
+                    return self._json(200, {"ok": True, "id": j["id"]})
+                if u.path == "/api/cancel":
+                    jid = str(body.get("id", ""))
+                    if not re.fullmatch(r"[0-9A-Za-z-]+", jid):
+                        return self._json(400, {"error": "bad id"})
+                    return self._json(200, {"ok": True, "result": cancel(root, jid)})
+            except ValueError as e:
+                return self._json(400, {"error": str(e)})
             return self._send(404, "not found\n", "text/plain")
 
     return H
@@ -639,7 +779,13 @@ def serve(args):
     runner = Runner(root, args.interval)
     if not args.no_run:
         threading.Thread(target=runner.loop, args=(stop,), daemon=True).start()
-    httpd = ThreadingHTTPServer((args.bind, args.port), make_handler(root, sampler, args.key))
+    terminal = None
+    if args.allow_input:
+        if not args.key or len(args.key) < 8:
+            sys.exit("--allow-input needs --key with at least 8 characters: the page then runs commands on this PC")
+        terminal = Terminal(root, args.term_cwd)
+        terminal.start()
+    httpd = ThreadingHTTPServer((args.bind, args.port), make_handler(root, sampler, args.key, terminal))
     k = ("?key=" + args.key) if args.key else ""
     print("compute monitor: queue %s" % root)
     for a in ["127.0.0.1"] + lan_addresses():
@@ -663,6 +809,9 @@ def main(argv=None):
     s.add_argument("--key", default=None, help="if set, the page needs ?key=KEY")
     s.add_argument("--interval", type=float, default=2.0, help="seconds between samples")
     s.add_argument("--no-run", action="store_true", help="show only; do not start queued jobs")
+    s.add_argument("--allow-input", action="store_true",
+                   help="terminal panel, queue and cancel buttons on the page (needs --key)")
+    s.add_argument("--term-cwd", default=None, help="folder the terminal starts in (default: home)")
     s = sub.add_parser("submit", help="add a job to the queue")
     s.add_argument("--name", required=True)
     s.add_argument("--cwd", default=None)

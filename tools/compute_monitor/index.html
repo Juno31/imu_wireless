@@ -50,6 +50,16 @@
   dialog pre { max-height:75vh; }
   dialog::backdrop { background:rgba(0,0,0,.6); }
   .err { color:var(--bad); font-size:12px; }
+  #termout { max-height:420px; min-height:200px; }
+  .termrow { display:flex; gap:8px; margin-top:8px; align-items:center; }
+  .termrow input, .qform input { flex:1; background:#0f0f0f; border:1px solid var(--line); color:var(--text);
+    border-radius:6px; padding:7px 9px; font:13px ui-monospace,Consolas,monospace; min-width:0; }
+  .termrow input:focus, .qform input:focus { outline:none; border-color:var(--accent); }
+  button.btn { background:var(--accent-soft); color:var(--accent); border:1px solid #4a2408; border-radius:6px;
+    padding:6px 12px; cursor:pointer; font:inherit; font-size:13px; }
+  button.btn:hover { background:#3a1f0a; }
+  .qform { display:grid; grid-template-columns:1fr 1fr 2fr auto; gap:8px; margin-top:10px; }
+  .hidden { display:none; }
 </style>
 </head>
 <body>
@@ -60,10 +70,21 @@
 <main>
   <div class="row" id="gpus"></div>
   <section class="card"><h2>Running</h2><div id="running"></div></section>
-  <section class="card"><h2>Queue <span class="sub" id="qcount"></span></h2><div id="pending"></div></section>
+  <section class="card"><h2>Queue <span class="sub" id="qcount"></span></h2><div id="pending"></div>
+    <div class="qform hidden" id="qform"><input id="qname" placeholder="job name">
+      <input id="qcwd" placeholder="folder (optional)"><input id="qcmd" placeholder="command, one line">
+      <button class="btn" onclick="queueJob()">Add to queue</button></div>
+    <div class="err" id="qerr"></div></section>
+  <section class="card hidden" id="termcard"><h2>Terminal <span class="sub" id="termstate"></span></h2>
+    <pre class="tail" id="termout"></pre>
+    <div class="termrow"><input id="termin" placeholder="command, Enter to run (↑ ↓ history)" autocomplete="off" spellcheck="false">
+      <button class="btn" onclick="termSend()">Run</button>
+      <button class="btn" title="Stops the shell and everything it started, then opens a new one (works as Ctrl+C)" onclick="termRestart()">Restart shell</button></div>
+    <div class="sub">One lasting shell on this PC: folder and variables carry over. Programs that wait for a key or draw full-screen do not work. Every line is logged with the sender's address.</div>
+    <div class="err" id="termerr"></div></section>
   <section class="card"><h2>Processes using a GPU</h2><div id="procs"></div></section>
   <section class="card"><h2>Finished</h2><div id="done"></div></section>
-  <p class="sub">Read-only page. Jobs are added on the compute PC with
+  <p class="sub" id="footnote">Read-only page. Jobs are added on the compute PC with
     <code>python compute_monitor.py submit --name NAME -- COMMAND</code>; see the README next to compute_monitor.py.</p>
 </main>
 <dialog id="logdlg"><div style="display:flex;gap:10px;align-items:baseline"><b id="logtitle"></b>
@@ -161,7 +182,8 @@ function renderRunning(list) {
         ${p ? ` · <span title="where the progress comes from">${esc(p.source)}</span>` : ''}</div>
       <div class="sub" style="margin-top:4px;word-break:break-all">${esc(j.command)}</div>
       ${j.tail && j.tail.length ? `<pre class="tail">${esc(j.tail.join('\n'))}</pre>` : ''}
-      ${j.log ? `<button class="link" onclick="showLog('${esc(j.id)}','${esc(j.name)}')">whole log tail</button>` : ''}</div>`;
+      ${j.log ? `<button class="link" onclick="showLog('${esc(j.id)}','${esc(j.name)}')">whole log tail</button>` : ''}
+      ${INPUT ? ` · <button class="link" onclick="cancelJob('${esc(j.id)}','${esc(j.name)}')">stop</button>` : ''}</div>`;
   }).join('');
   document.querySelectorAll('#running pre.tail').forEach(p => p.scrollTop = p.scrollHeight);
 }
@@ -169,9 +191,10 @@ function renderRunning(list) {
 function renderPending(list, now) {
   $('qcount').textContent = list.length ? `· ${list.length} waiting` : '';
   if (!list.length) { $('pending').innerHTML = '<div class="empty">The queue is empty.</div>'; return; }
-  $('pending').innerHTML = `<table><tr><th>#</th><th>Job</th><th>Queued</th><th>Waiting</th><th>Command</th></tr>
+  $('pending').innerHTML = `<table><tr><th>#</th><th>Job</th><th>Queued</th><th>Waiting</th><th>Command</th>${INPUT ? '<th></th>' : ''}</tr>
     ${list.map((j, i) => `<tr><td class="num">${i + 1}</td><td>${esc(j.name)}<div class="sub">${esc(j.id)}</div></td>
-      <td>${clock(j.submitted)}</td><td class="num">${dur(now - j.submitted)}</td><td class="cmd">${esc(j.command)}</td></tr>`).join('')}</table>`;
+      <td>${clock(j.submitted)}</td><td class="num">${dur(now - j.submitted)}</td><td class="cmd">${esc(j.command)}</td>
+      ${INPUT ? `<td><button class="link" onclick="cancelJob('${esc(j.id)}','${esc(j.name)}')">remove</button></td>` : ''}</tr>`).join('')}</table>`;
 }
 
 function renderProcs(list) {
@@ -200,6 +223,60 @@ async function showLog(id, name) {
   } catch (e) { $('logbody').textContent = 'could not read the log: ' + e; }
 }
 
+let INPUT = false;
+async function post(path, body) {
+  const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Key': KEY || ''},
+                               body: JSON.stringify(body || {})});
+  const t = await r.text();
+  let j = {}; try { j = JSON.parse(t); } catch (e) { j = {error: t.trim()}; }
+  if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+  return j;
+}
+async function queueJob() {
+  $('qerr').textContent = '';
+  try {
+    await post('/api/submit', {name: $('qname').value.trim(), cwd: $('qcwd').value.trim(), command: $('qcmd').value.trim()});
+    $('qcmd').value = ''; tick();
+  } catch (e) { $('qerr').textContent = e.message; }
+}
+async function cancelJob(id, name) {
+  if (!confirm(`Stop or remove "${name}"?`)) return;
+  try { await post('/api/cancel', {id}); tick(); } catch (e) { alert(e.message); }
+}
+let termSeq = 0, termHist = [], termPos = 0;
+async function termSend() {
+  const line = $('termin').value;
+  if (!line.trim()) return;
+  termHist.push(line); termPos = termHist.length; $('termin').value = ''; $('termerr').textContent = '';
+  try { await post('/api/term/input', {line}); termPoll(); } catch (e) { $('termerr').textContent = e.message; }
+}
+async function termRestart() {
+  if (!confirm('Stop the shell and everything running in it?')) return;
+  try { await post('/api/term/restart'); termPoll(); } catch (e) { $('termerr').textContent = e.message; }
+}
+let termBusy = false;
+async function termPoll() {
+  if (!INPUT || termBusy) return;     // two polls in flight would both add the same lines
+  termBusy = true;
+  try {
+    const r = await (await fetch(q('/api/term?since=' + termSeq), {cache: 'no-store'})).json();
+    const out = $('termout'), atEnd = out.scrollTop + out.clientHeight >= out.scrollHeight - 20;
+    if (r.seq < termSeq) out.textContent = '';
+    if (r.lines.length) out.textContent += (out.textContent ? '\n' : '') + r.lines.join('\n');
+    if (out.textContent.length > 400000) out.textContent = out.textContent.slice(-300000);
+    termSeq = r.seq;
+    $('termstate').textContent = r.alive ? '· shell running' : '· shell stopped';
+    if (atEnd) out.scrollTop = out.scrollHeight;
+  } catch (e) { /* the status line already says when the server does not answer */ }
+  finally { termBusy = false; }
+}
+$('termin').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); termSend(); }
+  else if (e.key === 'ArrowUp' && termPos > 0) { e.preventDefault(); $('termin').value = termHist[--termPos]; }
+  else if (e.key === 'ArrowDown') { e.preventDefault(); termPos = Math.min(termHist.length, termPos + 1); $('termin').value = termHist[termPos] || ''; }
+});
+setInterval(termPoll, 1000);
+
 let lastOk = 0;
 async function tick() {
   try {
@@ -207,6 +284,12 @@ async function tick() {
     lastOk = Date.now();
     $('host').textContent = s.host;
     document.title = `${s.running.length ? '▶ ' : ''}${s.host} · compute monitor`;
+    if (s.input !== INPUT) {
+      INPUT = !!s.input;
+      $('termcard').classList.toggle('hidden', !INPUT); $('qform').classList.toggle('hidden', !INPUT);
+      $('footnote').classList.toggle('hidden', INPUT);
+      if (INPUT) termPoll();
+    }
     renderGpus(s.system || {});
     renderRunning(s.running); renderPending(s.pending, s.now); renderProcs((s.system || {}).procs || []); renderDone(s.done);
     $('meta').textContent = 'updated ' + new Date().toLocaleTimeString();

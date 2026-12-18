@@ -4,8 +4,9 @@ A web page, served by the compute PC (juno), that other computers open to see th
 progress, the jobs waiting in the queue and the finished ones. Asked for on 2026-12-18 for the long markerless
 benchmark and video-pose runs. Python standard library only; nothing is installed.
 
-The page is **read-only**: anyone who reaches the port can look, nobody can start or stop a job through it. Jobs are
-added, followed and cancelled on the compute PC with the command line below.
+By default the page is **read-only**: anyone who reaches the port can look, nobody can start or stop a job through
+it. Jobs are then added, followed and cancelled on the compute PC with the command line below. With `--allow-input`
+the page also gets a terminal and queue buttons (see *Remote input*).
 
 ## Start
 
@@ -22,6 +23,31 @@ connections on private and public networks, so no firewall rule is needed. Other
 
 While `serve` runs, it also runs the queue. When it is closed, the running job keeps running (it is a separate
 process) and is followed again after the next start, but no new job starts.
+
+## Remote input
+
+```
+compute_monitor.py serve --key KEY --allow-input [--term-cwd C:\Users\dghsu]
+```
+
+Asked for on 2026-12-18 ("make remote input for server terminal"). The page then has:
+
+- a **Terminal** panel: one lasting shell on the compute PC (PowerShell on Windows, bash on Linux). Each line typed
+  goes to its input, so `cd` and variables carry over. Output appears within a second. The shell has no console,
+  so Ctrl+C cannot be sent: **Restart shell** stops the shell with everything it started and opens a new one.
+  Programs that wait for a key press or draw full-screen (vim, a password prompt, `pause`) do not work.
+- a form to **add a job to the queue**, and **stop** / **remove** buttons on running and waiting jobs.
+
+This runs commands on the PC as its user, so:
+
+- `--allow-input` refuses to start without `--key` of at least 8 characters, and the key is then needed for every
+  page and request. Keep it out of chats and screenshots. On juno it is in `C:\Users\dghsu\compute_monitor\key.txt`,
+  read by `start_monitor.bat`; the full address with the key is printed in `monitor.log` next to it.
+- Input requests must be JSON with the key in the `X-Key` header. A web page on another site cannot send those
+  without the browser asking the server first (CORS preflight), which this server never allows.
+- Every line and restart is written to `terminal_history.log` in the queue folder, with the time and the sender's
+  address.
+- Use it only over a private route (the same network or Tailscale), not through a public tunnel.
 
 ## Jobs
 
