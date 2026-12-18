@@ -45,7 +45,7 @@ change, so the description Claude reads stays true.
 | `CLAUDE.md` | the project description for Claude (see above) |
 | `firmware/` | `teensy_imu_wifi` (Teensy 4.1: IMUs, SD card), `esp32_wifi_bridge` (XIAO ESP32-S3: WiFi + ESP-NOW), `esp32_espnow_dongle` (XIAO ESP32-C3 on the PC) |
 | `host/` | Python server (`server.py`), link, recorder, calibration, EMG, GoPro, simulators (`sim_*.py`), browser GUI (`static/`), tests (`tests/`) |
-| `tools/` | command-line tools: tap synchronisation for video and EMG, hardware checks, restart report, GUI themes |
+| `tools/` | command-line tools: tap synchronisation for video and EMG, hardware checks, restart report, GUI themes, compute monitor |
 | `hardware/` | wiring drawing (`wiring.html`, `gen_wiring.py`; its drawing helpers in `wiring/`), KiCad schematic, housings and enclosure (generator scripts and printable files) |
 | `hardware/dimension/` | manufacturers' dimension drawings and CAD files of the boards, with sources (`sources.json`; README in Korean) |
 | `docs/connection_schematic/` | the connection-check drawing at the top of the README, all connected (SVG, PNG, `render.js` draws it from the GUI on the simulator) |
@@ -68,6 +68,7 @@ Run from the top folder. The tools with options list them with `--help`; the two
 | `tools/restart_report.py` | groups `data/imu_restart_log.csv` into incidents and names the likely cause of each |
 | `tools/hw_recover_test.py` | on the real Teensy over USB: leaves each IMU and mux stuck mid-byte (`#J`) and checks the bus recovery (`#R`, automatic, at boot) |
 | `tools/i2c_cable_test.py` | on the real Teensy over USB: 400 kHz streaming (rates, I2C errors, drop-outs), 5 start-ups at 100 kHz, one bus recovery per bus; compare known-good wiring with new cables |
+| `tools/compute_monitor/` | web page for other computers: GPU use, running job with progress, job queue of the compute PC (port 8790, read-only); its own README |
 | `tools/themes/` | generates and validates the GUI colour themes (`static/themes.css`) |
 | `tools/logo/` | the SIDLAB logo of the top bar as a vector drawing: `gen_logo.py` writes `static/img/sidlab_logo.svg` (tagline in the theme's text colour) and `sidlab_logo_light.svg` (dark tagline, for light backgrounds outside the GUI) from `params.json`; `fit_logo.py --check` compares the drawing with the lab's PNG |
 | `host/sensor_correction.py` | accelerometer / gyroscope correction from a six-face jig calibration (`imu_corrected.csv`) |
