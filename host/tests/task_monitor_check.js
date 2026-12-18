@@ -24,14 +24,21 @@ const { chromium } = require("playwright");
       await page.locator(".emgrow:nth-child(6) .emgscale:not(:empty)").waitFor();
       await page.evaluate(() => document.fonts.ready);
       assert(await page.locator('#emgViewSeg [data-v="raw"].on').isVisible());
-      for (const width of [1280, 1024, 1856, 390]) {
-        await page.setViewportSize({ width, height: width === 1856 ? 1160 : 720 });
+      const tasks = page.getByRole("radiogroup", { name: "Task" });
+      const flexion = tasks.getByRole("radio", { name: "Upper Body Flexion" });
+      await flexion.waitFor();
+      assert(await page.locator("#taskSel").isHidden());
+      for (const [width, height] of [[1280, 720], [1024, 720], [1000, 690], [1856, 1160], [390, 844]]) {
+        await page.setViewportSize({ width, height });
         await page.waitForFunction(w => innerWidth === w, width);
         const layout = await page.evaluate(() => {
           const rect = (s) => document.querySelector(s).getBoundingClientRect();
           const rows = [...document.querySelectorAll("#pods .pod, #emgTraces .emgrow")];
+          const icons = [...document.querySelectorAll("#taskGrid .tpick svg")];
           const bottom = rect("#transport").top;
           return {
+            icons: icons.filter(svg => svg.getBoundingClientRect().width > 0).length,
+            taskRows: new Set(icons.map(svg => svg.parentElement.offsetTop)).size,
             overflow: document.documentElement.scrollWidth - innerWidth,
             visible: rows.filter(r => r.clientHeight && r.clientWidth).length,
             angles: [...document.querySelectorAll(".pod .roll b, .pod .pitch b, .pod .yaw b")]
@@ -41,12 +48,19 @@ const { chromium } = require("playwright");
           };
         });
         assert.equal(layout.overflow, 0);
+        assert.equal(layout.icons, 9);
+        if (width >= 1000) assert.equal(layout.taskRows, 1);
         assert.equal(layout.visible, 12);
         assert.equal(layout.angles, 18);
         if (width >= 1000) assert(layout.fits && layout.aligned, JSON.stringify(layout));
       }
       await page.setViewportSize({ width: 1366, height: 768 });
-      await page.selectOption("#taskSel", "flexion");
+      await flexion.locator("svg").click();
+      assert.equal(await flexion.getAttribute("aria-checked"), "true");
+      assert.match(await page.innerText("#tpTakeName"), /_flexion_trial/);
+      await page.keyboard.press("ArrowRight");
+      assert.equal(await tasks.getByRole("radio", { checked: true }).innerText(), "Lateral Bending");
+      await page.keyboard.press("ArrowLeft");
       await page.click('#recordLayout [data-mode="full"]');
       assert(await page.locator('#taskGrid .on[data-task="flexion"]').isVisible());
       assert(await page.locator("#filesPanel").isVisible());
@@ -56,8 +70,9 @@ const { chromium } = require("playwright");
       await page.keyboard.press("Escape");
       await page.locator("#recordLog").waitFor({ state: "hidden" });
       await page.reload({ waitUntil: "domcontentloaded" });
-      await page.locator('body.rec-compact #taskSel option[value="flexion"]').waitFor({ state: "attached" });
-      assert.equal(await page.inputValue("#taskSel"), "flexion");
+      await flexion.waitFor();
+      assert.equal(await flexion.getAttribute("aria-checked"), "true");
+      assert(await page.locator("body.rec-compact").isVisible());
       assert.deepEqual(errors, []);
       console.log("PASS compact recording, six IMUs and six EMG channels, layout switch and event log");
     } finally {

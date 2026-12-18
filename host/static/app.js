@@ -245,7 +245,7 @@
   $("taskSel").addEventListener("change", () => { LS.set("task", $("taskSel").value); updateWho(); refreshTrial(); });
   $("trial").addEventListener("input", updateWho);
   $("tpTake").onclick = () => { location.hash = "record"; setTimeout(() => $("trial").focus(), 50); };
-  // Full uses task buttons. The Compact selector is the source of truth for both layouts.
+  // Both layouts share the task buttons. The hidden select holds their value and recording lock.
   const FIG = (h, body) => `<circle cx="${h[0]}" cy="${h[1]}" r="2"/>${body}`;
   const TASK_ICONS = {
     walking: FIG([12, 4], '<path d="M12 6.5L11 13M11 13l-3 7M11 13l3.5 3.5-.5 4.5M11.7 8.5L8.5 11M11.7 8.5l3.3 2"/>'),

@@ -25,7 +25,7 @@ body.rec-compact .shell {
 }
 body.rec-compact .shell > .layout, body.rec-compact .view[data-view="record"].on { display: contents; }
 body.rec-compact .rec-left { gap: 8px; overflow: visible; flex: none; }
-.rec-compact #spinePanel, .rec-compact #taskGrid, .rec-compact .rec-mid .divider,
+.rec-compact #spinePanel, .rec-compact .rec-mid .divider,
 .rec-compact [data-view="record"] > .viewnext, .rec-compact #plotSeg,
 .rec-compact #camStrip:not(:has(.bad, .warn, .busy)) { display: none; }
 .rec-compact #statusRow { grid-template-columns: repeat(6, minmax(0, 1fr)); }
@@ -36,9 +36,15 @@ body.rec-compact .rec-left { gap: 8px; overflow: visible; flex: none; }
 .rec-compact #statusRow b { font-size: 14px; }
 body.rec-compact .recmain .rm-task { display: block; }
 body.rec-compact .recmain { padding: 7px var(--pad); }
+/* Keep the same labelled task icons as Full in a single strip above the trial controls. */
+.rec-compact #taskGrid { grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 5px; margin-bottom: 6px; }
+.rec-compact #taskGrid .tpick {
+  flex-direction: row; justify-content: center; min-width: 0; min-height: 36px;
+  padding: 3px 4px; gap: 5px; text-align: left; text-wrap: balance; overflow-wrap: anywhere;
+}
+.rec-compact #taskGrid .tpick svg { width: 21px; height: 21px; }
 .rec-compact .recmain .taskrow { gap: 6px var(--pad); }
 .rec-compact .taskrow label { flex-direction: row; align-items: center; gap: 8px; }
-.rec-compact #taskSel { width: clamp(165px, 13vw, 214px); border-color: var(--accent); }
 .rec-compact .trial-feedback { flex: 1 1 140px; min-width: 0; }
 .rec-compact .trial-feedback:has(.tst) .rzmsg:not(.warn) { display: none; }
 #trialNotice .tst {
@@ -179,6 +185,7 @@ body.rec-compact .rec-mid > .slot[data-slot] { grid-area: auto; contain: none; m
 .rec-compact #recordLog .fold { border: none; }
 
 @media (min-width: 1450px) {
+  .rec-compact #taskGrid .tpick { font-size: 13px; min-height: 38px; }
   .rec-compact .rec-mid .foldhead { min-height: 54px; gap: 9px; }
   .rec-compact .rec-mid .foldhead h2 { font-size: 18px; }
   .rec-compact .angle-head, .rec-compact .channel-head { font-size: 14px; height: 40px; }
@@ -187,6 +194,8 @@ body.rec-compact .rec-mid > .slot[data-slot] { grid-area: auto; contain: none; m
   .rec-compact #statusRow small, .rec-compact #statusRow b { font-size: 15px; }
 }
 @media (max-width: 1199px) {
+  .rec-compact #taskGrid .tpick { gap: 3px; padding-inline: 2px; }
+  .rec-compact #taskGrid .tpick svg { width: 19px; height: 19px; }
   .rec-compact #statusRow .stile { gap: 5px; }
   .rec-compact #statusRow .st { gap: 2px 6px; }
   .rec-compact #statusRow b, .rec-compact #statusRow small { font-size: 12px; }
@@ -194,6 +203,7 @@ body.rec-compact .rec-mid > .slot[data-slot] { grid-area: auto; contain: none; m
   .rec-compact .rec-mid .foldtools .seg button { padding-inline: 5px; }
 }
 @media (max-width: 999px) {
+  .rec-compact #taskGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   body.rec-compact { height: auto; overflow: visible; }
   body.rec-compact .shell { flex: none; overflow: visible; }
   body.rec-compact .rec-mid { display: flex; flex-direction: column; flex: none; min-height: 0; }
@@ -218,8 +228,7 @@ body.rec-compact .rec-mid > .slot[data-slot] { grid-area: auto; contain: none; m
   .rec-compact #statusRow .stile { padding: 5px; align-items: flex-start; }
   .rec-compact #statusRow .sl { margin-top: 4px; width: 7px; height: 7px; }
   .rec-compact .recmain .taskrow { gap: 5px; }
-  .rec-compact .taskrow .f-task { flex: 1 1 calc(100% - 120px); min-width: 0; }
-  .rec-compact #taskSel { width: 100%; min-width: 0; }
+  .rec-compact #taskGrid .tpick { font-size: 11px; }
   .rec-compact #recordLayout { order: -1; margin-left: 0; }
   .rec-compact #emgTime span:not(:first-child, :last-child) { display: none; }
   .rec-compact #emgTime { display: flex; font-size: 11px; }
