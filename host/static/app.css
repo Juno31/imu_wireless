@@ -1,6 +1,6 @@
 :root {
   /* Colour tokens (palette x light/dark) are in themes.css, generated from tools/themes/themes.json. */
-  --radius: 12px;
+  --radius: 8px;
   --mono: ui-monospace, "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace;
 }
 
@@ -65,7 +65,7 @@ kbd {
 .main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .card {
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
-  box-shadow: var(--shadow); padding: 16px;
+  padding: 12px;
 }
 .cardhead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .cardhead h2 { margin: 0; }
@@ -138,17 +138,17 @@ input:disabled, select:disabled, textarea:disabled { opacity: .6; }
 .seg button.on { background: var(--surface); color: var(--text); box-shadow: var(--shadow); font-weight: 600; }
 
 /* ---------- pods ---------- */
-.pods { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
+.pods { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: var(--gap); }
 .pod { padding: 14px 16px 12px; }
 .podhead { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .podhead h2 { margin: 0; font-size: 16px; }
 .addr { font-size: 12px; color: var(--text-3); }
 .light { width: 12px; height: 12px; border-radius: 50%; background: var(--idle); transition: background .3s; }
-.light.ok { background: var(--ok); box-shadow: 0 0 0 4px var(--ok-soft); }
+.light.ok { background: var(--ok); }
 .light.warn { background: var(--warn); box-shadow: 0 0 0 4px var(--warn-soft); }
 .light.bad { background: var(--bad); box-shadow: 0 0 0 4px var(--bad-soft); }
 .pill { font-size: 11px; font-weight: 700; letter-spacing: .04em; padding: 3px 8px; border-radius: 999px; background: var(--surface-2); color: var(--text-3); }
-.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.ok, .pill.good { background: var(--ok-soft); color: var(--ok); }
 .pill.warn { background: var(--warn-soft); color: var(--warn); }
 .pill.bad { background: var(--bad-soft); color: var(--bad); }
 .metric { display: inline-flex; flex-direction: column; align-items: flex-end; line-height: 1.1; margin-left: 12px; }
@@ -234,24 +234,21 @@ input:disabled, select:disabled, textarea:disabled { opacity: .6; }
 .hint.bad { color: var(--bad); }
 
 /* ---------- status tiles ---------- */
-.statusrow { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
-.stile {
-  display: flex; align-items: center; gap: 12px; text-align: left; cursor: pointer; font: inherit; color: inherit;
-  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
-  padding: 14px 16px; min-width: 0; transition: border-color .15s, transform .15s;
-}
-.stile:hover { border-color: var(--border-strong); }
-.stile:active { transform: scale(.99); }
-.stile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.stile .sl { flex: none; width: 14px; height: 14px; border-radius: 50%; background: var(--idle); }
+.statusrow { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 1px;
+  border-radius: var(--radius); border: 1px solid var(--border); background: var(--border); overflow: hidden; }
+.stile { display: flex; align-items: flex-start; gap: 9px; min-width: 0; padding: 7px 12px;
+  text-align: left; cursor: pointer; font: inherit; color: inherit; background: var(--surface); border: 0; }
+.stile:hover { background: var(--surface-2); }
+.stile:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.stile .sl { flex: none; margin-top: 4px; width: 9px; height: 9px; border-radius: 50%; background: var(--idle); }
 .stile .st { display: flex; flex-direction: column; min-width: 0; }
-.stile small { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+.stile small { font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--text-2); }
 .stile b { font-size: 16px; font-weight: 650; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stile .sd { font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.stile.ok .sl { background: var(--ok); box-shadow: 0 0 0 4px var(--ok-soft); }
+.stile.ok .sl { background: var(--ok); }
 .stile.warn .sl { background: var(--warn); box-shadow: 0 0 0 4px var(--warn-soft); }
 .stile.bad .sl { background: var(--bad); box-shadow: 0 0 0 4px var(--bad-soft); }
-.stile.bad { border-color: color-mix(in srgb, var(--bad) 45%, var(--border)); }
+.stile.bad { background: var(--bad-soft); }
 .stile.ok b { color: var(--ok); }
 .stile.warn b { color: var(--warn); }
 .stile.bad b { color: var(--bad); }
@@ -260,7 +257,7 @@ input:disabled, select:disabled, textarea:disabled { opacity: .6; }
 @media (prefers-reduced-motion: reduce) { .stile.live .sl { animation: none; } }
 @media (max-width: 1100px) { .statusrow { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 700px) { .statusrow { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 420px) { .statusrow { grid-template-columns: 1fr; } }
+@media (max-width: 480px) { .stile .sd { white-space: normal; overflow-wrap: anywhere; } }
 
 /* ---------- EMG ---------- */
 .emgtools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -285,7 +282,7 @@ input:disabled, select:disabled, textarea:disabled { opacity: .6; }
    Compact layout (v1.2): status row, one-line recording bar, collapsible
    detail sections, settings in a slide-out drawer.
    ========================================================================= */
-.layout { display: flex; flex-direction: column; gap: 14px; max-width: 1320px; margin: 0 auto; padding: 16px 20px 28px; }
+.layout { display: flex; flex-direction: column; gap: var(--gap); max-width: 1320px; margin: 0 auto; padding: 10px var(--gutter) 18px; }
 
 /* recording bar */
 .recbar { display: grid; gap: 10px 12px; align-items: end; padding: 12px 14px;
@@ -304,8 +301,8 @@ input:disabled, select:disabled, textarea:disabled { opacity: .6; }
 
 /* collapsible sections */
 .fold { padding: 0; }
-.foldhead { display: flex; align-items: center; gap: 10px; padding: 11px 14px; cursor: pointer; user-select: none;
-  border-radius: var(--radius); min-height: 50px; flex-wrap: wrap; }
+.foldhead { display: flex; align-items: center; gap: 6px 8px; padding: 7px 10px; cursor: pointer; user-select: none;
+  border-radius: var(--radius); min-height: 40px; flex-wrap: wrap; }
 .foldhead:hover { background: var(--surface-2); }
 .foldhead:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .foldhead h2 { margin: 0; font-size: 14px; }
@@ -314,21 +311,21 @@ input:disabled, select:disabled, textarea:disabled { opacity: .6; }
 .foldsum { font-size: 13px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
 .foldsum.good { color: var(--ok); }
 .foldsum.bad { color: var(--bad); }
-.foldtools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.foldtools .seg button { padding: 2px 9px; font-size: 12px; }
+.foldtools { display: flex; align-items: center; gap: 5px; min-width: 0; flex-wrap: wrap; }
+.foldtools .seg button { padding: 2px 7px; font-size: 12px; }
 .fold:not(.open) .foldtools { display: none; }
 .fold:not(.open) .foldbody { display: none; }
-.foldbody { padding: 0 14px 14px; }
+.foldbody { padding: 0 10px 10px; }
 .fold.open .foldhead { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 
 /* IMU pods inside the fold: lighter, shorter */
-.fold .pods { gap: 12px; }
+.fold .pods { gap: var(--gap); }
 .fold .pod { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
 .fold .pod .ang { background: var(--surface); }
-.fold .podbody { grid-template-columns: 150px 1fr; gap: 10px; }
-.fold .cube { width: 150px; height: 120px; }
+.fold .podbody { grid-template-columns: min(27%, 120px) minmax(0, 1fr); gap: 8px; }
+.fold .cube { width: 100%; height: 94px; }
 .fold .ang b { font-size: 20px; }
-.fold .plot { height: 120px; margin-top: 6px; }
+.fold .plot { height: 94px; margin-top: 2px; }
 .fold .pod .quat { display: none; }
 .fold .pod .podhead h2 { font-size: 14px; }
 
@@ -342,12 +339,12 @@ input:disabled, select:disabled, textarea:disabled { opacity: .6; }
    (the tall one), so the first row is IMU | EMG. Below 820 px one column, in the order IMU, EMG, cameras, appearance. */
 .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(940px, 100vw); z-index: 31; overflow-y: auto;
   background: var(--bg); border-left: 1px solid var(--border); box-shadow: -8px 0 30px rgba(0, 0, 0, .18);
-  padding: 14px 16px 24px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px;
+  padding: 0 var(--gutter) 20px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap);
   align-content: start; align-items: start; scrollbar-gutter: stable;
   transform: translateX(105%); transition: transform .2s ease; }
 .drawerhead, .drawerfoot { grid-column: 1 / -1; }
-.drawercol { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-.drawer .card { min-width: 0; }
+.drawercol { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
+.drawer .card { min-width: 0; scroll-margin-top: 50px; }
 .drawer .row.wrap { flex-wrap: wrap; }
 @media (max-width: 820px) {
   .drawer { grid-template-columns: minmax(0, 1fr); }
@@ -356,7 +353,7 @@ input:disabled, select:disabled, textarea:disabled { opacity: .6; }
   .drawerfoot { order: 5; }
 }
 .drawer.open { transform: none; }
-.drawerhead { display: flex; align-items: center; justify-content: space-between; }
+.drawerhead { display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 9px 0; }
 .drawerhead h2 { margin: 0; font-size: 14px; }
 .drawerfoot { margin: 0; }
 @media (prefers-reduced-motion: reduce) { .drawer, .chev { transition: none; } }
@@ -374,7 +371,7 @@ input:disabled, select:disabled, textarea:disabled { opacity: .6; }
   .fold .podbody { grid-template-columns: 1fr; }
   .fold .cube { margin: 0 auto; }
 }
-#sumImu { white-space: pre; font-family: var(--mono); font-size: 12px; }
+body:not([data-route="record"]) #sumImu { white-space: pre; font-family: var(--mono); font-size: 12px; }
 .recstats div.wide { max-width: 170px; }
 
 /* ---------- saved recordings panel ---------- */
@@ -388,9 +385,10 @@ input:disabled, select:disabled, textarea:disabled { opacity: .6; }
     position: sticky; top: 64px; align-self: start; max-height: calc(100vh - 84px); }
 }
 @media (max-width: 1499px) { .files { max-width: 1280px; width: calc(100% - 40px); justify-self: center; } }
-.fileshead { display: flex; align-items: center; gap: 8px; }
+.fileshead { display: flex; align-items: center; gap: 6px; }
 .fileshead h2 { margin: 0; }
 .filesearch { font-size: 13px; padding: 6px 9px; }
+.files .sessions > * { flex: none; }
 .files .sessions { height: auto; flex: 1; min-height: 0; overflow-y: auto; gap: 6px; }
 @media (max-width: 1499px) { .files .sessions { max-height: 420px; } }
 .filesfoot { margin: 0; font-size: 12px; }
@@ -410,7 +408,7 @@ input:disabled, select:disabled, textarea:disabled { opacity: .6; }
 .sess2 .fl .f .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sess2 .fl .f .sz { color: var(--text-3); font-size: 11px; }
 .sess2 .fl .f .ds { color: var(--text-3); font: 11px var(--font, inherit); white-space: nowrap; }
-.sess2 .fl .acts { display: flex; gap: 6px; margin-top: 6px; }
+.sess2 .fl .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .sess2 .notes { font-size: 12px; color: var(--text-2); padding: 0 6px 6px; font-style: italic; }
 .sess2 .fl .f { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; padding: 4px 7px; }
 .sess2 .fl .f .nm { font-weight: 600; }
@@ -521,7 +519,7 @@ input:disabled, select:disabled, textarea:disabled { opacity: .6; }
 .emgtr.floating .emgcv { opacity: .35; }
 
 /* ---------- transport bar (fixed at the bottom) ---------- */
-:root { --tbar: 58px; }
+:root { --tbar: 50px; }
 body { padding-bottom: var(--tbar); }
 @media (min-width: 1500px) {
   .files.card { max-height: calc(100vh - 84px - var(--tbar)); }
@@ -530,7 +528,7 @@ body { padding-bottom: var(--tbar); }
 .transport {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 15; height: var(--tbar);
   display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 16px;
-  padding: 0 20px; background: color-mix(in srgb, var(--surface) 94%, transparent);
+  padding: 0 var(--gutter); background: var(--surface);
   border-top: 1px solid var(--border); backdrop-filter: blur(8px); box-shadow: 0 -4px 16px rgba(0, 0, 0, .08);
 }
 .transport.rec { border-top-color: var(--bad); }
@@ -643,8 +641,8 @@ body[data-route="record"] .recmain .rzrow { grid-column: 1 / -1; }
 .stephead { font-size: 14px; margin: 4px 0 -2px; }
 .stephead b { font-size: 14px; }
 .stepn { width: 24px; height: 24px; font-size: 13px; }
-.stepcard { padding: 0 16px 16px; gap: 10px; }
-.stepcard > h2 { margin: 0 -16px 2px; padding: 12px 16px 11px; border-bottom: 1px solid var(--border); font-size: 14px; }
+.stepcard { padding: 0 12px 12px; gap: 8px; }
+.stepcard > h2 { margin: 0 -12px; padding: 8px 12px; flex-wrap: wrap; gap: 4px 5px; border-bottom: 1px solid var(--border); font-size: 14px; }
 .stepcard.done > h2 { color: var(--text); }
 .stepcard.active { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent), var(--shadow); }
 .stepcard.active > h2 { background: color-mix(in srgb, var(--accent-soft) 55%, transparent); border-top-left-radius: var(--radius); border-top-right-radius: var(--radius); }
@@ -805,12 +803,12 @@ body.recording #setupGroup, body.recording #filesPanel { opacity: .4; pointer-ev
    (the tall one), so the first row is IMU | EMG. Below 820 px one column, in the order IMU, EMG, cameras, appearance. */
 .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(940px, 100vw); z-index: 31; overflow-y: auto;
   background: var(--bg); border-left: 1px solid var(--border); box-shadow: -8px 0 30px rgba(0, 0, 0, .18);
-  padding: 14px 16px 24px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px;
+  padding: 0 var(--gutter) 20px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap);
   align-content: start; align-items: start; scrollbar-gutter: stable;
   transform: translateX(105%); transition: transform .2s ease; }
 .drawerhead, .drawerfoot { grid-column: 1 / -1; }
-.drawercol { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-.drawer .card { min-width: 0; }
+.drawercol { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
+.drawer .card { min-width: 0; scroll-margin-top: 50px; }
 .drawer .row.wrap { flex-wrap: wrap; }
 @media (max-width: 820px) {
   .drawer { grid-template-columns: minmax(0, 1fr); }
@@ -819,7 +817,7 @@ body.recording #setupGroup, body.recording #filesPanel { opacity: .4; pointer-ev
   .drawerfoot { order: 5; }
 }
 .drawer.open { transform: none; }
-.drawerhead { display: flex; align-items: center; justify-content: space-between; }
+.drawerhead { display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 9px 0; }
 .drawerhead h2 { margin: 0; font-size: 14px; }
 .drawerfoot { margin: 0; }
 .drawer .switch { margin-bottom: 8px; }
@@ -874,7 +872,7 @@ body.recording #setupGroup, body.recording #filesPanel { opacity: .4; pointer-ev
 #emgCard .f-host { min-width: 0; }
 #emgFilePreview { margin: 2px 0 8px; overflow-wrap: anywhere; min-height: 34px; }   /* two lines kept: Save AUX / timing change the list */
 #emgTcuMissing[hidden] { display: block; visibility: hidden; }   /* its line is kept, so the switch above moves nothing */
-.drawer .stats dd { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.drawer .stats dd { overflow-wrap: anywhere; }
 #emgFilePreview.warn { color: var(--warn); }
 #emgList .camrow { width: 100%; }
 #emgList .emgname { width: 110px; height: 28px; padding: 0 8px; font-size: 13px; }
@@ -890,55 +888,69 @@ body.recording #setupGroup, body.recording #filesPanel { opacity: .4; pointer-ev
   background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 6px 10px; }
 .emglab { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .emglab b { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.emglab span { font-size: 11px; color: var(--text-3); }
+.emglab span { font-size: 11px; color: var(--text-2); }
+.emglab .emgscale { color: var(--text-3); font-size: 10px; }
 .emgplot { width: 100%; height: 90px; display: block; }
 #btnEmgLive.on { color: var(--accent); border-color: var(--accent); }
 @media (max-width: 700px) { .emgrow { grid-template-columns: 1fr; } }
 
-/* Step 5 · Task recording: live signals first (2026-12-04, user). Slim status tiles and trial card, compact IMU
-   pods in three columns and shorter EMG rows, so the IMU and EMG traces fill the page. */
-body[data-route="record"] .statusrow { gap: 8px; }
-body[data-route="record"] .stile { padding: 7px 10px; gap: 8px; box-shadow: none; }
-body[data-route="record"] .stile .sl { width: 10px; height: 10px; }
-body[data-route="record"] .stile b { font-size: 13px; }
+/* Task recording · keep the full readings in the status buttons' tooltips. */
+body[data-route="record"] .stile { padding: 5px 6px; gap: 5px; }
+body[data-route="record"] .stile .sl { width: 7px; height: 7px; }
+body[data-route="record"] .stile b { font-size: 12px; white-space: normal; overflow-wrap: anywhere; }
 body[data-route="record"] .stile .sd { display: none; }
-body[data-route="record"] .recmain { padding-top: 8px; padding-bottom: 8px; }
+body[data-route="record"] .recmain { padding: 8px 10px; border-color: var(--border); }
+.recmain .cam { width: 100%; padding: 3px 7px; border-radius: 4px; }
+.recmain .cam b + span { flex: 1; }
+.recmain .rzrow { margin-top: 0; }
+.recmain .rzmsg { white-space: normal; }
+.recmain .taskrow .f-trialn { flex-direction: row; align-items: center; gap: 8px; }
+.recmain .f-trialn input { width: 74px; }
+#participant, .fold { scroll-margin-top: calc(var(--header) + var(--gap)); }
 body[data-route="record"] .recmain > h2 { display: none; }
 body[data-route="record"] .recmain .rm-task { display: grid; grid-template-columns: minmax(260px, 1.1fr) minmax(0, 1fr); gap: 2px 16px; align-items: end; }
 body[data-route="record"] .recmain .taskrow { grid-row: span 3; }
-body[data-route="record"] .recmain .taskinfo, body[data-route="record"] .recmain #stSdLine { margin: 0; min-height: 0;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
-body[data-route="record"] .recmain .camstrip { grid-column: 1 / -1; margin-top: 6px; }
+#trialDetails { width: min(460px, 92vw); padding: 14px; color: var(--text); border: 1px solid var(--border-strong); box-shadow: var(--shadow); }
+#trialDetails:popover-open { display: grid; gap: 10px; }
+#trialDetails::backdrop { background: rgb(0 0 0 / .32); }
+#trialDetails .cap, #trialDetails .takepath { white-space: normal; overflow-wrap: anywhere; line-height: 1.5; }
+#trialDetails .taskinfo { color: var(--text); font-size: 14px; }
+body[data-route="record"] .recmain .camstrip { grid-column: 1 / -1; margin-top: 2px; gap: 3px; }
 body[data-route="record"] .view[data-view="record"] .divider { margin: 2px 0 0; }
 body[data-route="record"] .fold .pods { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-body[data-route="record"] .fold .pod { padding: 6px 10px; }
+body[data-route="record"] .fold .pod { padding: 5px 8px; border-radius: 6px; }
+body[data-route="record"] .fold .pod .light { width: 8px; height: 8px; }
+body[data-route="record"] .fold .podstate { padding: 1px 6px; }
+body[data-route="record"] .fold .pod .podhead { row-gap: 1px; }
+body[data-route="record"] .fold .metric { align-items: center; }
+body[data-route="record"] .fold .metric.roll small { color: var(--roll); }
+body[data-route="record"] .fold .metric.pitch small { color: var(--pitch); }
+body[data-route="record"] .fold .metric.yaw small { color: var(--yaw); }
 body[data-route="record"] .fold .podhead { margin-bottom: 2px; gap: 6px; }
 body[data-route="record"] .fold .pod .podhead h2 { font-size: 13px; }
 body[data-route="record"] .fold .podhead .addr { display: none; }
-body[data-route="record"] .fold .pod .metric { margin-left: 8px; }
 body[data-route="record"] .fold .pod .metric b { font-size: 12px; }
 body[data-route="record"] .fold .pod .metric small { font-size: 9px; white-space: nowrap; }
-body[data-route="record"] .fold .podbody { grid-template-columns: 70px 1fr; gap: 6px; }
-body[data-route="record"] .fold .cube { width: 70px; height: 60px; }
+body[data-route="record"] .fold .podbody { grid-template-columns: min(24%, 70px) minmax(0, 1fr); gap: 4px; }
+body[data-route="record"] .fold .cube { height: 60px; }
 body[data-route="record"] .fold .plot { height: 68px; margin-top: 0; }
 body[data-route="record"] .view[data-view="record"] .emgplot { height: 42px; }
-body[data-route="record"] .view[data-view="record"] .emgrow { padding: 3px 8px; border-radius: 8px; }
-body[data-route="record"] .view[data-view="record"] .emgtraces { gap: 4px; }
+body[data-route="record"] .view[data-view="record"] .emgrow { padding: 2px 8px; border-radius: 5px; }
+body[data-route="record"] .view[data-view="record"] .emgtraces { gap: 3px; }
 @media (max-width: 1250px) { body[data-route="record"] .fold .pods { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 760px) { body[data-route="record"] .fold .pods { grid-template-columns: minmax(0, 1fr); }
   body[data-route="record"] .recmain .rm-task { grid-template-columns: minmax(0, 1fr); } }
 /* Calibration cards a-d: the letter turns green when that part is done (same as the substeps) */
 .stepcard:has(> h2 .pill.ok) > h2 .subn { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
 /* Calibration: IMU group (a jig, b still hold, c forward bend + live IMU) and EMG group (d offset + live EMG) */
-.calgroup { border: 1px solid var(--border); border-radius: 14px; padding: 12px; margin-top: 16px; display: flex; flex-direction: column; gap: 12px;
-  background: color-mix(in srgb, var(--surface) 45%, transparent); min-width: 0; }
-.calgroup-head { display: flex; align-items: baseline; gap: 10px; padding: 0 4px; }
+.calgroup { min-width: 0; display: flex; flex-direction: column; gap: var(--gap); }
+.calgroup-head { display: flex; align-items: baseline; gap: 8px; padding: 2px; }
 .calgroup-head h2 { margin: 0; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--text-2); }
-.calcards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: stretch; }
+.calcards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap); align-items: stretch; }
 .calcards .restable { overflow-x: auto; }
 .calemg { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(0, 2fr); gap: 12px; align-items: start; }
 .calgroup .slot > .fold { margin: 0; }
-@media (max-width: 1300px) { .calcards { grid-template-columns: minmax(0, 1fr); } .calemg { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 1100px) { .calcards { grid-template-columns: minmax(0, 1fr); } .calemg { grid-template-columns: minmax(0, 1fr); } }
 
 /* step 2: one minimal Session & participant form (2026-12-04, user) */
 .recfields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 12px; }
@@ -947,7 +959,7 @@ body[data-route="record"] .view[data-view="record"] .emgtraces { gap: 4px; }
 .taskpick { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; margin-bottom: 8px; }
 .tpick { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 4px; min-height: 72px;
   padding: 8px 4px 6px; border: 1px solid var(--border, var(--line)); border-radius: 10px; background: var(--surface-2);
-  color: var(--text-2); font: 500 11.5px/1.2 inherit; text-align: center; cursor: pointer;
+  color: var(--text-2); font: 500 12px/1.2 var(--font); text-align: center; cursor: pointer;
   transition: background .12s, border-color .12s, color .12s; }
 .tpick svg { width: 28px; height: 28px; flex: none; }
 .tpick span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -957,12 +969,17 @@ body[data-route="record"] .view[data-view="record"] .emgtraces { gap: 4px; }
   box-shadow: inset 0 0 0 1px var(--accent); }
 .tpick:disabled { opacity: .5; cursor: not-allowed; }
 .tpick.on:disabled { opacity: .85; }
-body[data-route="record"] .recmain .taskpick { grid-column: 1 / -1; grid-template-columns: repeat(auto-fit, minmax(74px, 1fr)); margin-bottom: 6px; }
-body[data-route="record"] .recmain .tpick { min-height: 62px; padding: 6px 3px 5px; }
-body[data-route="record"] .recmain .tpick svg { width: 28px; height: 28px; }
+body[data-route="record"] .recmain .taskpick { grid-column: 1 / -1; grid-template-columns: repeat(auto-fit, minmax(95px, 1fr)); gap: 4px; margin-bottom: 2px; }
+body[data-route="record"] .recmain .tpick { min-height: 50px; padding: 4px 2px; gap: 3px; border-radius: var(--ctl-r); }
+body[data-route="record"] .recmain .tpick svg { width: 22px; height: 22px; }
+body[data-route="record"] .recmain .tpick.on svg { color: var(--accent); }
+body[data-route="record"] .recmain .tpick span { display: block; overflow: visible; }
+@media (max-width: 700px) {
+  body[data-route="record"] .recmain .taskpick { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 
 /* =========================================================================
-   Task recording: three columns, no page scrolling (2026-12-04, user: "three grid view").
+   Task recording in Full (Compact is in monitor.css): three columns, no page scrolling (2026-12-04, user: "three grid view").
    1  devices (status tiles) + trial setup, saved recordings below, event log at the bottom
    2  recording monitoring: live IMU + EMG over the whole height (record controls stay in the transport bar)
    3  spine view over the whole height (2026-12-14, user: "saved recordings to original spine view place, and spine
@@ -971,90 +988,107 @@ body[data-route="record"] .recmain .tpick svg { width: 28px; height: 28px; }
    spine panel and the recordings panel (no DOM moves: the spine iframe would reload). Each column scrolls by itself.
    Checked at 1366x768, 1920x1080 and 2545x1247 (no page scroll, no horizontal overflow).
    ========================================================================= */
-.rec-left, .rec-mid { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.rec-left, .rec-mid { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
 @media (min-width: 1280px) {
   body[data-route="record"] { height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
   body[data-route="record"] .shell {
-    flex: 1; min-height: 0; display: grid; gap: 14px; padding: 12px 16px 10px;
+    flex: 1; min-height: 0; display: grid; gap: var(--gap); padding: 9px var(--gutter);
     grid-template-columns: minmax(310px, .745fr) minmax(0, 1.65fr) minmax(340px, 1fr);   /* column 1 = 80 % of its first width (user); column 3 = spine, widened 2026-12-14 */
-    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-rows: minmax(0, auto) minmax(146px, 1fr) auto;
   }
   body[data-route="record"] .shell > .layout,
   body[data-route="record"] .view[data-view="record"].on { display: contents; }
-  body[data-route="record"] .rec-left { grid-column: 1; grid-row: 1; gap: 10px; }
-  body[data-route="record"] .rec-mid { grid-column: 2; grid-row: 1 / 4; overflow-y: auto; min-height: 0; padding-right: 2px; gap: 10px; }
-  body[data-route="record"] .spinepanel { display: flex; flex-direction: column; gap: 8px; padding: 12px; grid-column: 3; grid-row: 1 / 4; position: static; height: auto; min-height: 0;
+  body[data-route="record"] .rec-left { grid-column: 1; grid-row: 1; gap: 8px; overflow-y: auto; min-height: 0; }
+  body[data-route="record"] .rec-mid { grid-column: 2; grid-row: 1 / 4; overflow-y: auto; min-height: 0; gap: var(--gap); }
+  body[data-route="record"] .spinepanel { display: flex; flex-direction: column; gap: 6px; padding: 10px; grid-column: 3; grid-row: 1 / 4; position: static; height: auto; min-height: 0;
     width: auto; margin: 0; justify-self: stretch; align-self: stretch; }
-  body[data-route="record"] .files, body[data-route="record"] .files.card { grid-column: 1; grid-row: 2; position: static; width: auto;
+  body[data-route="record"] .files, body[data-route="record"] .files.card { grid-column: 1; grid-row: 2; position: static; width: auto; padding: 8px 10px; gap: 6px;
     max-width: none; max-height: none; min-height: 0; margin: 0; justify-self: stretch; align-self: stretch; }
   body[data-route="record"] .files .sessions { max-height: none; }
+  body[data-route="record"] .files .fileshead { flex-wrap: wrap; gap: 4px; }
+  body[data-route="record"] .files .filesfoot { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+  body[data-route="record"] .files .sessgroup { margin-block: 0; }
+  body[data-route="record"] .files .sess2 > .sh { padding: 4px 6px; }
   body[data-route="record"] .spinepanel iframe { flex: 1 1 auto; min-height: 0; width: 100%; border: 0; border-radius: 10px; background: var(--surface); display: block; }
   /* column 1: tiles 3 x 2, task setup stacked */
   body[data-route="record"] .rec-left .statusrow { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   body[data-route="record"] .recmain .rm-task { grid-template-columns: minmax(0, 1fr); gap: 4px; }
-  body[data-route="record"] .recmain .taskrow { grid-row: auto; }
-  body[data-route="record"] .recmain .taskpick { grid-template-columns: repeat(auto-fill, minmax(66px, 1fr)); }
+  body[data-route="record"] .recmain .taskrow { grid-row: auto; align-items: center; }
+  body[data-route="record"] .recmain .taskpick { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   body[data-route="record"] .rec-mid .divider { display: none; }
   body[data-route="record"] .view[data-view="record"] > .viewnext { display: none; }   /* the step strip in the top bar does this */
   /* column 1: saved recordings under the trial setup, event log under them */
   body[data-route="record"] .rec-log { grid-column: 1; grid-row: 3; min-width: 0; }
-  body[data-route="record"] .rec-log .log { height: 150px; }
   /* Record IMU off, or the spine view switched off (no spine panel): saved recordings and the event log go back to column 3 */
   body.imu-off[data-route="record"] .shell, body.spine-off[data-route="record"] .shell {
     grid-template-columns: minmax(310px, .745fr) minmax(0, 2fr) minmax(270px, .72fr); }   /* the widths from before the spine moved */
   body.imu-off[data-route="record"] .rec-left, body.spine-off[data-route="record"] .rec-left { grid-row: 1 / 4; }
   body.imu-off[data-route="record"] .files, body.imu-off[data-route="record"] .files.card, body.spine-off[data-route="record"] .files, body.spine-off[data-route="record"] .files.card { grid-column: 3; grid-row: 1 / 3; }
   body.imu-off[data-route="record"] .rec-log, body.spine-off[data-route="record"] .rec-log { grid-column: 3; grid-row: 3; }
-}
-@media (min-width: 1280px) and (min-height: 960px) {
-  /* One grid for all three columns (2026-12-04, user: "align component height like grid"; spine moved 2026-12-14):
-       row 1  devices + trial setup | IMU  | spine view
-       row 2  saved recordings      | EMG  |  (spine)
-       row 3  event log             | EMG  |  (spine)
-     Row 1 is as tall as the devices + trial setup block, and at least a third of the window (user: "make IMU view
-     1/3"). IMU and the recordings list take their rows without adding to them (contain: size). Canvases follow
-     through the ResizeObserver in app.js. */
-  body[data-route="record"] .shell { grid-template-rows: minmax(33.333vh, auto) minmax(0, 1fr) auto; }
-  body[data-route="record"] .rec-mid { display: contents; }
+
+  body[data-route="record"] .rec-log .log { height: clamp(46px, calc(25dvh - 143px), 165px); }
+  body[data-route="record"] .rec-log .foldhead { flex-wrap: nowrap; }
+  body[data-route="record"] .rec-log h2, body[data-route="record"] .rec-log .foldtools { flex: none; }
+  body[data-route="record"] .rec-log .foldsum { font-size: 12px; }
   body[data-route="record"] .rec-mid .slot { min-height: 0; grid-column: 2; }
-  body[data-route="record"] .rec-mid .slot[data-slot="imu"] { grid-row: 1; contain: size; }
-  body[data-route="record"] .rec-mid .slot[data-slot="emg"] { grid-row: 2 / 4; }
-  body[data-route="record"]:has(#foldEmg[hidden]) .rec-mid .slot[data-slot="imu"] { grid-row: 1 / 4; }   /* EMG off in Settings */
-  body.imu-off[data-route="record"] .rec-mid .slot[data-slot="emg"] { grid-row: 1 / 4; }   /* IMU off in Settings: EMG takes the column */
-  body[data-route="record"] .spinepanel { grid-row: 1 / 4; }
-  body[data-route="record"] .files, body[data-route="record"] .files.card { grid-row: 2; contain: size; }
-  body.imu-off[data-route="record"] .files, body.imu-off[data-route="record"] .files.card, body.spine-off[data-route="record"] .files, body.spine-off[data-route="record"] .files.card { grid-row: 1 / 3; }
-  body[data-route="record"] .rec-log { min-height: 0; }
-  body[data-route="record"] .rec-log .log { height: clamp(110px, 13vh, 190px); }   /* the rest of column 1 goes to the recordings list */
+  body[data-route="record"] .rec-mid .slot:has(.fold.open) { flex: 1 1 0; }
+  body[data-route="record"] .rec-mid .slot:has(#foldImu.open) { flex-grow: 1.5; }
+  body[data-route="record"] .rec-mid .slot:has(#emgTraces .empty) { flex: none; }
+  body[data-route="record"] .rec-mid .slot:has(.fold[hidden]),
+  body.imu-off[data-route="record"] .rec-mid .slot[data-slot="imu"] { display: none; }
+  body[data-route="record"] .rec-mid .foldhead { flex-wrap: nowrap; }
+  body[data-route="record"] .rec-mid .foldtools { flex: none; }
+  body[data-route="record"] .rec-mid .foldsum { font-size: 12px; }
+  body[data-route="record"] .rec-mid .foldbody { padding: 0 8px 8px; }
   body[data-route="record"] .rec-log #foldLog.open { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
   body[data-route="record"] .rec-log #foldLog.open > .foldbody { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
   body[data-route="record"] .rec-mid .fold.open { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
   body[data-route="record"] .rec-mid .fold.open > .foldbody { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-  body[data-route="record"] .rec-mid .pods { flex: 1 1 auto; min-height: 0; grid-auto-rows: minmax(0, 1fr); }
+  body[data-route="record"] .rec-mid .pods { flex: 1 1 auto; min-height: 0; gap: 6px; overflow-y: auto; grid-auto-rows: minmax(96px, 1fr); }
   body[data-route="record"] .rec-mid .pod { display: flex; flex-direction: column; min-height: 0; }
   body[data-route="record"] .rec-mid .podbody { flex: 1 1 auto; min-height: 0; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
-  body[data-route="record"] .rec-mid .cube { align-self: center; }
+  body[data-route="record"] .rec-mid .cube { align-self: center; height: 100%; max-height: 86px; }
   body[data-route="record"] .rec-mid .plot { height: 100%; min-height: 0; }
-  body[data-route="record"] .rec-mid .emgtraces:has(.emgrow) { flex: 1 1 auto; min-height: 0; }
-  body[data-route="record"] .rec-mid .emgrow { flex: 1 1 0; min-height: 0; align-items: stretch; }
-  body[data-route="record"] .rec-mid .emglab { justify-content: center; }
+  body[data-route="record"] .rec-mid .emgtraces:has(.emgrow) { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+  body[data-route="record"] .rec-mid .emgrow { flex: 1 1 0; min-height: 46px; align-items: stretch; }
+  body[data-route="record"] .rec-mid .emglab { justify-content: center; gap: 1px; line-height: 1.1; }
   body[data-route="record"] .view[data-view="record"] .rec-mid .emgplot { height: 100%; min-height: 0; }
 }
+/* A tall display aligns IMU with setup and EMG with history. On laptops the trial controls can be
+   taller than the IMUs. Split the signal column independently so the last trace stays above Stop. */
+@media (min-width: 1280px) and (min-height: 960px) {
+  body[data-route="record"] .shell { grid-template-rows: minmax(36vh, auto) minmax(155px, 1fr) auto; }
+  body[data-route="record"]:not(.imu-off, .rec-compact) .rec-mid:has(#foldImu.open):has(#foldEmg.open:not([hidden]) .emgrow) { display: contents; }
+  body[data-route="record"] .rec-mid .slot[data-slot="imu"]:has(.open) { grid-row: 1; contain: size; }
+  body[data-route="record"] .rec-mid .slot[data-slot="emg"] { grid-row: 2 / 4; }
+  body[data-route="record"] .files.card { contain: size; }
+}
 @media (min-width: 1280px) and (max-height: 959px) {
-  /* short screens (e.g. 1366x768): the spine keeps a usable height and the three columns scroll together */
-  body[data-route="record"] .shell { overflow-y: auto; grid-template-rows: auto minmax(300px, auto) auto; }
-  /* the spine stays in view while the columns scroll: one window high (top bar 58 px, transport bar, shell padding) */
-  body[data-route="record"] .spinepanel { position: sticky; top: 0; align-self: start; height: calc(100vh - 58px - var(--tbar) - 22px);
-    height: calc(100dvh - 58px - var(--tbar) - 22px); }
-  body[data-route="record"] .rec-mid, body[data-route="record"] .files { overflow: visible; min-height: max-content; }   /* one scroll bar (the columns'), not two */
+  body[data-route="record"] .rec-mid .emgrow { min-height: 30px; grid-template-columns: 134px minmax(0, 1fr); }
+  body[data-route="record"] .rec-mid .emglab { display: grid; grid-template-columns: minmax(0, 1fr) auto;
+    align-content: center; align-items: baseline; line-height: 1; column-gap: 4px; }
+  body[data-route="record"] .rec-mid .emgscale { grid-column: 1 / -1; }
+  body[data-route="record"] .recmain .tpick { padding-block: 2px; gap: 2px; min-height: 43px; font-size: 11.5px; }
+  body[data-route="record"] .recmain { padding-block: 5px; }
+  body[data-route="record"] .filesfoot { display: none; } /* full path on Open folder */
+  body[data-route="record"] .rec-left .stile { padding-block: 3px; }
+  body[data-route="record"] .rec-log .log { font-size: 11px; }
+  body[data-route="record"] .rec-mid .foldbody { padding-bottom: 5px; }
+  body[data-route="record"] .rec-mid .foldhead { padding-block: 5px; min-height: 36px; }
+  body[data-route="record"] .recmain .tpick svg { width: 20px; height: 20px; }
 }
-@media (min-width: 1280px) and (max-width: 2100px) {
-  /* narrow column 1: five task buttons per row, labels a touch smaller so two-line names are not cut */
-  body[data-route="record"] .recmain .tpick { padding: 6px 1px 5px; }
-  body[data-route="record"] .recmain .tpick span { font-size: 11.5px; letter-spacing: -.01em; }
+@media (min-width: 1280px) and (max-height: 759px) {
+  body[data-route="record"] .recmain .tpick { flex-direction: row; min-height: 36px; padding-inline: 3px; text-align: left; gap: 4px; }
+  body[data-route="record"] .recmain .tpick svg { width: 17px; height: 17px; }
 }
-@media (min-width: 1280px) and (max-width: 1799px) {
+@media (min-width: 1280px) and (max-height: 640px) {
+  body[data-route="record"] .shell { overflow-y: auto; grid-template-rows: minmax(300px, auto) minmax(146px, 1fr) auto; }
+}
+@media (min-width: 1280px) and (max-width: 1660px) {
   body[data-route="record"] .fold .pods { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 1280px) and (max-width: 1500px) {
+  body[data-route="record"] .recmain .tpick { font-size: 11.5px; }
 }
 
 /* Settings > Delsys EMG: Exclude / Include a sensor slot (a pairing on the base that is not used) */

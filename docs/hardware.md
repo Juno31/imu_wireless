@@ -36,7 +36,8 @@ firmware: it looks for an IMU at 0x4A, then 0x4B. The Qwiic / STEMMA QT plug has
 the **same Teensy pins as the first module** (table above; user, 2026-12-15). The only difference: each bus goes
 through an Adafruit 5961 STEMMA QT breakout soldered to the perfboard (perfboard v5 layout, 12 wires: pins 16 / 17 to
 breakout A, pins 19 / 18 to breakout B, 3V3 and GND to both). It has no IMU / mux RST wires, no bus power switches and
-no supply-monitor wires. With firmware 2.10 it was wired differently (SparkFun TCA9548A muxes, bus A on Wire2 24 / 25,
+no supply-monitor wires. The board as built (hole by hole, with a 3D view) is in
+[hardware/perfboard/](../hardware/perfboard/README.md). With firmware 2.10 it was wired differently (SparkFun TCA9548A muxes, bus A on Wire2 24 / 25,
 bus B on Wire1 16 / 17); 2.11 no longer supports that wiring.
 
 - Power: a USB power bank into the Teensy. The XIAO takes 5 V from Teensy VIN; its own regulator makes 3.3 V.
@@ -238,6 +239,16 @@ arduino-cli compile --upload -p COM5 --fqbn teensy:avr:teensy41:usb=serial firmw
 arduino-cli compile --upload -p COM6 --fqbn esp32:esp32:XIAO_ESP32S3:USBMode=hwcdc,CDCOnBoot=default firmware/esp32_wifi_bridge
 ```
 
+**Bridge on a XIAO ESP32-C3 (bridge 1.4, 2026-12-16).** The perfboard module's bridge is a XIAO ESP32-C3, because no
+second S3 was at hand. It is wired to the same XIAO pads (D7 RX ← Teensy pin 8, D6 TX → Teensy pin 7, 5V ← VIN, GND);
+on the C3 these are GPIO 20 / 21, which the sketch picks by itself when it is built for the C3. The C3 has no user LED,
+so the bridge shows nothing on the board. Build it with:
+```
+arduino-cli compile --upload -p COM3 --fqbn esp32:esp32:XIAO_ESP32C3 firmware/esp32_wifi_bridge
+```
+Checked on 2026-12-16 with the C3 on USB: it starts, makes its own network on channel 6 and starts ESP-NOW. Not yet
+checked: frames from the Teensy through the C3, the ESP-NOW link to a dongle, and WiFi range with the C3's antenna.
+
 ### After an IMU restart (heading check)
 
 The game rotation vector has no magnetometer, so its heading is set when the BNO085 starts. An IMU that restarts after
@@ -312,16 +323,17 @@ jig (`host/spinecal.py`, `server.py` *heading check*, `tests/test_rezero.py`):
 
 ### USB dongle (ESP-NOW)
 
-A second XIAO (ESP32-C3) on a USB port of the PC talks to the bridge over ESP-NOW, Espressif's direct radio protocol
+A second XIAO (ESP32-C3, or an ESP32-S3: either works as bridge or dongle) on a USB port of the PC talks to the bridge over ESP-NOW, Espressif's direct radio protocol
 on the 2.4 GHz WiFi channels. Neither board joins a network, and the PC's WiFi is not involved.
 
-1. Bridge: upload `firmware/esp32_wifi_bridge` **1.2 or later** to the XIAO ESP32-S3 (same sketch as for WiFi; nothing to set).
+1. Bridge: upload `firmware/esp32_wifi_bridge` **1.2 or later** to the XIAO ESP32-S3 (**1.4 or later** on an ESP32-C3; same sketch as for WiFi; nothing to set).
    Leave `wifi_config.h` out, so the bridge makes its own network on `AP_CHANNEL` (6) and the radio stays on that
    channel. (With `wifi_config.h` it follows the router's or the hotspot's channel, and loses the dongle while it looks
    for that network again after losing it.)
 2. Dongle: board *XIAO_ESP32C3*, *USB CDC On Boot: Enabled* (the default), upload `firmware/esp32_espnow_dongle`:
    ```
    arduino-cli compile --upload -p COM7 --fqbn esp32:esp32:XIAO_ESP32C3 firmware/esp32_espnow_dongle
+   arduino-cli compile --upload -p COM7 --fqbn esp32:esp32:XIAO_ESP32S3:USBMode=hwcdc,CDCOnBoot=default firmware/esp32_espnow_dongle
    ```
    No wiring: only the USB-C cable. Fit the antennas on both XIAOs.
 3. GUI, step 1 *Connect & check* → **USB dongle (ESP-NOW)**: pick the dongle's COM port, *Connect dongle*. The dongle

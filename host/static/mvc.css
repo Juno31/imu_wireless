@@ -59,17 +59,17 @@ body[data-route="mvc"] { padding-bottom: 16px; }
 .restable th.mv-nocase { text-transform: none; }
 
 /* Step 6: the live EMG is the main area (left), the cue / references at the side (2026-12-04, user) */
-.mv-main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px; align-items: start; margin-bottom: 16px; }
+.mv-main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: var(--gap); align-items: start; margin-bottom: 4px; }
 .mv-sig { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-.mv-side { display: flex; flex-direction: column; gap: 16px; position: sticky; top: 72px; min-width: 0; }
-.mv-side .mv-cue { min-height: 96px; }
+.mv-side { display: flex; flex-direction: column; gap: var(--gap); position: sticky; top: calc(var(--header) + var(--gap)); min-width: 0; }
+.mv-side .mv-cue { min-height: 86px; }
 .mv-side .mv-pick .mv-test { min-width: 0; }
 /* every sensor's trace on one screen, no scrolling: the rows share the window height (--emg-n = rows, set by app.js).
    Above the rows: top bar, page title, EMG head (~215 px); below: the hint line (~40 px); per row 22 px of padding / gap */
 .view[data-view="mvc"] .emgplot { height: clamp(34px, calc((100vh - 262px) / var(--emg-n, 6) - 22px), 220px); }
-.view[data-view="mvc"] .viewhead { margin-bottom: 8px; }
+.view[data-view="mvc"] .viewhead { margin-bottom: 0; }
 #mvStart.stop { background: var(--bad); }
-.view[data-view="mvc"] .emgrow { grid-template-columns: 96px minmax(0, 1fr); }
+.view[data-view="mvc"] .emgrow { grid-template-columns: 104px minmax(0, 1fr); }
 .mv-sighint { color: var(--text-3); margin: 0 2px; }
 .mv-sw { display: inline-block; width: 12px; height: 10px; border-radius: 2px; vertical-align: -1px; }
 .mv-sw.ready { background: var(--warn-soft); border: 1px solid var(--warn); }

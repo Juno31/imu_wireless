@@ -4,7 +4,7 @@
    type, control sizes, card titles, icons, states and motion on top of them.
    - Type: Geist + Geist Mono (SIL OFL 1.1, bundled in /static/fonts, works offline).
      Scale 11 / 12 / 13 / 14 / 16 / 20 / 26 px (tools: font sizes in the other files are snapped to it).
-   - Controls: fields and buttons 34 px, small buttons and top-bar chips 28 px.
+   - Controls: fields and buttons 30 px, small buttons and top-bar chips 26 px.
    - Icons: <i class="ic ic-NAME" aria-hidden="true"></i>, SVG masks drawn in currentColor.
    ========================================================================= */
 @font-face { font-family: "Geist"; src: url("/static/fonts/Geist-Variable.woff2") format("woff2");
@@ -15,9 +15,12 @@
 :root {
   --font: "Geist", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
   --mono: "Geist Mono", ui-monospace, "Cascadia Mono", Consolas, "SF Mono", Menlo, "Malgun Gothic", monospace;
-  --ctl-h: 34px;
-  --ctl-h-sm: 28px;
-  --ctl-r: 8px;
+  --ctl-h: 30px;
+  --ctl-h-sm: 26px;
+  --ctl-r: 6px;
+  --gap: 10px;
+  --gutter: 14px;
+  --header: 46px;
   --ease: cubic-bezier(.16, 1, .3, 1);
 }
 
@@ -29,15 +32,12 @@ body { font-family: var(--font); font-size: 14px; line-height: 1.45; text-render
   font-size: 14px; font-weight: 600; letter-spacing: -.005em; text-transform: none; color: var(--text);
 }
 .formgrid .stepcard h2 .hint, .stepcard > h2 .hint, .cx-card h2 .hint { font-size: 12px; font-weight: 400; letter-spacing: 0; color: var(--text-3); }
-.viewhead h1 { font-size: 20px; font-weight: 600; letter-spacing: -.015em; }
+.viewhead h1 { font-size: clamp(18px, 1.55vw, 22px); font-weight: 650; letter-spacing: -.02em; line-height: 1.35; }
 .viewhead .hint { font-size: 13px; }
 .brand { font-size: 16px; font-weight: 650; letter-spacing: -.015em; display: inline-flex; align-items: center; gap: 9px; }
 .brand .logo { display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: var(--accent); transform: rotate(45deg); flex: none; }
-/* SIDLAB logo as the brand (2026-12-11; drawing: tools/logo/, file static/img/sidlab_logo.svg). The tagline of the
-   logo is drawn in the bar's text colour (white on dark, dark on light); the orange wordmark is the logo's own colour
-   in every theme. 27.5 px high = 118 px wide (the width the text brand had), inside the 122 px the lead block leaves next to the connection chip, so
-   the bar keeps its 58 px and the step strip its place. */
-.brand .brandlogo { display: block; height: 27.5px; width: auto; aspect-ratio: 644 / 150; flex: none; }
+/* Keep the lab's vector wordmark and the theme-aware tagline legible. */
+.brand .brandlogo { display: block; height: 25px; width: auto; aspect-ratio: 644 / 150; flex: none; }
 .divider { font-size: 11px; letter-spacing: .08em; }
 
 /* ---------- form controls: one height, one radius ---------- */
@@ -88,6 +88,9 @@ input:hover:not(:disabled):not(:focus):not([readonly]), select:hover:not(:disabl
 .btn.iconly { padding: 0; width: var(--ctl-h); }
 .btn.small.iconly { width: var(--ctl-h-sm); }
 .st .ic, .hint .ic, .cap .ic, .pill .ic { width: 1em; height: 1em; vertical-align: -.12em; }
+.ic-arrow { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 12h16m-7-7 7 7-7 7'/%3E%3C/svg%3E"); }
+.ic-link { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 14l4-4 M8.5 8.5l-4 4a5 5 0 0 0 7 7l4-4 M15.5 15.5l4-4a5 5 0 0 0-7-7l-4 4'/%3E%3C/svg%3E"); }
+.ic-unlink { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 3v3M3 8h3M16 18v3M18 16h3 M6 11l-2 2a5 5 0 0 0 7 7l2-2 M11 6l2-2a5 5 0 0 1 7 7l-2 2'/%3E%3C/svg%3E"); }
 .ic-refresh { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20.5 12a8.5 8.5 0 1 1-2.5-6'/%3E%3Cpath d='M20.5 3.5V9H15'/%3E%3C/svg%3E"); }
 .ic-reset { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 12A8.5 8.5 0 1 0 6 6'/%3E%3Cpath d='M3.5 3.5V9H9'/%3E%3C/svg%3E"); }
 .ic-keyboard { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2.5' y='6' width='19' height='12' rx='2.5'/%3E%3Cpath d='M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M8 14h8'/%3E%3C/svg%3E"); }
@@ -108,45 +111,74 @@ input:hover:not(:disabled):not(:focus):not([readonly]), select:hover:not(:disabl
 .ic-rotate { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20.5 12a8.5 8.5 0 1 1-2.5-6'/%3E%3Cpath d='M20.5 3.5V9H15'/%3E%3C/svg%3E"); }
 
 /* ---------- top bar ---------- */
-.topbar { min-height: 56px; }
-.chip { min-height: var(--ctl-h-sm); padding: 0 10px; }
-#connChip { max-width: 170px; }
-.topbar .btn.small { font-weight: 550; }
-.fsep { display: none; }          /* numbered steps in one segmented strip: no chevrons needed (and they cost ~90 px) */
-.flownav { gap: 2px; }
-.fstep { font-size: 12px; font-weight: 520; letter-spacing: -.005em; }
-/* step strip geometry: every chip keeps its width in all states (current / done / partial), and the strip starts
-   at the same x on every page, so changing steps never moves the bar. Labels depend on the window width only. */
-.topbar { gap: 8px; }
-.brand { white-space: nowrap; flex-shrink: 0; }
+.topbar { min-height: var(--header); gap: 0 6px; padding: 0 var(--gutter); background: var(--surface); }
+.topbar .brand { white-space: nowrap; flex: none; margin: 0; }
+.topbar .tblead { display: flex; align-items: center; width: 264px; flex: none; height: 45px; }
+.topbar .chip { min-height: var(--ctl-h-sm); padding: 0 8px; border-radius: var(--ctl-r); }
+.topbar .tblead #connChip { min-width: 0; border: 0; background: none; padding: 0 0 0 12px; margin-left: 12px;
+  border-left: 1px solid var(--border-strong); border-radius: 0; }
+#connChip .dot { flex: none; }
 .rvtitle { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.topbar .tblead { display: flex; align-items: center; gap: 8px; flex: none; width: 262px; }
-.topbar .tblead #connChip { width: 132px; max-width: none; flex: none; }
-.flownav { flex: 0 1 auto; margin-left: 0; }
-.flownav .fstep { flex: none; padding: 5px 8px 5px 5px; gap: 6px; font-weight: 520; }   /* no shrinking: width = content */
-.fstep .fn, .fstep .fp { flex: none; }
-.fstep .fls { display: none; }
-.fstep .fp.gone { visibility: hidden; }
-/* tiers by window width only (checked at 1366 / 1920 / 2545 px: the strip fits without scrolling) */
-@media (max-width: 2100px) {      /* top-bar buttons go icon-only (name on hover) so the steps keep their full labels */
-  .topbar .tbicon { font-size: 0; gap: 0; padding: 0; width: var(--ctl-h-sm); justify-content: center; }
+.topbar .tbsum { min-width: 0; }
+.topbar .tbsum > .chip { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.topbar .tbicon { background: none; border-color: transparent; }
+.topbar .tbicon .ic { width: 16px; height: 16px; }
+.topbar .tbicon:is(:hover, [aria-expanded="true"]) { background: var(--surface-2); border-color: var(--border-strong); }
+@media (max-width: 2260px) {
+  .topbar .tbicon { font-size: 0; gap: 0; padding: 0; flex: none; width: 28px; min-height: 30px; }
 }
-@media (max-width: 1700px) {      /* short step labels; WiFi signal stays in the IMU chip's details and on step 1 */
-  .fstep .fll { display: none; } .fstep .fls { display: inline; }
-  #rssiChip { display: none; }
+@media (max-width: 1960px) { #rssiChip { display: none; } }
+@media (max-width: 1500px) {
+  .topbar { column-gap: 4px; }
+  .topbar .tblead { width: 270px; }
 }
-@media (max-width: 1450px) { .topbar .tblead { width: 236px; } .topbar .tblead #connChip { width: 106px; } }
-.fstep.cur { box-shadow: 0 1px 2px color-mix(in srgb, var(--accent) 35%, transparent); }
-.fstep.cur .fn, .fstep.cur.done .fn { background: color-mix(in srgb, var(--on-accent) 18%, transparent); border-color: color-mix(in srgb, var(--on-accent) 35%, transparent); color: var(--on-accent); }   /* current step: same badge done or not, only the glyph changes */
-.fstep.cur .fp { color: color-mix(in srgb, var(--on-accent) 80%, transparent); }
-.fstep .ic { flex: none; }
-.fstep .fn .ic { width: 11px; height: 11px; }
+/* On smaller screens the popups keep the link type and auxiliary IMU mode. */
+@media (min-width: 811px) and (max-width: 1420px), (max-width: 370px) {
+  .topbar .tbsum .extra { display: none; }
+}
+@media (max-width: 1240px) {
+  :root { --header: 82px; }
+  .topbar:not(:has(.flownav)) { min-height: 46px; flex-wrap: wrap; padding-block: 6px; }
+  .topbar .tblead { width: auto; max-width: 300px; }
+  .topbar .rvtitle { flex: 1; text-align: right; }
+}
+@media (max-width: 810px) {
+  :root { --gutter: 9px; --gap: 8px; }
+  .topbar:has(.tbsum)::after { content: ""; order: 7; flex-basis: 100%; }
+  .topbar .tbsum { order: 8; flex: 1 0 45%; }
+  .topbar .tbsum > .chip { max-width: 100%; width: 100%; font-size: 11px; padding: 0 4px; }
+  .topbar .tblead { min-width: 0; flex-shrink: 1; height: 39px; }
+  .topbar .tblead .brandlogo { height: 21px; }
+  .topbar .tblead #connChip { margin-left: 8px; padding-left: 8px; font-size: 11px; }
+  .topbar .rstnav, .topbar .tbsum { position: static; }
+  .topbar .rstmenu { inset: 100% 0 auto; width: 100%; max-height: 65dvh; overflow: auto; }
+}
+@media (max-width: 640px) {
+  :root { --header: 86px; }
+  .topbar .rvtitle { display: none; }
+  .topbar .spacer { flex: 1 0 0; }
+  .topbar .linkchip { padding-inline: 7px; }
+}
+@media (pointer: coarse) {
+  :root { --ctl-h: 36px; --ctl-h-sm: 32px; }
+  .topbar .tbicon { width: 32px; min-height: 34px; }
+}
 
 /* ---------- surfaces ---------- */
 .card, .stile { transition: border-color .15s var(--ease), box-shadow .15s var(--ease); }
-.pill { letter-spacing: .05em; }
+.pill { letter-spacing: .035em; border-radius: 5px; }
 .stile b { letter-spacing: -.01em; }
-.tp-tc, .tp-fr { font-weight: 450; letter-spacing: 0; }
+.tp-tc { font-size: clamp(18px, 1.55vw, 24px); color: var(--text); }
+.tp-fr { font-size: clamp(14px, 1.15vw, 18px); color: var(--text-2); }
+.tp-tc, .tp-fr { font-weight: 500; letter-spacing: 0; }
+.tp-rec, .tp-mark { flex: none; }
+@media (max-width: 520px) {
+  .tp-fr { display: none; }
+  .tp-center { gap: 8px; justify-content: flex-end; }
+  .tp-mode { padding: 4px 6px; }
+  .transport { padding-inline: var(--gutter); gap: 4px; }
+  .transport .tp-tc { font-size: clamp(13px, 4.4vw, 18px); }
+}
 .tp-mark { display: inline-grid; place-items: center; }
 .tp-mark .ic { width: 15px; height: 15px; }
 .tst .ti .ic { width: 11px; height: 11px; }

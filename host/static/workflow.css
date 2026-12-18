@@ -3,32 +3,61 @@
    compact panel headers, tabular device / quality readouts, transport bar at the bottom. */
 
 /* ---------- workflow strip (top bar, every page) ---------- */
-.flownav { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none;
-  background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 3px; margin-left: 6px; }
-.flownav::-webkit-scrollbar { display: none; }
-.fstep { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px 5px 6px; border-radius: 7px; white-space: nowrap;
-  color: var(--text-2); text-decoration: none; font-size: 13px; font-weight: 550; transition: background .12s, color .12s; }
-.fstep:hover { background: var(--surface); color: var(--text); }
-.fstep .fn { display: inline-grid; place-items: center; width: 19px; height: 19px; border-radius: 5px; font: 700 11px var(--mono);
-  background: var(--surface); border: 1px solid var(--border-strong); color: var(--text-3); }
-.fstep.done .fn { background: var(--ok); border-color: var(--ok); color: var(--on-accent); }
-.fstep.cur { background: var(--accent); color: var(--on-accent); box-shadow: 0 1px 3px rgba(0, 0, 0, .18); }
-.fstep.cur .fn { background: color-mix(in srgb, var(--on-accent) 20%, transparent); border-color: color-mix(in srgb, var(--on-accent) 35%, transparent); color: var(--on-accent); }
-.fstep.cur.done .fn { background: color-mix(in srgb, var(--on-accent) 20%, transparent); border-color: color-mix(in srgb, var(--on-accent) 35%, transparent); color: var(--on-accent); }   /* same badge as the current step; only the glyph changes */
-.fstep .fp { font: 600 11px var(--mono); color: var(--text-3); }
-.fstep.cur .fp { color: color-mix(in srgb, var(--on-accent) 80%, transparent); }
-.fsep { color: var(--border-strong); font-style: normal; font-size: 12px; padding: 0 1px; }
-@media (max-width: 760px) { .topbar { flex-wrap: wrap; } .flownav { order: 10; width: 100%; margin: 0; } }
+/* All seven steps keep their width when a number becomes a checkmark. */
+.flownav { display: flex; flex-shrink: 0; max-width: 100%; align-self: stretch; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.fstep { display: inline-flex; flex: none; align-items: center; gap: 6px; padding: 0 clamp(7px, .8vw, 18px);
+  font-size: 13px; font-weight: 540; white-space: nowrap; text-decoration: none; color: var(--text-2); }
+.fstep:hover { background: var(--surface-2); color: var(--text); }
+.fstep:focus-visible { outline-offset: -3px; }
+.fstep .fn { display: grid; place-items: center; flex: none; width: 19px; height: 19px;
+  border: 1px solid var(--border-strong); border-radius: 50%; font: 600 11px var(--mono); }
+.fstep .fn .ic { width: 12px; height: 12px; }
+.fstep.done .fn { color: var(--ok); background: var(--ok-soft); border-color: transparent; }
+.fstep.cur { color: var(--accent); box-shadow: inset 0 -3px var(--accent); }
+.fstep.cur .fn { color: var(--on-accent); background: var(--accent); border-color: transparent; }
+.fstep .fp { font: 500 11px var(--mono); }
+.fstep .fp.gone { visibility: hidden; }
+.fstep .fls { display: none; }
+@media (max-width: 1799px) {
+  .fstep:not([data-key="cal"]) .fll { display: none; }
+  .fstep:not([data-key="cal"]) .fls { display: inline; }
+}
+@media (max-width: 1420px) {
+  .fstep { padding: 0 7px; font-size: 12px; gap: 5px; }
+}
+@media (max-width: 1240px) {
+  .topbar:has(.flownav) { flex-wrap: wrap; }
+  .flownav { order: 10; width: 100%; height: 36px; justify-content: space-between; }
+  .fstep { flex: 1 0 auto; justify-content: center; }
+}
+@media (max-width: 640px) {
+  .flownav { height: 46px; }
+  .fstep { flex-direction: column; font-size: 11px; gap: 1px; padding: 0 2px 3px; }
+  .fstep .fp, .fstep .fll { display: none; }
+  .fstep .fls { display: inline; }
+}
+@media (max-width: 360px) {
+  .fstep { font-size: 10px; letter-spacing: -.025em; padding-inline: 1px; }
+}
+
+body:has(.rv-shell) { padding-bottom: 0; }
 
 /* ---------- views ---------- */
 .view, .sub { display: none; }
-.view.on, .sub.on { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.view.on, .sub.on { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
 .parking { display: none !important; }
 .slot:empty { display: none; }
-.slot { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-.viewhead { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 2px 2px 0; }
-.viewhead h1 { font-size: 20px; font-weight: 650; letter-spacing: -.005em; margin: 0; }
-.viewhead .stepn { width: 26px; height: 26px; border-radius: 7px; font-size: 12px; }
+.slot { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
+.viewhead { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; padding-inline: 2px; }
+.viewhead .next { margin-left: auto; display: inline-flex; align-items: center; gap: 7px; min-height: 30px;
+  text-decoration: none; font-size: 14px; font-weight: 600; color: var(--accent); }
+.viewhead .next:hover { text-decoration: underline; text-underline-offset: 4px; }
+@media (max-width: 480px) {
+  .viewhead .next { font-size: 12px; gap: 3px; }
+  .viewnext { flex-wrap: wrap; }
+  .viewnext a:last-child { margin-left: auto; }
+}
+.viewhead h1 { margin: 0; }
 .viewnext { display: flex; justify-content: space-between; gap: 10px; padding-top: 4px; }
 .viewnext .btn:only-child { margin-left: auto; }
 .viewnext a.btn { text-decoration: none; }
@@ -47,7 +76,7 @@ a.btn:not(.ghost):hover { background: color-mix(in srgb, var(--accent) 88%, #000
 @media (max-width: 900px) { .esubs { margin-left: 0; width: 100%; overflow-x: auto; } }
 
 /* ---------- forms ---------- */
-.formgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.formgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); align-items: start; }
 .formgrid > .wide { grid-column: 1 / -1; }
 @media (max-width: 900px) { .formgrid { grid-template-columns: 1fr; } }
 .formgrid .stepcard h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .07em; color: var(--text-2); font-weight: 700; }
@@ -72,7 +101,7 @@ input[readonly] { background: transparent; border-style: dashed; color: var(--te
 .restable th { text-align: left; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3);
   padding: 6px 8px; border-bottom: 1px solid var(--border-strong); white-space: nowrap; background: var(--surface-2); }
 .restable tbody th { background: transparent; border-bottom: 1px solid var(--border); width: 130px; }
-.restable td { padding: 6px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.restable td { padding: 4px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
 .restable tbody tr:hover td { background: color-mix(in srgb, var(--accent-soft) 45%, transparent); }
 .restable td.ckc { text-align: center; }
 .restable th:nth-child(n) { position: sticky; top: 0; }

@@ -1,5 +1,5 @@
 // =====================================================================
-//  USB dongle for the wireless IMU logger - Seeed XIAO ESP32-C3, plugged into the PC.
+//  USB dongle for the wireless IMU logger - Seeed XIAO ESP32-C3 or ESP32-S3, plugged into the PC.
 //  Body module (XIAO ESP32-S3, esp32_wifi_bridge 1.2+)  ~ ESP-NOW ~  this dongle  == USB serial ==  PC (IMU Wireless GUI).
 //  The PC's own WiFi is not used, so it can stay on the internet.
 //
@@ -25,9 +25,12 @@
 //         usb_drop = packets not passed on because the PC was not reading the USB port
 //       @seen name= mac= rssi= ch= linked= age_ms=      one line per bridge heard in the last 5 s
 //
-//  USB: the ESP32-C3's built-in USB serial (CDC). The baud rate set on the PC does not matter.
+//  USB: the chip's built-in USB serial (CDC). The baud rate set on the PC does not matter.
 //  BOARD: XIAO_ESP32C3 (esp32 by Espressif 3.x), USB CDC On Boot "Enabled" (the default for this board).
 //  (arduino-cli: --fqbn esp32:esp32:XIAO_ESP32C3)
+//  Or XIAO_ESP32S3 with USB Mode "Hardware CDC and JTAG" and USB CDC On Boot "Enabled"
+//  (arduino-cli: --fqbn esp32:esp32:XIAO_ESP32S3:USBMode=hwcdc,CDCOnBoot=default). Used on 2026-12-16 with an S3 as
+//  the dongle: it started and scanned the channels; it was not linked to a bridge then. The sketch has no pins.
 // =====================================================================
 #include <WiFi.h>
 #include <Preferences.h>

@@ -1,12 +1,13 @@
+body { padding-bottom: 0; }
 .spine-layout {
   display: grid;
   grid-template-columns: 300px minmax(0, 1fr) 320px;
-  gap: 14px;
-  padding: 14px;
-  height: calc(100vh - 58px);
+  gap: var(--gap);
+  padding: 10px var(--gutter);
+  height: calc(100dvh - var(--header));
   box-sizing: border-box;
 }
-.spine-layout .side { overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+.spine-layout .side { overflow-y: auto; display: flex; flex-direction: column; gap: var(--gap); }
 .stage { position: relative; padding: 0; overflow: hidden; min-height: 420px; }
 .three { position: absolute; inset: 0; }
 .overlay {

@@ -20,6 +20,8 @@
   const VIEWS = ["connect", "session", "cal", "record", "mvc"];
   let calSub = "sensor";                            // step 3 subtab: "camera" or "sensor" (set from LS below, before route())   // "participant" was merged into "session"   // "sensorcal" hidden (flownav.js)
   let ROUTE = "connect";
+  let compactRecord = LS.get("compactRecord", true);
+  const inMonitor = () => ROUTE === "record" && compactRecord;
   // Settings > IMU recording > Record IMU off: trials record EMG / video only. The board is then not connected, and
   // every part that only serves the IMU set is hidden (body.imu-off, app.css .imu-only / .imuoff-only).
   const imuOff = () => !!(S && S.settings && S.settings.record_imu === false);
@@ -90,7 +92,12 @@
     el.innerHTML = `<span class="ti">${bad ? "!" : '<i class="ic ic-check" aria-hidden="true"></i>'}</span><span class="tm"></span><span></span><button class="tx">×</button>`;
     el.querySelector(".tm").textContent = text;
     el.querySelector(".tx").onclick = () => el.remove();
-    $("toasts").appendChild(el);
+    // Routine confirmations must not obscure the last EMG channel. Alarms still use the alert stack.
+    if (inMonitor() && !bad && !$("drawer").classList.contains("open")) {
+      el.title = text;
+      el.querySelector(".tx").setAttribute("aria-label", "Dismiss confirmation");
+      $("trialNotice").replaceChildren(el);
+    } else $("toasts").appendChild(el);
     setTimeout(() => el.remove(), ms || (bad ? 8000 : 4000));
     return el;
   }
@@ -104,6 +111,30 @@
   const tryApi = (p, b) => api(p, b).catch((e) => { toast(e.message, true); return null; });
 
   // ---------------- routes, slots, folds ----------------
+  // 2026-12-17: keep the same trial and signal buffers while switching layouts. Only Task recording
+  // turns the two auxiliary panels into popovers. Other pages share the log and signal folds.
+  function applyRecordLayout() {
+    document.body.classList.toggle("rec-compact", inMonitor());
+    for (const panel of [$("filesPanel"), $("recordLog")]) panel.toggleAttribute("popover", inMonitor());
+    for (const b of $("recordLayout").querySelectorAll("button")) {
+      const on = b.dataset.mode === (compactRecord ? "compact" : "full");
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", String(on));
+    }
+  }
+  for (const b of $("recordLayout").querySelectorAll("button")) b.onclick = () => {
+    compactRecord = b.dataset.mode === "compact";
+    LS.set("compactRecord", compactRecord);
+    applyRecordLayout();
+    spineApply();
+    sizeCanvases();
+  };
+  $("recordLog").addEventListener("beforetoggle", (e) => {
+    if (e.newState === "open" && !$("foldLog").classList.contains("open")) $("foldLog").querySelector(".foldhead").click();
+  });
+  $("recordLog").addEventListener("toggle", (e) => {
+    if (e.newState === "open") $("log").scrollTop = $("log").scrollHeight;
+  });
   function route() {
     let r = location.hash.slice(1);
     if (r === "camcal" || r === "cal-camera") { calSub = "camera"; r = "cal"; }
@@ -115,6 +146,7 @@
     if (!VIEWS.includes(r)) r = S && S.link && S.link.connected ? "record" : "connect";
     ROUTE = r;
     document.body.dataset.route = r;
+    applyRecordLayout();
     for (const v of document.querySelectorAll(".view")) v.classList.toggle("on", v.dataset.view === r);
     const view = document.querySelector(`.view[data-view="${r}"]`);
     // move the live sections into this page's slots (each one goes to the first slot of its kind)
@@ -138,18 +170,37 @@
     const h = f.querySelector(".foldhead");
     const key = "fold." + f.dataset.fold;
     f.classList.toggle("open", LS.get(key, true));
+    h.setAttribute("aria-expanded", f.classList.contains("open"));
     h.addEventListener("click", (e) => {
       if (e.target.closest(".foldtools")) return;
-      f.classList.toggle("open"); LS.set(key, f.classList.contains("open")); sizeCanvases();
+      if (f.id === "foldLog" && $("recordLog").matches(":popover-open")) { $("recordLog").hidePopover(); return; }
+      const open = f.classList.toggle("open");
+      h.setAttribute("aria-expanded", open); LS.set(key, open); sizeCanvases();
     });
-    h.addEventListener("keydown", (e) => { if (e.key === "Enter") h.click(); });
+    h.addEventListener("keydown", (e) => {
+      // Keep Space available to stop a trial after clicking a section heading.
+      if (e.code === "Space" && ROUTE === "record" && S?.rec) return;
+      if (e.target === h && (e.key === "Enter" || e.key === " ")) {
+        e.preventDefault(); e.stopPropagation(); h.click();
+      }
+    });
   }
   for (const t of document.querySelectorAll(".stile[data-go]")) t.onclick = () => {
     const g = t.dataset.go;
     if (g === "drawerEmg") { openDrawer(true); setTimeout(() => $("emgCard").scrollIntoView({ behavior: "smooth", block: "start" }), 150); return; }
     if (g === "drawerGopro") { openDrawer(true); setTimeout(() => $("goproCard").scrollIntoView({ behavior: "smooth", block: "start" }), 150); return; }
-    if (VIEWS.includes(g)) location.hash = g;
-    else { const el = $(g); if (el) { el.classList.add("open"); el.scrollIntoView({ behavior: "smooth", block: "start" }); } }
+    if (imuOff()) {
+      openDrawer(true);
+      $("imuCard").scrollIntoView({ block: "start" });
+    } else if (ROUTE === "connect") {
+      // On Connect the live panels are parked. Use the same part as the detailed connection check.
+      $("connTiles").querySelector(`[data-status="${t.id}"]`)?.click();
+    } else if (VIEWS.includes(g)) location.hash = g;
+    else {
+      const fold = $(g);
+      if (!fold.classList.contains("open")) fold.querySelector(".foldhead").click();
+      fold.scrollIntoView({ block: "nearest" });
+    }
   };
   const markFlow = (k, on) => window.FlowNav && FlowNav.mark(k, on);
   window.FlowMark = (k, on) => markFlow(k, on);
@@ -194,8 +245,7 @@
   $("taskSel").addEventListener("change", () => { LS.set("task", $("taskSel").value); updateWho(); refreshTrial(); });
   $("trial").addEventListener("input", updateWho);
   $("tpTake").onclick = () => { location.hash = "record"; setTimeout(() => $("trial").focus(), 50); };
-  // Task picker: one icon button per task (tasks.json); the hidden <select id="taskSel"> keeps the value for the rest
-  // of the page. Simple line figures (24 x 24, currentColor, like the ic-* set); unknown task keys get a plain figure.
+  // Both layouts share the task buttons. The hidden select holds their value and recording lock.
   const FIG = (h, body) => `<circle cx="${h[0]}" cy="${h[1]}" r="2"/>${body}`;
   const TASK_ICONS = {
     walking: FIG([12, 4], '<path d="M12 6.5L11 13M11 13l-3 7M11 13l3.5 3.5-.5 4.5M11.7 8.5L8.5 11M11.7 8.5l3.3 2"/>'),
@@ -514,6 +564,9 @@
   function renderDongle() {
     const l = S.link || {}, d = S.dongle, on = l.kind === "dongle" && !!l.connected, up = on && d && d.link === "1";
     const tot = d ? (+d.rx_s || 0) + (+d.lost || 0) : 0;
+    // Reveal pairing and radio controls once per dongle connection. A manual close lasts until reconnect.
+    if (on && !$("boardOptions").classList.contains("linked")) $("boardOptions").open = true;
+    $("boardOptions").classList.toggle("linked", on);
     $("dgState").textContent = !on ? "not connected" : !d ? "waiting for the dongle's status…"
       : up ? `linked to ${d.peer} · ch ${d.ch} · ${d.rssi} dBm · ${d.lost} of ${tot} frame packets lost · ${d.retx} repeats`
         : `no bridge linked · looking on channel ${d.ch}${d.pair !== "any" ? " for " + d.pair : ""}`;
@@ -814,6 +867,7 @@
     TILE_STATE[id] = /^ok\b/.test(cls) ? "ok" : cls === "" && big === "Off" ? "off" : "no";
     if (TILE_IDS.every((k) => TILE_STATE[k]))      // wait until every card has been drawn once
       markFlow("connect", TILE_IDS.every((k) => TILE_STATE[k] !== "no") && TILE_IDS.some((k) => TILE_STATE[k] === "ok"));
+    t.querySelector(".st").title = [big, small].filter(Boolean).join(" · ");
   }
   // ---------------- top bar: IMU / EMG configuration summary ----------------
   function topPop(which, open) {
@@ -836,7 +890,19 @@
   });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") topPop(null); });
   const setHtml = (id, h) => { const el = $(id); if (el.dataset.h !== h) { el.dataset.h = h; el.innerHTML = h; } };
-  const setChip = (id, t, cls) => { const el = $(id); if (el.textContent !== t) el.textContent = t; el.className = "chip mono " + (cls || ""); };
+  function setChip(id, text, cls, extra = "") {
+    const el = $(id);
+    const suffix = extra ? " · " + extra : "";
+    if (el.textContent !== text + suffix) {
+      el.textContent = text;
+      if (suffix) {
+        const tail = document.createElement("span");
+        tail.className = "extra"; tail.textContent = suffix;
+        el.append(tail);
+      }
+    }
+    el.className = "chip mono " + (cls || "");
+  }
   function renderTopSummary() {
     if (!S) return;
     const l = S.link || {}, conn = !!l.connected, E = S.expected_hz || 100, inf = S.info || {}, pods = S.pods || [];
@@ -848,7 +914,7 @@
     else if (!conn) cls = l.want ? "bad" : "";
     else if (n && okN < n) cls = "bad";
     else cls = S.rate_hz > 0.9 * E ? "good" : S.rate_hz > 0.5 * E ? "warn" : "bad";
-    setChip("rateChip", imuOff() ? "IMU off" : conn ? `IMU ${n ? `${okN}/${n}` : "?"} · ${S.rate_hz.toFixed(0)} Hz · ${via}` : (l.want ? "IMU no link" : "IMU —"), cls);
+    setChip("rateChip", imuOff() ? "IMU off" : conn ? `IMU ${n ? `${okN}/${n}` : "?"} · ${S.rate_hz.toFixed(0)} Hz` : (l.want ? "IMU no link" : "IMU —"), cls, conn && !imuOff() ? via : "");
     if (!$("imuPop").classList.contains("hidden") && imuOff()) {
       const rows = [["Record IMU", "off"], ["Trials record", offKinds() ? `${offKinds()} only` : "nothing: EMG and video are off too"],
         ["Board", "not connected, checked or recorded"]];
@@ -885,16 +951,17 @@
     const c = m.cfg || {}, paired = (m.sensors || []).filter((x) => x.paired), act = paired.filter((x) => x.active);
     const imuOn = paired.filter((x) => +x.aux_channels > 0).length, r = m.rates || {};
     const imuTxt = !paired.length ? "" : imuOn === paired.length ? "IMU on" : imuOn ? `IMU ${imuOn}/${paired.length}` : "IMU off";
-    let et, ec;
+    let et, ec, extra;
     if (!c.enabled && !m.connected && !m.busy) { et = "EMG off"; ec = ""; }
     else if (m.busy) { et = m.busy_text ? "EMG starting utility…" : "EMG connecting…"; ec = "warn"; }
     else if (!m.connected) { et = "EMG not connected"; ec = "bad"; }
     else if (!paired.length) { et = "EMG no sensors"; ec = "bad"; }
     else {
-      et = `${m.streaming ? "REC · " : ""}EMG ${act.length}/${paired.length} · ${r.emg_hz ? (+r.emg_hz).toFixed(0) : "?"} Hz` + (imuTxt ? ` · ${imuTxt}` : "");
+      et = `${m.streaming ? "REC · " : ""}EMG ${act.length}/${paired.length} · ${r.emg_hz ? (+r.emg_hz).toFixed(0) : "?"} Hz`;
+      extra = imuTxt;
       ec = !act.length ? "bad" : act.length < paired.length ? "warn" : "good";
     }
-    setChip("emgChip", et, ec);
+    setChip("emgChip", et, ec, extra);
     if (!$("emgPop").classList.contains("hidden")) {
       const names = c.names || {}, modes = new Map((m.avanti_modes || []).map(([k, t]) => [String(k), t]));
       const rows = [
@@ -927,6 +994,7 @@
     $("connDot").className = "dot " + (off ? "" : conn ? (S.rate_hz > 0.9 * E ? "on" : "wait") : l.want ? "wait" : "");
     $("connText").textContent = off ? "IMU off" : conn ? S.port : l.want ? `Reconnecting to ${l.want[1]}…` : "No board";
     $("connChip").title = $("connText").textContent;
+    $("wifiList").classList.toggle("connected", conn);
     const dgl = l.kind === "dongle", dg = dgl ? S.dongle : null, radioUp = !!(dg && dg.link === "1");
     const r = !conn ? 0 : dgl ? (radioUp ? +dg.rssi : 0) : br ? +br.rssi : 0;   // not connected: no signal chip
     $("rssiChip").classList.toggle("hidden", !(conn && r));
@@ -950,6 +1018,7 @@
     const okN = S.pods.filter((p) => p.ok).length, bad = S.pods.filter((p) => !p.ok).map((p) => p.name);
     if (off) tile("stImu", "", "Off", "trials without IMU");
     else if (!conn || !S.pods.length) tile("stImu", "", "—", "no data");
+    else if (!S.rate_hz) tile("stImu", "warn", "No frames", "Waiting for IMU data");
     else tile("stImu", okN === S.pods.length ? "ok" : okN ? "warn" : "bad", `${okN} / ${S.pods.length} OK`, bad.length ? "no data: " + bad.join(" ") : "all streaming");
     if (off) tile("stSd", "", "Off", "IMU recording off");
     else if (!conn || !b.sd) tile("stSd", "", "—", "Teensy SD card");
@@ -1000,9 +1069,18 @@
   }
 
   // ---------------- settings drawer (as in the IMU DAQ GUI): GoPro cameras, IMU recording ----------------
+  let drawerTrigger;
   function openDrawer(open) {
-    $("drawer").classList.toggle("open", open);
-    $("drawer").setAttribute("aria-hidden", String(!open));
+    const drawer = $("drawer");
+    if (open && drawer.inert) drawerTrigger = document.activeElement;
+    if (!open && drawer.contains(document.activeElement)) {
+      document.activeElement.blur();
+      (drawerTrigger?.isConnected ? drawerTrigger : $("btnSettings")).focus({ preventScroll: true });
+    }
+    drawer.classList.toggle("open", open);
+    drawer.inert = !open;
+    drawer.setAttribute("aria-hidden", String(!open));
+    $("btnSettings").setAttribute("aria-expanded", String(open));
     $("scrim").classList.toggle("hidden", !open);
     if (open) $("btnCloseDrawer").focus();
     if (EMBED && !open) parent.postMessage({ imuwl: "settings", ev: "closed" }, location.origin);   // the host removes the frame
@@ -1012,7 +1090,6 @@
   $("scrim").onclick = () => openDrawer(false);
   $("linkSettings").onclick = (e) => { e.preventDefault(); openDrawer(true); };
   $("linkConnCheck").onclick = () => openDrawer(false);
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("drawer").classList.contains("open")) openDrawer(false); });
   $("btnImuRestart").onclick = () => tryApi("/api/command", { cmd: "r" }).then((j) => j && toast("Restarting the IMUs…"));
   $("optImu").addEventListener("change", async () => {
     const on = $("optImu").checked;
@@ -1371,13 +1448,13 @@
       .map((x) => `${x.name} ${x.battery != null && x.battery < 20 ? "battery " + x.battery + "%" : "SD " + x.sd_free_gb + " GB"}`);
     const recN = on.filter((x) => x.encoding).length;
     const bats = on.map((x) => x.battery).filter((x) => x != null), sds = on.map((x) => x.sd_free_gb).filter((x) => x != null);
-    const info = [wifi ? "WiFi" : "USB", bats.length ? `min battery ${Math.min(...bats)}%` : "", sds.length ? `SD ≥${Math.min(...sds).toFixed(0)} GB` : ""].filter(Boolean).join(" · ");
+    const info = [wifi ? "WiFi" : "USB", bats.length ? `bat ≥${Math.min(...bats)}%` : "", sds.length ? `SD ≥${Math.min(...sds).toFixed(0)}\u00a0GB` : ""].filter(Boolean).join(" · ");
     if (!cfg.enabled) tile("stCam", "", "Off", "trials without video");
     else if (g.action) tile("stCam", "warn", g.action === "disconnect" ? "Disconnecting…" : "Connecting…", wifi ? "WiFi" : "USB");
     else if (!g.connected) tile("stCam", "warn", "Not connected", "Settings → GoPro cameras → Connect");
     else if (!cams.length) tile("stCam", "bad", "None found", wifi ? "set up the cameras for WiFi" : "plug in USB-C (GoPro Connect)");
     else if (off.length) tile("stCam", "bad", `${on.length} / ${cams.length} on`, `offline: ${off.join(", ")}`);
-    else if (recN) tile("stCam", "ok live", `${recN} REC`, info);
+    else if (recN) tile("stCam", low.length ? "warn live" : "ok live", `${recN} REC`, low.length ? low.join(" · ") : info);
     else if (low.length) tile("stCam", "warn", `${on.length} connected`, low.join(" · "));
     else tile("stCam", "ok", `${on.length} connected`, info);
   }
@@ -1391,10 +1468,13 @@
     const off = imuOff(), canRec = off ? !!offKinds() : !!conn;   // IMU off: EMG / video only, no board needed
     $("transport").classList.toggle("rec", rec);
     document.body.classList.toggle("recording", rec || st === "starting" || st === "stopping");
+    $("btnRecordings").disabled = rec || st2busy();
+    if ($("btnRecordings").disabled && $("filesPanel").matches(":popover-open")) $("filesPanel").hidePopover();
     $("tpMode").className = "tp-mode " + (rec ? "rec" : busy ? "busy" : conn || (off && canRec) ? "idle" : "");
     $("tpMode").querySelector("b").textContent = rec ? "REC" : st === "starting" ? "STARTING" : st === "stopping" ? "SAVING" : off ? (canRec ? "READY" : "IMU OFF") : conn ? "LIVE" : "OFFLINE";
     const jig = rec && r.name.includes("_jigcal_");
     $("tpRec").classList.toggle("on", rec);
+    $("tpRec").setAttribute("aria-label", rec ? "Stop recording" : "Start recording");
     $("tpRec").disabled = (!canRec && !rec) || busy || jig;
     $("tpRec").title = jig ? "A six-face jig recording runs: stop it in step 2"
       : off && !canRec ? "Nothing to record: IMU recording, EMG and video are all off (Settings)"
@@ -1452,9 +1532,20 @@
   let WIN = LS.get("win", 10), PLOT = LS.get("plot", "ang");
   const live = {};                                // name -> {q, t[], a[] (rpy deg), acc[], gyr[] (deg/s), el, cube, plot}
   const zero = {};
+  function updateTimeAxis() {
+    $("emgTime").replaceChildren(...Array.from({ length: 6 }, (_, i) => {
+      const tick = document.createElement("span");
+      tick.textContent = i === 5 ? "Now" : "−" + (WIN * (5 - i) / 5) + " s";
+      return tick;
+    }));
+  }
+  updateTimeAxis();
   for (const b of $("winSeg").querySelectorAll("button")) {
     b.classList.toggle("on", +b.dataset.w === WIN);
-    b.onclick = () => { WIN = +b.dataset.w; LS.set("win", WIN); for (const x of $("winSeg").querySelectorAll("button")) x.classList.toggle("on", x === b); };
+    b.onclick = () => {
+      WIN = +b.dataset.w; LS.set("win", WIN); updateTimeAxis();
+      for (const x of $("winSeg").querySelectorAll("button")) x.classList.toggle("on", x === b);
+    };
   }
   for (const b of $("plotSeg").querySelectorAll("button")) {
     b.classList.toggle("on", b.dataset.p === PLOT);
@@ -1493,18 +1584,30 @@
   const disp = (n, q) => (zero[n] ? qmul(qconj(zero[n]), q) : jigOff && jigOff[n] ? qmul(qconj(jigOff[n]), q) : q);
   function renderPods() {
     const E = S.expected_hz || 100, diag = (S.conn && S.conn.pod_diag) || {};
-    $("sumImu").textContent = S.pods.length ? `${S.pods.filter((p) => p.ok).length}/${S.pods.length} OK · ${S.rate_hz.toFixed(0)} Hz` +
+    const summary = $("sumImu");
+    summary.title = S.pods.length ? `${S.pods.filter((p) => p.ok).length}/${S.pods.length} OK · ${S.rate_hz.toFixed(0)} Hz` +
       (Object.keys(zero).length ? " · display zeroed" : jigOff ? ` · jig-aligned (ref ${jigOffRef})` : " · headings not aligned (no jig alignment)") : "";
+    summary.textContent = ROUTE === "record" && S.pods.length
+      ? (Object.keys(zero).length ? "Display zeroed" : jigOff ? `Jig-aligned · ${jigOffRef}` : "No jig alignment")
+      : summary.title;
+    // A board can still report the last good sample after the stream has stopped.
+    const restarts = S.conn?.restarts, connected = S.link?.connected && S.rate_hz > 0;
     for (const p of S.pods) {
       const L = live[p.name]; if (!L) continue;
-      const good = p.ok && (p.hz == null || p.hz > 0.9 * E);
-      L.el.querySelector(".light").className = "light " + (good ? "ok" : p.ok ? "warn" : "bad");
+      const ok = connected && p.ok, good = ok && (p.hz == null || p.hz > 0.9 * E);
+      L.el.querySelector(".light").className = "light " + (good ? "ok" : ok ? "warn" : "bad");
       L.el.querySelector(".addr").textContent = p.where ? `mux ${p.where[0]} ch${p.where.slice(1)} · 0x${p.addr || "4A"}` : "";
       const ps = L.el.querySelector(".podstate");
-      ps.textContent = good ? (p.hz != null ? `${p.hz.toFixed(0)} Hz` : "OK") : p.ok ? "SLOW" : ((diag[p.name] && diag[p.name].state) || "no data").toUpperCase();
-      ps.className = "pill podstate " + (good ? "ok" : p.ok ? "warn" : "bad");
-      L.el.querySelector(".fresh").textContent = p.fresh_pct != null ? p.fresh_pct.toFixed(0) + "%" : "—";
-      L.el.classList.toggle("dim", !p.ok);
+      const fault = !connected ? "Offline" : diag[p.name]?.state === "noimu" ? "No IMU" : (diag[p.name]?.state || "No data");
+      ps.textContent = good ? (p.hz != null ? `${p.hz.toFixed(0)} Hz` : "OK") : ok ? "Slow" : fault;
+      ps.className = "pill podstate " + (good ? "ok" : ok ? "warn" : "bad");
+      L.el.querySelector(".fresh").textContent = ok && p.fresh_pct != null ? p.fresh_pct.toFixed(0) + "%" : "—";
+      // Use the same counter as Connect. Older firmware cannot distinguish a recovery from a restart.
+      const count = S.link?.connected && restarts?.fw_reports ? (restarts.per[p.name]?.restarted ?? 0) : null;
+      const value = L.el.querySelector(".restarts");
+      value.textContent = count ?? "—";
+      value.classList.toggle("warn", count > 0);
+      L.el.classList.toggle("dim", !ok);
       // magnetometer comparison on: the BNO085's magnetometer status, field strength, and the turn about the vertical
       // from this IMU's game rotation vector frame to its rotation vector (magnetic) frame
       const mm = L.el.querySelector(".magm"), m = S.mag && S.mag.imus && S.mag.imus[p.name];
@@ -1570,14 +1673,14 @@
       g.strokeStyle = css(col); g.lineWidth = 2 * k; g.beginPath(); g.moveTo(o[0], o[1]); g.lineTo(p[0], p[1]); g.stroke();
     });
   }
-  function drawPlot(c, L) {
+  function drawPlot(c, L, mode) {
     const g = c.getContext("2d"), w = c.width, h = c.height, k = w / (c.clientWidth || w);
     g.clearRect(0, 0, w, h);
     g.strokeStyle = css("--border"); g.lineWidth = 1; g.beginPath(); g.moveTo(0, h / 2); g.lineTo(w, h / 2); g.stroke();
-    const src = PLOT === "acc" ? L.acc : PLOT === "gyr" ? L.gyr : L.a;
+    const src = mode === "acc" ? L.acc : mode === "gyr" ? L.gyr : L.a;
     g.fillStyle = css("--text-3"); g.font = `${10 * k}px ui-monospace, Consolas, monospace`;
-    if (L.t.length < 2 || (PLOT !== "ang" && !src.some(Boolean))) {
-      if (PLOT !== "ang") { g.textAlign = "center"; g.fillText("accelerometer / gyroscope (50 Hz) stream only while recording", w / 2, h / 2 - 6 * k); }
+    if (L.t.length < 2 || (mode !== "ang" && !src.some(Boolean))) {
+      if (mode !== "ang") { g.textAlign = "center"; g.fillText("accelerometer / gyroscope (50 Hz) stream only while recording", w / 2, h / 2 - 6 * k); }
       return;
     }
     const t1 = L.t[L.t.length - 1], t0 = t1 - WIN;
@@ -1586,7 +1689,7 @@
     // edge to the bottom (user, 2026-12-15, T12 card at roll ~172°). Draw each angle unwrapped instead: the latest
     // sample keeps its value (it matches the number above the plot) and every earlier sample is moved by whole turns
     // so it is within 180° of the sample after it. The scale then grows past ±180° where needed. Display only.
-    const ser = PLOT === "ang" ? [0, 1, 2].map((j) => {
+    const ser = mode === "ang" ? [0, 1, 2].map((j) => {
       const u = new Array(src.length).fill(null); let nx = null;
       for (let i = src.length - 1; i >= i0; i--) {
         const v = src[i] && src[i][j]; if (v == null) continue;
@@ -1595,10 +1698,10 @@
       return u;
     }) : null;
     const val = (i, j) => (ser ? ser[j][i] : src[i] && src[i][j]);
-    let m = PLOT === "acc" ? 12 : 30;
+    let m = mode === "acc" ? 12 : 30;
     for (let i = i0; i < src.length; i++) for (let j = 0; j < 3; j++) { const v = val(i, j); if (v != null) m = Math.max(m, Math.abs(v)); }
-    m = PLOT === "ang" ? Math.ceil(m / 30) * 30 : Math.ceil(m);
-    if (PLOT === "ang" && m > 180) {                          // where the ±180° wrap lies on the stretched scale
+    m = mode === "ang" ? Math.ceil(m / 30) * 30 : Math.ceil(m);
+    if (mode === "ang" && m > 180) {                          // where the ±180° wrap lies on the stretched scale
       g.save(); g.setLineDash([3 * k, 3 * k]); g.beginPath();
       for (const y of [h / 2 - 180 / m * (h / 2 - 2), h / 2 + 180 / m * (h / 2 - 2)]) { g.moveTo(0, y); g.lineTo(w, y); }
       g.stroke(); g.restore();
@@ -1632,8 +1735,12 @@
       flush();
       g.stroke();
     });
-    g.textAlign = "left";
-    g.fillText(`±${m}${PLOT === "acc" ? " m/s²" : PLOT === "gyr" ? " °/s" : "°"} · ${WIN} s`, 4 * k, 12 * k);
+    const scale = `±${m}${mode === "acc" ? " m/s²" : mode === "gyr" ? " °/s" : "°"} · ${WIN} s`;
+    if (c.title !== scale) c.title = scale;
+    if (!inMonitor()) {
+      g.textAlign = "left";
+      g.fillText(scale, 4 * k, 12 * k);
+    }
   }
   // ---------------- EMG live view (Trigno SDK stream: 5 ms bins of min / max / sum of squares per sensor) ----------------
   const EMG = { key: "", slots: [], labels: [], binS: 0.005, bins: [], rows: [] };
@@ -1656,9 +1763,9 @@
     if (key === EMG.key) return;
     EMG.key = key; EMG.slots = meta.slots; EMG.labels = meta.labels; EMG.binS = meta.bin_s || 0.005; EMG.bins = [];
     const box = $("emgTraces");
-    box.innerHTML = meta.slots.map((s, i) => `<div class="emgrow"><div class="emglab"><b>${esc(meta.labels[i])}</b><span class="mono" data-v></span></div><canvas class="emgplot"></canvas></div>`).join("");
+    box.innerHTML = meta.slots.map((s, i) => `<div class="emgrow"><div class="emglab"><b>${esc(meta.labels[i])}</b><span class="mono" data-v></span><span class="emgscale mono"></span></div><canvas class="emgplot"></canvas></div>`).join("");
     document.documentElement.style.setProperty("--emg-n", String(Math.max(1, meta.slots.length)));   // mvc.css: rows fill one screen
-    EMG.rows = [...box.querySelectorAll(".emgrow")].map((el) => ({ el, c: el.querySelector("canvas"), v: el.querySelector("[data-v]") }));
+    EMG.rows = [...box.querySelectorAll(".emgrow")].map((el) => ({ el, c: el.querySelector("canvas"), v: el.querySelector("[data-v]"), scale: el.querySelector(".emgscale") }));
     sizeEmg();
   }
   function sizeEmg() {
@@ -1767,8 +1874,9 @@
         }
       }
       g.stroke();
-      g.fillStyle = css("--text-3"); g.font = `${10 * k}px ui-monospace, Consolas, monospace`; g.textAlign = "left";
-      g.fillText(`${EMGVIEW === "rms" ? "0–" : "±"}${lim} mV · ${WIN} s`, 4 * k, 12 * k);
+      // Keep the scale out of the waveform, including in the shortest recording rows.
+      const scale = `${EMGVIEW === "rms" ? "0–" : "±"}${lim} mV` + (inMonitor() ? "" : ` · ${WIN} s`);
+      if (r.scale.textContent !== scale) r.scale.textContent = scale;
       const t = `RMS ${rmsAll < 1 ? (rmsAll * 1000).toFixed(0) + " µV" : rmsAll.toFixed(2) + " mV"}`;
       if (r.v.textContent !== t) r.v.textContent = t;
     });
@@ -1781,9 +1889,14 @@
     if (shown && frameNo % 2 === 0) {
       for (const n of names) {
         const L = live[n]; if (!L) continue;
-        drawCube(L.cube, L.q ? disp(n, L.q) : null);
-        drawPlot(L.plot, L);
-        const a = L.a[L.a.length - 1], m = L.el.querySelectorAll(".metric b");
+        const m = L.el.querySelectorAll(".metric b");
+        if (L.el.classList.contains("dim")) {
+          for (const k of [0, 1, 2]) if (m[k].textContent !== "—") m[k].textContent = "—";
+          continue;
+        }
+        if (!inMonitor()) drawCube(L.cube, L.q ? disp(n, L.q) : null);
+        if (L.plot.clientWidth) drawPlot(L.plot, L, inMonitor() ? "ang" : PLOT);
+        const a = L.a[L.a.length - 1];
         if (a) {
           m[0].textContent = a[0].toFixed(1) + "°"; m[1].textContent = a[1].toFixed(1) + "°"; m[2].textContent = a[2].toFixed(1) + "°";
           // pitch near ±90° (board standing upright): roll and yaw are not defined there and jump; grey them out
@@ -1824,6 +1937,7 @@
     }
     while (el.children.length > 600) el.firstChild.remove();
     if (atEnd) el.scrollTop = el.scrollHeight;
+    $("monitorWarnings").textContent = warnN ? " · " + warnN : "";
     $("sumLog").textContent = warnN ? `${warnN} warning(s)` : "";
   }
 
@@ -1861,6 +1975,7 @@
   function renderFiles() {
     const q = $("filesSearch").value.trim().toLowerCase();
     const list = FILES.filter((s) => !q || `${s.rel} ${s.subject} ${s.task} ${s.notes}`.toLowerCase().includes(q));
+    $("monitorCount").textContent = FILES.length;
     $("filesCount").textContent = FILES.length ? String(list.length) : "";
     const dump = S && S.dump, box = $("sessions");
     box.innerHTML = list.length ? "" : `<div class="empty">${FILES.length ? "No match." : "No recordings yet."}</div>`;
@@ -1888,6 +2003,7 @@
       box.appendChild(el);
     }
     $("filesFoot").textContent = S ? `data folder: ${S.data_dir}` : "";
+    $("btnOpenData").title = S ? `Open data folder · ${S.data_dir}` : "Open the data folder in Explorer";
   }
 
   // ---------------- 3a · jig alignment (per participant) ----------------
@@ -2468,9 +2584,9 @@
   }
   function renderRecRezero() {
     const c = CAL || {}, st = CAL_STALE;
-    const txt = !c.q0 ? "Heading: no spine calibration for this participant yet (step 3)."
+    const txt = !c.q0 ? "Heading needs spine calibration (step 3)."
       : CAL_JIGLOST.length && (S && S.spine_cal_jig_lost || {}).stage === "in_cal" ? `Heading: ${CAL_JIGLOST.join(", ")} lost the jig alignment (bar at the top).`
-      : !st.length ? "Heading OK: no IMU restarted since the calibration."
+      : !st.length ? "Heading OK · no IMU restarts since calibration."
       : st.some((n) => ((S && S.mag_bridge || {}).pending || []).includes(n)) ? `Heading: ${st.join(", ")} restarted. Measuring the jump with the magnetometer…`
       : `Heading: ${st.join(", ")} restarted. Press Start in the bar at the top (3 s still stand).`;
     const m = $("recRezeroMsg");
@@ -2642,7 +2758,7 @@
     spineApply();
   }
   function spineApply() {
-    const want = mq.matches && ROUTE === "record" && !imuOff() && spineShown();
+    const want = mq.matches && ROUTE === "record" && !compactRecord && !imuOff() && spineShown();
     if (want && fr.dataset.on !== "1") { fr.dataset.on = "1"; fr.src = "/spine?embed=1"; }
     else if (!want && fr.dataset.on === "1") { fr.dataset.on = "0"; fr.src = "about:blank"; }
   }
@@ -2671,16 +2787,21 @@
   // ---------------- keys ----------------
   document.addEventListener("keydown", (e) => {
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+    if (e.key === "Escape" && $("drawer").classList.contains("open")) { openDrawer(false); return; }
     if (e.key === "Escape") { document.activeElement.blur(); $("keysHelp").classList.add("hidden"); return; }
     if (typing || e.ctrlKey || e.altKey || e.metaKey) return;
     if (EMBED) { if (e.key === "s" || e.key === "S") { e.preventDefault(); openDrawer(false); } return; }
+    if (e.code === "Space" && !S?.rec && e.target.closest("[popovertarget], #recordLayout button")) return;
     if (e.code === "Space" && ROUTE === "record") { e.preventDefault(); if (!e.repeat) toggleRec(); }
     else if (e.key === "m" || e.key === "M") marker();
     else if ((e.key === "z" || e.key === "Z") && !imuOff()) zeroAll();
     else if ((e.key === "c" || e.key === "C") && ROUTE === "cal") $("btnCal").click();
     else if ((e.key === "b" || e.key === "B") && ROUTE === "cal") $("btnBend").click();
     else if (e.key === "1" && !imuOff()) $("foldImu").querySelector(".foldhead").click();
-    else if (e.key === "2") $("foldLog").querySelector(".foldhead").click();
+    else if (e.key === "2") {
+      if (inMonitor()) $("recordLog").togglePopover();
+      else $("foldLog").querySelector(".foldhead").click();
+    }
     else if (e.key === "?") $("keysHelp").classList.toggle("hidden");
     else if (e.key === "s" || e.key === "S") { e.preventDefault(); openDrawer(!$("drawer").classList.contains("open")); }
   });
@@ -2695,6 +2816,7 @@
       const m = JSON.parse(ev.data);
       if (m.s) {
         const first = !S;
+        document.body.classList.remove("stream-offline");
         S = m.s;
         const pods = S.pods.map((p) => p.name);
         if (pods.join() !== names.join()) { names = pods; buildPods(); jigRefOptions(); }
@@ -2712,7 +2834,12 @@
       if (m.log) addLog(m.log);
       if (m.b) onBeep(m.b);
     };
-    es.onerror = () => { $("connDot").className = "dot"; $("connText").textContent = "Server offline (start.bat)"; };
+    es.onerror = () => {
+      document.body.classList.add("stream-offline");
+      $("connDot").className = "dot"; $("connText").textContent = "Server offline (start.bat)";
+      $("tpMode").className = "tp-mode"; $("tpMode").querySelector("b").textContent = "OFFLINE";
+      if (!S?.rec) $("tpRec").disabled = true;
+    };
   }
 
   Theme.mountPicker($("themePicker"));
